@@ -1,0 +1,157 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-28",
+  "notes": "Hot-reloadable endpoints. Russia-facing traffic stays DIRECT, EU/world traffic goes through the in-app SOCKS5 proxy when VPN is enabled. Mirrors can be changed without rebuilding the app.",
+  "meta": {
+    "deezer": {
+      "base_url": "https://api.deezer.com",
+      "mirrors": ["https://api.deezer.com"],
+      "route": "eu_proxy",
+      "timeout_ms": 8000
+    },
+    "itunes": {
+      "base_url": "https://itunes.apple.com",
+      "mirrors": ["https://itunes.apple.com"],
+      "route": "eu_proxy",
+      "timeout_ms": 8000
+    },
+    "musicbrainz": {
+      "base_url": "https://musicbrainz.org",
+      "mirrors": ["https://musicbrainz.org"],
+      "route": "eu_proxy",
+      "timeout_ms": 8000,
+      "user_agent": "OmniMusic/0.1 (https://github.com/thodstein/OmniMusic)"
+    },
+    "ytm": {
+      "base_url": "https://music.youtube.com",
+      "mirrors": ["https://music.youtube.com"],
+      "route": "eu_proxy",
+      "innertube_clients": ["WEB_REMIX", "ANDROID_VR", "IOS", "TVHTML5_SIMPLY_EMBEDDED_PLAYER"],
+      "timeout_ms": 10000
+    },
+    "lrclib": {
+      "base_url": "https://lrclib.net",
+      "mirrors": ["https://lrclib.net"],
+      "route": "eu_proxy",
+      "timeout_ms": 8000
+    },
+    "radio_browser": {
+      "srv": "_api._tcp.radio-browser.info",
+      "fallback_srv": "_http._tcp.radio-browser.info",
+      "mirrors": [
+        "https://all.api.radio-browser.info",
+        "https://de1.api.radio-browser.info",
+        "https://fi1.api.radio-browser.info"
+      ],
+      "route": "eu_proxy",
+      "timeout_ms": 8000
+    },
+    "sponsorblock": {
+      "base_url": "https://sponsor.ajay.app",
+      "mirrors": ["https://sponsor.ajay.app"],
+      "route": "eu_proxy",
+      "timeout_ms": 8000
+    },
+    "translate": {
+      "base_url": "https://api.mymemory.translated.net/get",
+      "mirrors": ["https://api.mymemory.translated.net/get"],
+      "route": "eu_proxy",
+      "timeout_ms": 10000
+    },
+    "chords": {
+      "base_url": "https://amdm.ru",
+      "mirrors": ["https://amdm.ru"],
+      "route": "direct_rf",
+      "timeout_ms": 10000
+    },
+    "updater": {
+      "base_url": "https://api.github.com",
+      "mirrors": ["https://api.github.com"],
+      "route": "eu_proxy",
+      "timeout_ms": 10000,
+      "manifest_url": "https://github.com/thodstein/OmniMusic/releases/latest/download/latest.json",
+      "endpoints_raw_url": "https://raw.githubusercontent.com/thodstein/OmniMusic/main/config/endpoints_override.json"
+    }
+  },
+  "audio": {
+    "lossless_relays": [],
+    "yt_video_fallback": {
+      "enabled": true,
+      "sponsorblock_categories": ["music_offtopic", "intro", "outro"]
+    },
+    "ru_sources": {
+      "promodj": {
+        "base_url": "https://promodj.com",
+        "route": "direct_rf",
+        "enabled": false,
+        "note": "Public PromoDJ search is AJAX/cookie-gated and downloads require author permission; disabled instead of faking streams."
+      },
+      "soundcloud": {
+        "base_url": "https://soundcloud.com",
+        "api_base_url": "https://api-v2.soundcloud.com",
+        "route": "eu_proxy",
+        "enabled": true
+      },
+      "bandcamp": {
+        "base_url": "https://bandcamp.com",
+        "route": "eu_proxy",
+        "enabled": true
+      }
+    },
+    "optional_bridges": {
+      "opensubsonic": { "enabled": false, "base_url": "" },
+      "slskd": { "enabled": false, "base_url": "" },
+      "telegram": { "enabled": false, "channel": "" }
+    }
+  },
+  "vpn": {
+    "listen_host": "127.0.0.1",
+    "default_port": 10808,
+    "split_routing": {
+      "rf_direct_suffixes": [
+        "ru",
+        "xn--p1ai",
+        "yandex.ru",
+        "yandex.net",
+        "ya.ru",
+        "vk.com",
+        "vk.ru",
+        "mail.ru",
+        "sber.ru",
+        "sberbank.ru",
+        "ozon.ru",
+        "wildberries.ru",
+        "kinopoisk.ru",
+        "ivi.ru",
+        "rutube.ru",
+        "hostingradio.ru",
+        "promodj.com"
+      ],
+      "eu_proxy_suffixes": [
+        "youtube.com",
+        "youtu.be",
+        "music.youtube.com",
+        "googlevideo.com",
+        "ytimg.com",
+        "ggpht.com",
+        "soundcloud.com",
+        "sndcdn.com",
+        "bandcamp.com",
+        "bcbits.com",
+        "lrclib.net",
+        "github.com",
+        "githubusercontent.com",
+        "deezer.com",
+        "dzcdn.net",
+        "itunes.apple.com",
+        "mzstatic.com",
+        "musicbrainz.org",
+        "coverartarchive.org",
+        "radio-browser.info",
+        "sponsor.ajay.app",
+        "somafm.com",
+        "radioparadise.com"
+      ]
+    }
+  }
+}

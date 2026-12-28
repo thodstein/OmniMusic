@@ -1,0 +1,31 @@
+{
+  "playabilityStatus": { "status": "OK" },
+  "streamingData": {
+    "expiresInSeconds": "21540",
+    "adaptiveFormats": [
+      {
+        "itag": 251,
+        "mimeType": "audio/webm; codecs=\"opus\"",
+        "bitrate": 160123,
+        "averageBitrate": 159800,
+        "sampleRate": "48000",
+        "audioQuality": "AUDIO_QUALITY_MEDIUM",
+        "url": "https://rr1---sn-test.googlevideo.com/videoplayback?expire=2000000000&itag=251&mime=audio%2Fwebm"
+      },
+      {
+        "itag": 140,
+        "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+        "bitrate": 129900,
+        "sampleRate": "44100",
+        "audioQuality": "AUDIO_QUALITY_MEDIUM",
+        "url": "https://rr1---sn-test.googlevideo.com/videoplayback?expire=2000000000&itag=140&mime=audio%2Fmp4"
+      },
+      {
+        "itag": 137,
+        "mimeType": "video/mp4; codecs=\"avc1.640028\"",
+        "bitrate": 2500000,
+        "url": "https://rr1---sn-test.googlevideo.com/videoplayback?expire=2000000000&itag=137"
+      }
+    ]
+  }
+}

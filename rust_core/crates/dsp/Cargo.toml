@@ -1,0 +1,10 @@
+[package]
+name = "dsp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+core_models = { path = "../core_models" }
+percent-encoding.workspace = true
+serde.workspace = true

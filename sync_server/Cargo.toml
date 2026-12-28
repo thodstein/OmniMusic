@@ -1,0 +1,32 @@
+[package]
+name = "omnimusic-sync-server"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Zero-knowledge encrypted snapshot sync server for OmniMusic"
+publish = false
+
+# Standalone workspace: keep this crate independent from the repository root workspace.
+[workspace]
+
+[lib]
+name = "omnimusic_sync_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "omnimusic-sync-server"
+path = "src/main.rs"
+
+[dependencies]
+axum = "0.8.9"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+getrandom = "0.4"
+hex = "0.4"
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "time"] }
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }

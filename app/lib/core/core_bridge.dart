@@ -1,0 +1,759 @@
+import 'dart:typed_data';
+
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../src/rust/api.dart' as rust;
+
+/// Testable boundary in front of the generated flutter_rust_bridge functions.
+///
+/// Sprint 2-7 methods have default implementations that delegate to the generated Rust API.
+/// [NativeCoreBridge] inherits them; widget tests can override only what they exercise.
+abstract class CoreBridge {
+  Future<String> initCrashGuard(String logDir);
+  Future<List<String>> listCrashLogs(String logDir);
+  Future<String> readCrashLog(String logDir, String fileName);
+  String coreVersion();
+  rust.RouteDecision classifyRoute(String hostOrUrl, rust.VpnMode mode);
+  Future<rust.LocalScanReport> scanLocalLibrary(String root);
+  Future<List<rust.CanonicalTrack>> ytmSearch({
+    required String query,
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  });
+  Future<rust.AudioStreamResult> ytmResolve({
+    required String videoId,
+    required rust.VpnMode mode,
+    int? socksPort,
+    int? maxBitrateKbps,
+  });
+  String? vpnResolveBinary();
+  Future<rust.VpnStatus> vpnInitialize({String? binaryPath});
+  Future<rust.VpnStatus> vpnStart({
+    required rust.VpnMode mode,
+    required int port,
+    String? nodePayload,
+  });
+  Future<rust.VpnStatus> vpnStop();
+  rust.VpnStatus vpnStatus();
+  Future<List<rust.VpnNodeSummary>> vpnSetNodes(String payload);
+  List<rust.VpnNodeSummary> vpnNodes();
+  Future<List<rust.VpnNodeSummary>> vpnRefreshNodes(String subscriptionUrl);
+  Future<String> vpnFetchSubscription(String subscriptionUrl);
+  Future<rust.VpnNodeSummary?> vpnSelectFastestNode();
+  void vpnValidateConfig(String jsonConfig);
+
+  // ---- Sprint 2: meta-catalog / resolver / DSP / downloads / storage --------------------------
+  Future<rust.CatalogSearchResponse> catalogSearch({
+    required String query,
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+    required bool includeYtm,
+  }) => rust.catalogSearch(
+    query: query,
+    limit: limit,
+    mode: mode,
+    socksPort: socksPort,
+    includeYtm: includeYtm,
+  );
+
+  Future<List<rust.ArtistRelease>> catalogArtistReleases({
+    required String artist,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.catalogArtistReleases(
+    artist: artist,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  Future<rust.AudioStreamResult> resolveTrack({
+    required rust.CanonicalTrack track,
+    required rust.VpnMode mode,
+    int? socksPort,
+    required bool preferLossless,
+    int? maxBitrateKbps,
+    required bool allowVideoFallback,
+  }) => rust.resolveTrack(
+    track: track,
+    mode: mode,
+    socksPort: socksPort,
+    preferLossless: preferLossless,
+    maxBitrateKbps: maxBitrateKbps,
+    allowVideoFallback: allowVideoFallback,
+  );
+
+  rust.DspConfig dspDefaultConfig() => rust.dspDefaultConfig();
+  String dspBuildFilter({required rust.DspConfig config}) =>
+      rust.dspBuildFilter(config: config);
+  List<String> dspBuildProperties({required rust.DspConfig config}) =>
+      rust.dspBuildProperties(config: config);
+  double dspLoudnessGain({
+    required double sourceLufs,
+    required double targetLufs,
+    double? truePeakDb,
+  }) => rust.dspLoudnessGain(
+    sourceLufs: sourceLufs,
+    targetLufs: targetLufs,
+    truePeakDb: truePeakDb,
+  );
+  String dspQualityLabel({
+    String? codec,
+    int? bitrateKbps,
+    int? sampleRateHz,
+    int? bitDepth,
+  }) => rust.dspQualityLabel(
+    codec: codec,
+    bitrateKbps: bitrateKbps,
+    sampleRateHz: sampleRateHz,
+    bitDepth: bitDepth,
+  );
+  List<rust.AutoEqModel> autoeqSearch({
+    required String query,
+    required int limit,
+  }) => rust.autoeqSearch(query: query, limit: limit);
+  rust.AutoEqProfile autoeqParseProfile({
+    required String modelId,
+    required String text,
+  }) => rust.autoeqParseProfile(modelId: modelId, text: text);
+  Future<rust.AutoEqProfile> autoeqFetchProfile({
+    required String modelId,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.autoeqFetchProfile(
+    modelId: modelId,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  Future<rust.DownloadOutcome> downloadTrack({
+    required rust.DownloadRequest request,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.downloadTrack(request: request, mode: mode, socksPort: socksPort);
+
+  Future<List<rust.CanonicalTrack>> opensubsonicSearch({
+    required String baseUrl,
+    required String username,
+    required String password,
+    required String query,
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.opensubsonicSearch(
+    baseUrl: baseUrl,
+    username: username,
+    password: password,
+    query: query,
+    limit: limit,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  Future<List<rust.CanonicalTrack>> opensubsonicAlbum({
+    required String baseUrl,
+    required String username,
+    required String password,
+    required String albumId,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.opensubsonicAlbum(
+    baseUrl: baseUrl,
+    username: username,
+    password: password,
+    albumId: albumId,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  Future<rust.AudioStreamResult> opensubsonicResolve({
+    required rust.CanonicalTrack track,
+    required String baseUrl,
+    required String username,
+    required String password,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.opensubsonicResolve(
+    track: track,
+    baseUrl: baseUrl,
+    username: username,
+    password: password,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  List<rust.CanonicalTrack> planPrecache({
+    required List<rust.CanonicalTrack> queue,
+    required int currentIndex,
+    required int lookahead,
+  }) => rust.planPrecache(
+    queue: queue,
+    currentIndex: currentIndex,
+    lookahead: lookahead,
+  );
+
+  rust.StorageReport storageScan({
+    required String root,
+    required BigInt quotaBytes,
+  }) => rust.storageScan(root: root, quotaBytes: quotaBytes);
+  List<String> storagePruneLru({
+    required String root,
+    required BigInt quotaBytes,
+  }) => rust.storagePruneLru(root: root, quotaBytes: quotaBytes);
+  String storageCompressFlac({
+    required String sourcePath,
+    required String outputDir,
+  }) => rust.storageCompressFlac(sourcePath: sourcePath, outputDir: outputDir);
+  rust.LibraryAuditReport libraryAudit({
+    required List<rust.CanonicalTrack> tracks,
+  }) => rust.libraryAudit(tracks: tracks);
+  Float32List ringtoneWaveform({required String path, required int points}) =>
+      rust.ringtoneWaveform(path: path, points: points);
+  BigInt ringtoneCutWav({
+    required String sourcePath,
+    required String outputPath,
+    required BigInt startMs,
+    required BigInt endMs,
+    required BigInt fadeInMs,
+    required BigInt fadeOutMs,
+  }) => rust.ringtoneCutWav(
+    sourcePath: sourcePath,
+    outputPath: outputPath,
+    startMs: startMs,
+    endMs: endMs,
+    fadeInMs: fadeInMs,
+    fadeOutMs: fadeOutMs,
+  );
+
+  // ---- Sprint 3: lyrics / Wave / import --------------------------------------------------------
+  Future<rust.LyricsBundle> lyricsFetch({
+    required rust.CanonicalTrack track,
+    String? translateTo,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.lyricsFetch(
+    track: track,
+    translateTo: translateTo,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  Future<List<rust.CanonicalTrack>> lyricsSearch({
+    required String query,
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.lyricsSearch(
+    query: query,
+    limit: limit,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  List<rust.LyricsLine> lyricsParseLrc({required String text}) =>
+      rust.lyricsParseLrc(text: text);
+
+  rust.WavePlan waveGenerate({
+    required rust.WaveConfig config,
+    required List<rust.CanonicalTrack> candidates,
+    required rust.TasteProfile profile,
+    required List<rust.PlaybackHistoryEvent> history,
+    required List<String> bannedKeys,
+    int? nowMs,
+  }) => rust.waveGenerate(
+    config: config,
+    candidates: candidates,
+    profile: profile,
+    history: history,
+    bannedKeys: bannedKeys,
+    nowMs: nowMs,
+  );
+
+  rust.TasteProfile waveApplyEvent({
+    required rust.TasteProfile profile,
+    required rust.PlaybackHistoryEvent event,
+    required BigInt durationMs,
+    String? artist,
+  }) => rust.waveApplyEvent(
+    profile: profile,
+    event: event,
+    durationMs: durationMs,
+    artist: artist,
+  );
+
+  rust.TasteProfile waveAddWeight({
+    required rust.TasteProfile profile,
+    required String key,
+    required double delta,
+    int? nowMs,
+  }) => rust.waveAddWeight(
+    profile: profile,
+    key: key,
+    delta: delta,
+    nowMs: nowMs,
+  );
+
+  rust.WrappedStats wrappedStats({
+    required List<rust.PlaybackHistoryEvent> events,
+    required List<rust.CanonicalTrack> tracks,
+    required int periodStartMs,
+    required int periodEndMs,
+  }) => rust.wrappedStats(
+    events: events,
+    tracks: tracks,
+    periodStartMs: periodStartMs,
+    periodEndMs: periodEndMs,
+  );
+
+  List<rust.CanonicalTrack> smartPlaylistFilter({
+    required List<rust.CanonicalTrack> tracks,
+    required String rulesJson,
+    required List<rust.TrackFeatures> features,
+    required List<String> featureIds,
+    required List<rust.PlaybackHistoryEvent> history,
+    int? nowMs,
+  }) => rust.smartPlaylistFilter(
+    tracks: tracks,
+    rulesJson: rulesJson,
+    features: features,
+    featureIds: featureIds,
+    history: history,
+    nowMs: nowMs,
+  );
+
+  String? camelotFromKey({required String key}) =>
+      rust.camelotFromKey(key: key);
+  rust.TrackFeatures trackFeatures({
+    double? bpm,
+    String? key,
+    double? energy,
+  }) => rust.trackFeatures(bpm: bpm, key: key, energy: energy);
+  List<rust.CanonicalTrack> harmonicAutomix({
+    required List<rust.CanonicalTrack> tracks,
+    required List<rust.TrackFeatures> features,
+    required List<String> featureIds,
+  }) => rust.harmonicAutomix(
+    tracks: tracks,
+    features: features,
+    featureIds: featureIds,
+  );
+
+  rust.ImportParseResult importParse({
+    required String input,
+    String? sourceHint,
+  }) => rust.importParse(input: input, sourceHint: sourceHint);
+  rust.DeepLinkInfo? deepLinkParse({required String url}) =>
+      rust.deepLinkParse(url: url);
+  Future<rust.ImportParseResult> importResolveDeepLink({
+    required String url,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.importResolveDeepLink(url: url, mode: mode, socksPort: socksPort);
+  Future<rust.ImportReport> importMatchEntries({
+    required rust.ImportParseResult parsed,
+    required rust.VpnMode mode,
+    int? socksPort,
+    required int limit,
+  }) => rust.importMatchEntries(
+    parsed: parsed,
+    mode: mode,
+    socksPort: socksPort,
+    limit: limit,
+  );
+
+  // ---- Sprint 4: radio -----------------------------------------------------------------------
+  Future<List<rust.RadioStation>> radioSearch({
+    required String query,
+    String? tag,
+    String? country,
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.radioSearch(
+    query: query,
+    tag: tag,
+    country: country,
+    limit: limit,
+    mode: mode,
+    socksPort: socksPort,
+  );
+  Future<String> radioResolvePlaylist({
+    required String url,
+    required rust.RegionRoute regionRoute,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.radioResolvePlaylist(
+    url: url,
+    regionRoute: regionRoute,
+    mode: mode,
+    socksPort: socksPort,
+  );
+  rust.IcyMetadataEvent radioParseIcy({
+    required String raw,
+    String? stationName,
+  }) => rust.radioParseIcy(raw: raw, stationName: stationName);
+  List<rust.RadioStation> radioParseFallbackCatalog({required String json}) =>
+      rust.radioParseFallbackCatalog(json: json);
+  String radioParsePlaylist({required String content, String? baseUrl}) =>
+      rust.radioParsePlaylist(content: content, baseUrl: baseUrl);
+  Future<void> radioRecordingStart({
+    required rust.StreamRecordingConfig config,
+    required String streamUrl,
+    String? stationName,
+    required rust.RegionRoute regionRoute,
+    required rust.VpnMode mode,
+    int? socksPort,
+    required bool splitByTrack,
+  }) => rust.radioRecordingStart(
+    config: config,
+    streamUrl: streamUrl,
+    stationName: stationName,
+    regionRoute: regionRoute,
+    mode: mode,
+    socksPort: socksPort,
+    splitByTrack: splitByTrack,
+  );
+  String radioRecordingStop({required String stationId}) =>
+      rust.radioRecordingStop(stationId: stationId);
+  rust.RadioRecordingStatus? radioRecordingStatus({
+    required String stationId,
+  }) => rust.radioRecordingStatus(stationId: stationId);
+
+  // ---- Sprint 6: chords / health / sync / backup / LAN ---------------------------------------
+  rust.ChordSheet chordsParse({
+    required String input,
+    required String source,
+  }) => rust.chordsParse(input: input, source: source);
+  rust.ChordSheet chordsTranspose({
+    required rust.ChordSheet sheet,
+    required int semitones,
+  }) => rust.chordsTranspose(sheet: sheet, semitones: semitones);
+  Future<rust.ChordSheet> chordsFetchAmdm({
+    required String query,
+    String? baseUrl,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.chordsFetchAmdm(
+    query: query,
+    baseUrl: baseUrl,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  Future<rust.HealthReport> healthCheckAll({
+    required rust.VpnMode mode,
+    int? socksPort,
+    required int timeoutMs,
+  }) => rust.healthCheckAll(
+    mode: mode,
+    socksPort: socksPort,
+    timeoutMs: timeoutMs,
+  );
+
+  rust.SyncKeyMaterial syncDeriveKeys({
+    required String username,
+    required String password,
+  }) => rust.syncDeriveKeys(username: username, password: password);
+  rust.EncryptedSnapshot syncEncryptSnapshot({
+    required String keyHex,
+    required List<rust.SyncDocument> documents,
+    required String deviceId,
+  }) => rust.syncEncryptSnapshot(
+    keyHex: keyHex,
+    documents: documents,
+    deviceId: deviceId,
+  );
+  List<rust.SyncDocument> syncDecryptSnapshot({
+    required String keyHex,
+    required rust.EncryptedSnapshot snapshot,
+  }) => rust.syncDecryptSnapshot(keyHex: keyHex, snapshot: snapshot);
+  List<rust.SyncDocument> syncMergeDocuments({
+    required List<rust.SyncDocument> local,
+    required List<rust.SyncDocument> remote,
+  }) => rust.syncMergeDocuments(local: local, remote: remote);
+  Future<void> syncRegister({
+    required String serverUrl,
+    required String username,
+    required String password,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.syncRegister(
+    serverUrl: serverUrl,
+    username: username,
+    password: password,
+    mode: mode,
+    socksPort: socksPort,
+  );
+  Future<rust.SyncSession> syncLogin({
+    required String serverUrl,
+    required String username,
+    required String password,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.syncLogin(
+    serverUrl: serverUrl,
+    username: username,
+    password: password,
+    mode: mode,
+    socksPort: socksPort,
+  );
+  Future<void> syncPush({
+    required rust.SyncSession session,
+    required rust.EncryptedSnapshot snapshot,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.syncPush(
+    session: session,
+    snapshot: snapshot,
+    mode: mode,
+    socksPort: socksPort,
+  );
+  Future<rust.EncryptedSnapshot?> syncPull({
+    required rust.SyncSession session,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.syncPull(session: session, mode: mode, socksPort: socksPort);
+  Future<void> syncLogout({
+    required rust.SyncSession session,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.syncLogout(session: session, mode: mode, socksPort: socksPort);
+  Future<void> syncWebdavPut({
+    required String url,
+    required String username,
+    required String password,
+    required rust.EncryptedSnapshot snapshot,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.syncWebdavPut(
+    url: url,
+    username: username,
+    password: password,
+    snapshot: snapshot,
+    mode: mode,
+    socksPort: socksPort,
+  );
+  Future<rust.EncryptedSnapshot> syncWebdavGet({
+    required String url,
+    required String username,
+    required String password,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.syncWebdavGet(
+    url: url,
+    username: username,
+    password: password,
+    mode: mode,
+    socksPort: socksPort,
+  );
+  Future<rust.EncryptedSnapshot> syncGithubGet({
+    required String token,
+    required String repo,
+    required String path,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.syncGithubGet(
+    token: token,
+    repo: repo,
+    path: path,
+    mode: mode,
+    socksPort: socksPort,
+  );
+  Future<void> syncGithubPut({
+    required String token,
+    required String repo,
+    required String path,
+    required rust.EncryptedSnapshot snapshot,
+    String? sha,
+    required String message,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.syncGithubPut(
+    token: token,
+    repo: repo,
+    path: path,
+    snapshot: snapshot,
+    sha: sha,
+    message: message,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  String backupEncrypt({required String password, required String plaintext}) =>
+      rust.backupEncrypt(password: password, plaintext: plaintext);
+  String backupDecrypt({
+    required String password,
+    required String envelopeJson,
+  }) => rust.backupDecrypt(password: password, envelopeJson: envelopeJson);
+
+  Future<String> lanServerStart({
+    required int port,
+    required rust.LanPlaybackState initial,
+  }) => rust.lanServerStart(port: port, initial: initial);
+  bool lanServerStop() => rust.lanServerStop();
+  rust.LanPlaybackState? lanServerGetState() => rust.lanServerGetState();
+  void lanServerSetState({required rust.LanPlaybackState state}) =>
+      rust.lanServerSetState(state: state);
+  Future<rust.LanPlaybackState> lanClientGetState({required String addr}) =>
+      rust.lanClientGetState(addr: addr);
+  Future<rust.LanPlaybackState> lanClientSetState({
+    required String addr,
+    required rust.LanPlaybackState state,
+  }) => rust.lanClientSetState(addr: addr, state: state);
+  Future<rust.ClockSync> lanClientPing({required String addr}) =>
+      rust.lanClientPing(addr: addr);
+
+  // ---- Sprint 7: updater / endpoints ----------------------------------------------------------
+  Future<rust.UpdateCheck> updaterCheck({
+    required String repo,
+    String? manifestUrl,
+    required String currentVersion,
+    required String platform,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.updaterCheck(
+    repo: repo,
+    manifestUrl: manifestUrl,
+    currentVersion: currentVersion,
+    platform: platform,
+    mode: mode,
+    socksPort: socksPort,
+  );
+  Future<rust.UpdateDownload> updaterDownload({
+    required String url,
+    required String expectedSha256,
+    required String destPath,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.updaterDownload(
+    url: url,
+    expectedSha256: expectedSha256,
+    destPath: destPath,
+    mode: mode,
+    socksPort: socksPort,
+  );
+  String updaterPrepareWindows({
+    required String zipPath,
+    required String installDir,
+    required String scriptPath,
+  }) => rust.updaterPrepareWindows(
+    zipPath: zipPath,
+    installDir: installDir,
+    scriptPath: scriptPath,
+  );
+  void updaterLaunchWindowsScript({required String scriptPath}) =>
+      rust.updaterLaunchWindowsScript(scriptPath: scriptPath);
+  Future<rust.EndpointsUpdate> updaterRefreshEndpoints({
+    String? url,
+    required String destPath,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.updaterRefreshEndpoints(
+    url: url,
+    destPath: destPath,
+    mode: mode,
+    socksPort: socksPort,
+  );
+  rust.EndpointsUpdate endpointsReloadFile({required String path}) =>
+      rust.endpointsReloadFile(path: path);
+  String endpointsCurrentJson() => rust.endpointsCurrentJson();
+}
+
+/// Production implementation backed by the Rust core (`core_api`).
+class NativeCoreBridge extends CoreBridge {
+  @override
+  Future<String> initCrashGuard(String logDir) =>
+      rust.initCrashGuard(logDir: logDir);
+
+  @override
+  Future<List<String>> listCrashLogs(String logDir) =>
+      rust.listCrashLogs(logDir: logDir);
+
+  @override
+  Future<String> readCrashLog(String logDir, String fileName) =>
+      rust.readCrashLog(logDir: logDir, fileName: fileName);
+
+  @override
+  String coreVersion() => rust.coreVersion();
+
+  @override
+  rust.RouteDecision classifyRoute(String hostOrUrl, rust.VpnMode mode) =>
+      rust.classifyRoute(hostOrUrl: hostOrUrl, mode: mode);
+
+  @override
+  Future<rust.LocalScanReport> scanLocalLibrary(String root) =>
+      rust.scanLocalLibrary(root: root);
+
+  @override
+  Future<List<rust.CanonicalTrack>> ytmSearch({
+    required String query,
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.ytmSearch(
+    query: query,
+    limit: limit,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<rust.AudioStreamResult> ytmResolve({
+    required String videoId,
+    required rust.VpnMode mode,
+    int? socksPort,
+    int? maxBitrateKbps,
+  }) => rust.ytmResolve(
+    videoId: videoId,
+    mode: mode,
+    socksPort: socksPort,
+    maxBitrateKbps: maxBitrateKbps,
+  );
+
+  @override
+  String? vpnResolveBinary() => rust.vpnResolveBinary();
+
+  @override
+  Future<rust.VpnStatus> vpnInitialize({String? binaryPath}) =>
+      rust.vpnInitialize(binaryPath: binaryPath);
+
+  @override
+  Future<rust.VpnStatus> vpnStart({
+    required rust.VpnMode mode,
+    required int port,
+    String? nodePayload,
+  }) => rust.vpnStart(mode: mode, port: port, nodePayload: nodePayload);
+
+  @override
+  Future<rust.VpnStatus> vpnStop() => rust.vpnStop();
+
+  @override
+  rust.VpnStatus vpnStatus() => rust.vpnStatus();
+
+  @override
+  Future<List<rust.VpnNodeSummary>> vpnSetNodes(String payload) =>
+      rust.vpnSetNodes(payload: payload);
+
+  @override
+  List<rust.VpnNodeSummary> vpnNodes() => rust.vpnNodes();
+
+  @override
+  Future<List<rust.VpnNodeSummary>> vpnRefreshNodes(String subscriptionUrl) =>
+      rust.vpnRefreshNodes(subscriptionUrl: subscriptionUrl);
+
+  @override
+  Future<String> vpnFetchSubscription(String subscriptionUrl) =>
+      rust.vpnFetchSubscription(subscriptionUrl: subscriptionUrl);
+
+  @override
+  Future<rust.VpnNodeSummary?> vpnSelectFastestNode() =>
+      rust.vpnSelectFastestNode();
+
+  @override
+  void vpnValidateConfig(String jsonConfig) =>
+      rust.vpnValidateConfig(jsonConfig: jsonConfig);
+}
+
+/// Default provider; `main()` wires the initialized Rust bridge, tests override with a fake.
+final coreBridgeProvider = Provider<CoreBridge>((ref) => NativeCoreBridge());

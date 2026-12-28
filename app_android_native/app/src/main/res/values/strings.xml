@@ -1,0 +1,105 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OmniMusic</string>
+    <string name="library_root_title">OmniMusic</string>
+
+    <!-- Top bar -->
+    <string name="core_version_format">Ядро %1$s</string>
+    <string name="core_version_loading">Ядро: …</string>
+    <string name="core_version_error">Ядро недоступно</string>
+    <string name="vpn_button_off">VPN: выкл</string>
+    <string name="vpn_button_starting">VPN: запуск…</string>
+    <string name="vpn_button_on">VPN: вкл</string>
+    <string name="vpn_button_error">VPN: ошибка</string>
+    <string name="vpn_button_busy">VPN…</string>
+    <string name="vpn_nodes_button">Узлы</string>
+    <string name="vpn_status_format">%1$s:%2$d · узлов: %3$d%4$s</string>
+    <string name="vpn_status_plain_format">%1$s · узлов: %2$d%3$s</string>
+    <string name="vpn_active_node_format"> · %1$s</string>
+    <string name="vpn_status_stopped">остановлен</string>
+    <string name="vpn_status_starting">запускается</string>
+    <string name="vpn_status_running">работает</string>
+    <string name="vpn_status_error">ошибка</string>
+
+    <!-- VPN nodes dialog -->
+    <string name="vpn_nodes_title">Узлы VPN</string>
+    <string name="vpn_nodes_hint">Ссылки vless://, vmess://, trojan://, ss:// (по одной на строку) или JSON sing-box</string>
+    <string name="vpn_subscription_hint">URL подписки</string>
+    <string name="vpn_apply_nodes">Применить</string>
+    <string name="vpn_load_subscription">Загрузить подписку</string>
+    <string name="vpn_nodes_loaded">Загружено узлов: %1$d</string>
+    <string name="vpn_no_nodes">Нет узлов VPN. Добавьте подписку или конфигурацию.</string>
+    <string name="close">Закрыть</string>
+
+    <!-- Tabs -->
+    <string name="tab_wave">Моя волна</string>
+    <string name="tab_search">Поиск</string>
+    <string name="tab_radio">Радио</string>
+
+    <!-- Wave / local library -->
+    <string name="wave_scan_title">Локальная библиотека</string>
+    <string name="wave_path_label">Папка для сканирования</string>
+    <string name="wave_path_hint">/storage/emulated/0/Music</string>
+    <string name="wave_pick_folder">Выбрать папку</string>
+    <string name="wave_scan">Сканировать</string>
+    <string name="wave_scanning">Сканирование…</string>
+    <string name="wave_permission_needed">Нужен доступ к аудиофайлам для сканирования папки</string>
+    <string name="wave_folder_unresolved">Не удалось получить путь к выбранной папке. Введите путь вручную.</string>
+    <string name="wave_empty_path">Укажите путь к папке</string>
+    <string name="wave_scan_summary">Файлов: %1$d · CUE: %2$d · треков: %3$d</string>
+    <string name="wave_scan_issues">Замечания сканирования (%1$d)</string>
+    <string name="wave_no_tracks">Треки не найдены</string>
+    <string name="wave_idle">Выберите папку и запустите сканирование</string>
+    <string name="wave_track_meta">%1$s · %2$s</string>
+    <string name="unknown_artist">Неизвестный исполнитель</string>
+
+    <!-- Search -->
+    <string name="search_label">Поиск в YouTube Music</string>
+    <string name="search_hint">Исполнитель или трек</string>
+    <string name="search_action">Найти</string>
+    <string name="search_empty_query">Введите поисковый запрос</string>
+    <string name="search_progress">Поиск…</string>
+    <string name="search_no_results">Ничего не найдено</string>
+    <string name="search_results_count">Найдено: %1$d</string>
+    <string name="search_explicit">18+</string>
+    <string name="search_no_video_id">У результата нет YouTube ID</string>
+
+    <!-- Radio -->
+    <string name="radio_loading">Загрузка каталога…</string>
+    <string name="radio_empty">Каталог радиостанций пуст</string>
+    <string name="radio_meta">%1$s · %2$d kbps · %3$s</string>
+    <string name="radio_error">Не удалось загрузить каталог: %1$s</string>
+
+    <!-- Player / service -->
+    <string name="player_connecting">Подключение к плееру…</string>
+    <string name="player_not_connected">Плеер ещё не подключён</string>
+    <string name="playback_error">Ошибка воспроизведения: %1$s</string>
+    <string name="error_generic">Ошибка: %1$s</string>
+
+    <!-- Browse tree -->
+    <string name="node_wave">Моя волна</string>
+    <string name="node_wave_quick">Включить Мою волну</string>
+    <string name="node_wave_preset_road">В дорогу</string>
+    <string name="node_wave_preset_energy">Бодрое</string>
+    <string name="node_wave_preset_calm">Спокойное</string>
+    <string name="node_library">Медиатека</string>
+    <string name="node_library_favorites">Избранные треки</string>
+    <string name="node_library_playlists">Плейлисты</string>
+    <string name="node_library_recent">Недавние</string>
+    <string name="node_library_offline">Скачанное офлайн</string>
+    <string name="node_radio">Радио</string>
+    <string name="node_smart_playlists">Умные плейлисты</string>
+    <string name="node_smart_long">Длинные треки</string>
+    <string name="node_smart_cue">CUE-релизы</string>
+    <string name="node_smart_explicit">Explicit</string>
+    <string name="node_smart_lossless">Lossless</string>
+    <string name="node_empty_playlists">Плейлистов пока нет</string>
+
+    <!-- Player custom actions -->
+    <string name="action_like">Нравится</string>
+    <string name="action_dislike">Не нравится</string>
+    <string name="action_wave_from_track">Волна по треку</string>
+    <string name="action_rewind_15">−15 с</string>
+    <string name="action_forward_30">+30 с</string>
+    <string name="action_smart_replace">Smart Replace</string>
+</resources>

@@ -1,0 +1,358 @@
+//! Level 5 source: SoundCloud public API (keyless — discovers the public web client_id from the
+//! SoundCloud web bundle, then uses the public v2 search/track/transcoding endpoints).
+
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use core_models::{AudioCodec, AudioStreamResult, CanonicalTrack, QualityProfile, SearchFilter};
+use network::NetworkClient;
+use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+use plugin_traits::{MusicSource, SourceError};
+use serde_json::Value;
+
+const SC_WEB_BASE: &str = "https://soundcloud.com";
+const SC_API_BASE: &str = "https://api-v2.soundcloud.com";
+const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+#[derive(Debug, Clone)]
+pub struct SoundCloudSource {
+    network: NetworkClient,
+    web_base: String,
+    api_base: String,
+    client_id: Arc<Mutex<Option<String>>>,
+}
+
+impl SoundCloudSource {
+    pub fn new(network: NetworkClient) -> Self {
+        Self {
+            network,
+            web_base: SC_WEB_BASE.into(),
+            api_base: SC_API_BASE.into(),
+            client_id: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub fn with_bases(
+        network: NetworkClient,
+        web_base: impl Into<String>,
+        api_base: impl Into<String>,
+    ) -> Self {
+        Self {
+            network,
+            web_base: web_base.into().trim_end_matches('/').to_string(),
+            api_base: api_base.into().trim_end_matches('/').to_string(),
+            client_id: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    pub async fn client_id(&self) -> Result<String, SourceError> {
+        if let Some(id) = self
+            .client_id
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+        {
+            return Ok(id);
+        }
+        let mut headers = HashMap::new();
+        headers.insert("User-Agent".into(), BROWSER_UA.into());
+        headers.insert("Accept-Language".into(), "en-US,en;q=0.9".into());
+        let html = self
+            .network
+            .get_text(&self.web_base, &headers)
+            .await
+            .map_err(|e| SourceError::Network(format!("soundcloud web: {e}")))?;
+        let scripts = extract_script_urls(&html, &self.web_base);
+        for script_url in scripts.into_iter().take(12) {
+            if let Ok(js) = self.network.get_text(&script_url, &headers).await {
+                if let Some(id) = extract_client_id(&js) {
+                    *self.client_id.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.clone());
+                    return Ok(id);
+                }
+            }
+        }
+        Err(SourceError::Unsupported(
+            "could not discover SoundCloud web client_id".into(),
+        ))
+    }
+
+    async fn api_get(&self, path: &str) -> Result<Value, SourceError> {
+        let client_id = self.client_id().await?;
+        let sep = if path.contains('?') { '&' } else { '?' };
+        let url = format!("{}{path}{sep}client_id={client_id}", self.api_base);
+        self.network
+            .get_json(&url)
+            .await
+            .map_err(|e| SourceError::Network(e.to_string()))
+    }
+}
+
+#[async_trait]
+impl MusicSource for SoundCloudSource {
+    fn source_id(&self) -> &str {
+        "soundcloud"
+    }
+
+    async fn search(
+        &self,
+        query: &str,
+        filter: &SearchFilter,
+    ) -> Result<Vec<CanonicalTrack>, SourceError> {
+        if query.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let limit = if filter.limit == 0 {
+            20
+        } else {
+            filter.limit.min(100)
+        };
+        let path = format!(
+            "/search/tracks?q={}&limit={limit}&offset=0&linked_partitioning=0",
+            utf8_percent_encode(query.trim(), NON_ALPHANUMERIC)
+        );
+        let value = self.api_get(&path).await?;
+        Ok(parse_soundcloud_search(&value))
+    }
+
+    async fn resolve_stream(
+        &self,
+        track: &CanonicalTrack,
+        quality: &QualityProfile,
+    ) -> Result<AudioStreamResult, SourceError> {
+        let id = track
+            .source_hints
+            .get("soundcloud")
+            .ok_or_else(|| SourceError::Unsupported("track has no soundcloud hint".into()))?;
+        let track_json = self.api_get(&format!("/tracks/{id}")).await?;
+        let (transcoding_url, mime, bitrate) = select_progressive_transcoding(&track_json)?;
+        let client_id = self.client_id().await?;
+        let sep = if transcoding_url.contains('?') {
+            '&'
+        } else {
+            '?'
+        };
+        let stream_json = self
+            .network
+            .get_json(&format!("{transcoding_url}{sep}client_id={client_id}"))
+            .await
+            .map_err(|e| SourceError::Network(e.to_string()))?;
+        let url = stream_json
+            .get("url")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| SourceError::Parse("soundcloud transcoding returned no url".into()))?;
+        let codec = if mime.contains("mpeg") || mime.contains("mp3") {
+            AudioCodec::Mp3
+        } else if mime.contains("opus") {
+            AudioCodec::Opus
+        } else if mime.contains("aac") || mime.contains("mp4") {
+            AudioCodec::Aac
+        } else {
+            AudioCodec::Mp3
+        };
+        let cap = quality.max_bitrate_kbps.unwrap_or(u32::MAX);
+        if bitrate > cap {
+            return Err(SourceError::Unsupported(format!(
+                "soundcloud stream bitrate {bitrate} exceeds cap {cap}"
+            )));
+        }
+        Ok(AudioStreamResult {
+            url_or_path: url.to_string(),
+            codec,
+            container: if codec == AudioCodec::Mp3 {
+                "mp3".into()
+            } else {
+                "audio".into()
+            },
+            bitrate_kbps: bitrate,
+            sample_rate_hz: 44_100,
+            bit_depth: None,
+            replay_gain_db: None,
+            source_id: "soundcloud".into(),
+            is_lossless: false,
+            sponsorblock_skip_ranges: vec![],
+            headers: HashMap::new(),
+            expires_at_ms: None,
+        })
+    }
+}
+
+/// Extracts JS bundle URLs from the SoundCloud web HTML.
+pub fn extract_script_urls(html: &str, base: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut rest = html;
+    while let Some(idx) = rest.find("<script") {
+        let after = &rest[idx..];
+        let Some(tag_end) = after.find('>') else {
+            break;
+        };
+        let tag = &after[..tag_end];
+        if let Some(src_idx) = tag.find("src=\"") {
+            let src_rest = &tag[src_idx + 5..];
+            if let Some(end) = src_rest.find('"') {
+                let src = &src_rest[..end];
+                let url = if src.starts_with("http://") || src.starts_with("https://") {
+                    src.to_string()
+                } else if src.starts_with("//") {
+                    format!("https:{src}")
+                } else if src.starts_with('/') {
+                    format!("{}{src}", base.trim_end_matches('/'))
+                } else {
+                    src.to_string()
+                };
+                if !out.contains(&url) {
+                    out.push(url);
+                }
+            }
+        }
+        rest = &after[tag_end..];
+    }
+    out
+}
+
+/// Extracts `client_id:"..."` from a SoundCloud JS bundle.
+pub fn extract_client_id(js: &str) -> Option<String> {
+    for marker in [
+        "client_id:\"",
+        "client_id='",
+        "client_id:\"",
+        "\"client_id\":\"",
+    ] {
+        if let Some(idx) = js.find(marker) {
+            let start = idx + marker.len();
+            let rest = &js[start..];
+            let quote = if marker.ends_with('\'') { '\'' } else { '"' };
+            let end = rest.find(quote)?;
+            let candidate = &rest[..end];
+            if candidate.len() >= 16 && candidate.chars().all(|c| c.is_ascii_alphanumeric()) {
+                return Some(candidate.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Parses SoundCloud v2 `/search/tracks` response.
+pub fn parse_soundcloud_search(value: &Value) -> Vec<CanonicalTrack> {
+    let Some(items) = value.get("collection").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let Some(title) = item.get("title").and_then(Value::as_str) else {
+            continue;
+        };
+        let artist = item
+            .pointer("/user/username")
+            .and_then(Value::as_str)
+            .unwrap_or("Unknown artist");
+        let mut track = CanonicalTrack::new(title, vec![artist.to_string()]);
+        track.duration_ms = item.get("duration").and_then(Value::as_u64).unwrap_or(0);
+        track.cover_url = item
+            .get("artwork_url")
+            .and_then(Value::as_str)
+            .map(|s| s.replace("-large", "-t500x500"));
+        track.album = item
+            .get("genre")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        if let Some(id) = item.get("id").and_then(Value::as_u64) {
+            track
+                .source_hints
+                .insert("soundcloud".into(), id.to_string());
+        }
+        out.push(track);
+    }
+    out
+}
+
+/// Selects a progressive transcoding URL (`audio/mpeg`, `audio/ogg; codecs=opus` or AAC).
+pub fn select_progressive_transcoding(track: &Value) -> Result<(String, String, u32), SourceError> {
+    let transcodings = track
+        .pointer("/media/transcodings")
+        .and_then(Value::as_array)
+        .ok_or_else(|| SourceError::Parse("soundcloud track has no transcodings".into()))?;
+    for item in transcodings {
+        let protocol = item
+            .pointer("/format/protocol")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let url = item.get("url").and_then(Value::as_str).unwrap_or_default();
+        let mime = item
+            .pointer("/format/mime_type")
+            .and_then(Value::as_str)
+            .unwrap_or("audio/mpeg");
+        if protocol == "progressive" && !url.is_empty() {
+            let bitrate = if mime.contains("opus") {
+                160
+            } else if mime.contains("aac") || mime.contains("mp4") {
+                256
+            } else {
+                128
+            };
+            return Ok((url.to_string(), mime.to_string(), bitrate));
+        }
+    }
+    Err(SourceError::Unsupported(
+        "soundcloud track has no progressive transcoding".into(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn extracts_script_urls_and_client_id_from_web_bundles() {
+        let html = r#"<html><head><script crossorigin src="https://a-v2.sndcdn.com/assets/0-abc.js"></script><script src="/assets/1.js"></script></head></html>"#;
+        let urls = extract_script_urls(html, "https://soundcloud.com");
+        assert_eq!(urls.len(), 2);
+        assert!(urls[0].starts_with("https://a-v2.sndcdn.com/"));
+        let js =
+            r#"var x={};!function(){var e={client_id:"a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6"};}();"#;
+        assert_eq!(
+            extract_client_id(js).as_deref(),
+            Some("a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6")
+        );
+        assert!(extract_client_id("client_id:\"short\"").is_none());
+    }
+
+    #[test]
+    fn parses_search_and_selects_progressive_transcoding() {
+        let search = json!({
+            "collection": [{
+                "id": 12345,
+                "title": "Daft Punk - Around The World (Remix)",
+                "duration": 412000,
+                "genre": "Electronic",
+                "artwork_url": "https://i1.sndcdn.com/artworks-1-large.jpg",
+                "user": {"username": "Some Producer"}
+            }]
+        });
+        let tracks = parse_soundcloud_search(&search);
+        assert_eq!(tracks.len(), 1);
+        assert_eq!(tracks[0].source_hints["soundcloud"], "12345");
+        assert!(tracks[0]
+            .cover_url
+            .as_ref()
+            .unwrap()
+            .ends_with("-t500x500.jpg"));
+
+        let track = json!({
+            "media": {
+                "transcodings": [
+                    {"url": "https://api-v2.soundcloud.com/media/hls", "format": {"protocol": "hls", "mime_type": "audio/mpeg"}},
+                    {"url": "https://api-v2.soundcloud.com/media/prog", "format": {"protocol": "progressive", "mime_type": "audio/mpeg"}}
+                ]
+            }
+        });
+        let (url, mime, bitrate) = select_progressive_transcoding(&track).unwrap();
+        assert_eq!(url, "https://api-v2.soundcloud.com/media/prog");
+        assert_eq!(mime, "audio/mpeg");
+        assert_eq!(bitrate, 128);
+        assert!(select_progressive_transcoding(&json!({})).is_err());
+    }
+}

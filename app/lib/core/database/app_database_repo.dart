@@ -1,0 +1,1110 @@
+// Repository helpers for the shared SQLite schema (migrations 0001 + 0002).
+// All SQL is parameterized; stream URLs are never stored for tracks (radio stations excepted).
+import 'dart:convert';
+
+import 'package:drift/drift.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../src/rust/api.dart' as rust;
+import 'app_database.dart';
+
+const _uuid = Uuid();
+int _now() => DateTime.now().millisecondsSinceEpoch;
+
+class DbPlaylist {
+  const DbPlaylist({
+    required this.id,
+    required this.name,
+    this.description,
+    required this.isSmart,
+    this.smartRulesJson,
+  });
+  final String id;
+  final String name;
+  final String? description;
+  final bool isSmart;
+  final String? smartRulesJson;
+}
+
+class DbDownload {
+  const DbDownload({
+    required this.id,
+    required this.trackId,
+    required this.title,
+    required this.artistsJson,
+    required this.sourceId,
+    required this.quality,
+    required this.format,
+    required this.status,
+    required this.progressBytes,
+    required this.totalBytes,
+    required this.outputPath,
+    required this.error,
+    required this.createdAtMs,
+    required this.updatedAtMs,
+  });
+  final String id;
+  final String? trackId;
+  final String title;
+  final String artistsJson;
+  final String? sourceId;
+  final String quality;
+  final String format;
+  final String status;
+  final int progressBytes;
+  final int totalBytes;
+  final String? outputPath;
+  final String? error;
+  final int createdAtMs;
+  final int updatedAtMs;
+
+  List<String> get artists =>
+      (jsonDecode(artistsJson) as List).cast<String>().toList();
+}
+
+class DbPosition {
+  const DbPosition(this.positionMs, this.durationMs);
+  final int positionMs;
+  final int durationMs;
+}
+
+class DbAlarm {
+  const DbAlarm({
+    required this.id,
+    required this.label,
+    required this.hour,
+    required this.minute,
+    required this.daysMask,
+    required this.sourceType,
+    required this.sourceRef,
+    required this.fadeSeconds,
+    required this.enabled,
+    required this.lastFiredDate,
+  });
+  final String id;
+  final String label;
+  final int hour;
+  final int minute;
+  final int daysMask;
+  final String sourceType;
+  final String? sourceRef;
+  final int fadeSeconds;
+  final bool enabled;
+  final String? lastFiredDate;
+
+  String get timeLabel =>
+      '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+}
+
+class DbDspProfile {
+  const DbDspProfile({
+    required this.deviceId,
+    required this.presetId,
+    required this.autoEqModel,
+    required this.replayGainTargetLufs,
+    required this.drcEnabled,
+    required this.crossfadeMs,
+    required this.bitPerfect,
+  });
+  final String deviceId;
+  final String? presetId;
+  final String? autoEqModel;
+  final double replayGainTargetLufs;
+  final bool drcEnabled;
+  final int crossfadeMs;
+  final bool bitPerfect;
+}
+
+class DbChord {
+  const DbChord({
+    required this.title,
+    required this.artist,
+    required this.originalKey,
+    required this.content,
+    required this.format,
+    required this.source,
+  });
+  final String title;
+  final String artist;
+  final String? originalKey;
+  final String content;
+  final String format;
+  final String source;
+}
+
+extension AppDatabaseRepo on AppDatabase {
+  Future<List<QueryRow>> selectRows(
+    String sql, [
+    List<Variable<Object>> variables = const [],
+  ]) => customSelect(sql, variables: variables).get();
+
+  // ---- settings ---------------------------------------------------------------------------
+  Future<String?> getSetting(String key) async {
+    final rows = await selectRows(
+      'SELECT value_json FROM settings WHERE key = ?',
+      [Variable<String>(key)],
+    );
+    return rows.isEmpty ? null : rows.first.read<String>('value_json');
+  }
+
+  Future<void> setSetting(String key, String valueJson) => customStatement(
+    'INSERT INTO settings(key, value_json, updated_at_ms) VALUES (?,?,?) '
+    'ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at_ms=excluded.updated_at_ms',
+    [key, valueJson, _now()],
+  );
+
+  // ---- playlists / favorites --------------------------------------------------------------
+  Future<String> createPlaylist({
+    required String name,
+    String? description,
+    bool isSmart = false,
+    String? smartRulesJson,
+  }) async {
+    final id = _uuid.v4();
+    final now = _now();
+    await customStatement(
+      'INSERT INTO playlists(id, name, description, is_smart, smart_rules_json, created_at_ms, updated_at_ms) '
+      'VALUES (?,?,?,?,?,?,?)',
+      [id, name, description, isSmart ? 1 : 0, smartRulesJson, now, now],
+    );
+    return id;
+  }
+
+  Future<List<DbPlaylist>> playlists() async {
+    final rows = await selectRows(
+      'SELECT id, name, description, is_smart, smart_rules_json FROM playlists '
+      'ORDER BY updated_at_ms DESC',
+    );
+    return rows
+        .map(
+          (r) => DbPlaylist(
+            id: r.read<String>('id'),
+            name: r.read<String>('name'),
+            description: r.readNullable<String>('description'),
+            isSmart: r.read<int>('is_smart') == 1,
+            smartRulesJson: r.readNullable<String>('smart_rules_json'),
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> deletePlaylist(String id) async {
+    await customStatement('DELETE FROM playlists WHERE id = ?', [id]);
+  }
+
+  Future<void> addTrackToPlaylist(String playlistId, String trackId) async {
+    final existing = await selectRows(
+      'SELECT 1 FROM playlist_tracks WHERE playlist_id = ? AND track_id = ? LIMIT 1',
+      [Variable<String>(playlistId), Variable<String>(trackId)],
+    );
+    if (existing.isNotEmpty) return;
+    final rows = await selectRows(
+      'SELECT COALESCE(MAX(position) + 1, 0) AS next FROM playlist_tracks WHERE playlist_id = ?',
+      [Variable<String>(playlistId)],
+    );
+    final next = rows.first.read<int>('next');
+    await customStatement(
+      'INSERT INTO playlist_tracks(playlist_id, track_id, position, added_at_ms) VALUES (?,?,?,?)',
+      [playlistId, trackId, next, _now()],
+    );
+    await customStatement(
+      'UPDATE playlists SET updated_at_ms = ? WHERE id = ?',
+      [_now(), playlistId],
+    );
+  }
+
+  Future<List<String>> playlistTrackIds(String playlistId) async {
+    final rows = await selectRows(
+      'SELECT track_id FROM playlist_tracks WHERE playlist_id = ? ORDER BY position ASC',
+      [Variable<String>(playlistId)],
+    );
+    return rows.map((r) => r.read<String>('track_id')).toList();
+  }
+
+  Future<bool> isFavorite(String trackId) async {
+    final rows = await selectRows(
+      'SELECT 1 FROM favorites WHERE track_id = ? LIMIT 1',
+      [Variable<String>(trackId)],
+    );
+    return rows.isNotEmpty;
+  }
+
+  Future<List<String>> favoriteTrackIds() async {
+    final rows = await selectRows(
+      'SELECT track_id FROM favorites ORDER BY created_at_ms DESC',
+    );
+    return rows.map((r) => r.read<String>('track_id')).toList();
+  }
+
+  Future<bool> toggleFavorite(String trackId) async {
+    if (await isFavorite(trackId)) {
+      await customStatement('DELETE FROM favorites WHERE track_id = ?', [
+        trackId,
+      ]);
+      return false;
+    }
+    await customStatement(
+      'INSERT OR REPLACE INTO favorites(track_id, created_at_ms) VALUES (?,?)',
+      [trackId, _now()],
+    );
+    return true;
+  }
+
+  Future<List<rust.CanonicalTrack>> tracksByIds(List<String> ids) async {
+    final out = <rust.CanonicalTrack>[];
+    for (final id in ids) {
+      final rows = await selectRows(
+        'SELECT * FROM tracks WHERE id = ? LIMIT 1',
+        [Variable<String>(id)],
+      );
+      if (rows.isNotEmpty) out.add(await trackFromRow(rows.first));
+    }
+    return out;
+  }
+
+  // ---- play history / Wave ----------------------------------------------------------------
+  Future<void> recordPlayEvent(rust.PlaybackHistoryEvent event) async {
+    final trackId = event.trackId.isEmpty ? null : event.trackId;
+    if (trackId != null) {
+      final exists = await selectRows(
+        'SELECT 1 FROM tracks WHERE id = ? LIMIT 1',
+        [Variable<String>(trackId)],
+      );
+      if (exists.isEmpty) {
+        await customStatement(
+          'INSERT INTO play_history(track_id, started_at_ms, ms_played, completed, skipped_early, context) VALUES (NULL,?,?,?,?,?)',
+          [
+            event.startedAtMs.toInt(),
+            event.msPlayed.toInt(),
+            event.completed ? 1 : 0,
+            event.skippedEarly ? 1 : 0,
+            event.context,
+          ],
+        );
+        return;
+      }
+    }
+    await customStatement(
+      'INSERT INTO play_history(track_id, started_at_ms, ms_played, completed, skipped_early, context) VALUES (?,?,?,?,?,?)',
+      [
+        trackId,
+        event.startedAtMs.toInt(),
+        event.msPlayed.toInt(),
+        event.completed ? 1 : 0,
+        event.skippedEarly ? 1 : 0,
+        event.context,
+      ],
+    );
+  }
+
+  Future<List<rust.PlaybackHistoryEvent>> playHistory({int limit = 500}) async {
+    final rows = await selectRows(
+      'SELECT * FROM play_history ORDER BY started_at_ms DESC LIMIT ?',
+      [Variable<int>(limit)],
+    );
+    return rows
+        .map(
+          (r) => rust.PlaybackHistoryEvent(
+            trackId: r.readNullable<String>('track_id') ?? '',
+            startedAtMs: r.read<int>('started_at_ms'),
+            msPlayed: BigInt.from(r.read<int>('ms_played')),
+            completed: r.read<int>('completed') == 1,
+            skippedEarly: r.read<int>('skipped_early') == 1,
+            context: r.read<String>('context'),
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> saveTasteWeights(
+    String bucket,
+    Map<String, double> weights,
+  ) async {
+    final now = _now();
+    for (final entry in weights.entries) {
+      final sep = entry.key.indexOf(':');
+      final type = sep <= 0 ? 'track' : entry.key.substring(0, sep);
+      final key = sep <= 0 ? entry.key : entry.key.substring(sep + 1);
+      if (!const {'track', 'artist', 'genre', 'tag'}.contains(type)) continue;
+      await customStatement(
+        'INSERT INTO taste_time_weights(entity_type, entity_key, time_bucket, weight, updated_at_ms) '
+        'VALUES (?,?,?,?,?) ON CONFLICT(entity_type, entity_key, time_bucket) '
+        'DO UPDATE SET weight=excluded.weight, updated_at_ms=excluded.updated_at_ms',
+        [type, key, bucket, entry.value, now],
+      );
+    }
+  }
+
+  // ---- ban list ---------------------------------------------------------------------------
+  Future<void> addBan(String type, String key, {String? reason}) =>
+      customStatement(
+        'INSERT OR REPLACE INTO ban_list(entity_type, entity_key, reason, created_at_ms) VALUES (?,?,?,?)',
+        [type, key, reason, _now()],
+      );
+
+  Future<void> removeBan(String type, String key) => customStatement(
+    'DELETE FROM ban_list WHERE entity_type = ? AND entity_key = ?',
+    [type, key],
+  );
+
+  Future<List<String>> banSummary() async {
+    final rows = await selectRows(
+      'SELECT entity_type, entity_key, reason FROM ban_list ORDER BY created_at_ms DESC',
+    );
+    return rows
+        .map(
+          (r) =>
+              '${r.read<String>('entity_type')}:${r.read<String>('entity_key')}'
+              '${r.readNullable<String>('reason') == null ? '' : ' — ${r.readNullable<String>('reason')}'}',
+        )
+        .toList();
+  }
+
+  // ---- long-track resume ------------------------------------------------------------------
+  Future<void> savePosition(
+    String trackId,
+    int positionMs,
+    int durationMs,
+  ) => customStatement(
+    'INSERT INTO playback_positions(track_id, position_ms, duration_ms, updated_at_ms) VALUES (?,?,?,?) '
+    'ON CONFLICT(track_id) DO UPDATE SET position_ms=excluded.position_ms, '
+    'duration_ms=excluded.duration_ms, updated_at_ms=excluded.updated_at_ms',
+    [trackId, positionMs, durationMs, _now()],
+  );
+
+  Future<DbPosition?> getPosition(String trackId) async {
+    final rows = await selectRows(
+      'SELECT position_ms, duration_ms FROM playback_positions WHERE track_id = ? LIMIT 1',
+      [Variable<String>(trackId)],
+    );
+    if (rows.isEmpty) return null;
+    return DbPosition(
+      rows.first.read<int>('position_ms'),
+      rows.first.read<int>('duration_ms'),
+    );
+  }
+
+  // ---- lyrics / chords cache --------------------------------------------------------------
+  Future<void> saveLyricsCache({
+    required String trackKey,
+    String? trackId,
+    required String title,
+    required String artist,
+    required rust.LyricsPayload payload,
+    String? rawLrc,
+  }) => customStatement(
+    'INSERT INTO lyrics_cache(track_key, track_id, title, artist, provider, plain, synced_json, language, raw_lrc, updated_at_ms) '
+    'VALUES (?,?,?,?,?,?,?,?,?,?) ON CONFLICT(track_key) DO UPDATE SET provider=excluded.provider, '
+    'plain=excluded.plain, synced_json=excluded.synced_json, language=excluded.language, '
+    'raw_lrc=excluded.raw_lrc, updated_at_ms=excluded.updated_at_ms',
+    [
+      trackKey,
+      trackId,
+      title,
+      artist,
+      payload.provider,
+      payload.plain,
+      jsonEncode([
+        for (final line in payload.synced)
+          {'timestamp_ms': line.timestampMs.toInt(), 'text': line.text},
+      ]),
+      payload.language,
+      rawLrc,
+      _now(),
+    ],
+  );
+
+  Future<rust.LyricsBundle?> loadLyricsCache(
+    String trackKey, {
+    String? translateTo,
+  }) async {
+    final rows = await selectRows(
+      'SELECT * FROM lyrics_cache WHERE track_key = ? LIMIT 1',
+      [Variable<String>(trackKey)],
+    );
+    if (rows.isEmpty) return null;
+    final r = rows.first;
+    final synced = (jsonDecode(r.read<String>('synced_json')) as List)
+        .map(
+          (e) => rust.LyricsLine(
+            timestampMs: BigInt.from(
+              ((e as Map)['timestamp_ms'] as num).toInt(),
+            ),
+            text: (e['text'] as String?) ?? '',
+          ),
+        )
+        .toList();
+    rust.LyricsPayload? translation;
+    if (translateTo != null) {
+      final tr = await selectRows(
+        'SELECT provider, lines_json FROM lyrics_translations WHERE track_key = ? AND target_language = ?',
+        [Variable<String>(trackKey), Variable<String>(translateTo)],
+      );
+      if (tr.isNotEmpty) {
+        final lines = (jsonDecode(tr.first.read<String>('lines_json')) as List)
+            .map(
+              (e) => rust.LyricsLine(
+                timestampMs: BigInt.from(
+                  ((e as Map)['timestamp_ms'] as num).toInt(),
+                ),
+                text: (e['text'] as String?) ?? '',
+              ),
+            )
+            .toList();
+        translation = rust.LyricsPayload(
+          provider: tr.first.read<String>('provider'),
+          plain: lines.map((l) => l.text).join('\n'),
+          synced: lines,
+          language: translateTo,
+        );
+      }
+    }
+    return rust.LyricsBundle(
+      lyrics: rust.LyricsPayload(
+        provider: r.read<String>('provider'),
+        plain: r.readNullable<String>('plain'),
+        synced: synced,
+        language: r.readNullable<String>('language'),
+      ),
+      translation: translation,
+      attempts: const ['sqlite-cache'],
+    );
+  }
+
+  Future<void> saveLyricsTranslation({
+    required String trackKey,
+    required String targetLanguage,
+    required String provider,
+    required List<rust.LyricsLine> lines,
+  }) => customStatement(
+    'INSERT INTO lyrics_translations(track_key, target_language, provider, lines_json, updated_at_ms) VALUES (?,?,?,?,?) '
+    'ON CONFLICT(track_key, target_language) DO UPDATE SET provider=excluded.provider, '
+    'lines_json=excluded.lines_json, updated_at_ms=excluded.updated_at_ms',
+    [
+      trackKey,
+      targetLanguage,
+      provider,
+      jsonEncode([
+        for (final line in lines)
+          {'timestamp_ms': line.timestampMs.toInt(), 'text': line.text},
+      ]),
+      _now(),
+    ],
+  );
+
+  Future<void> saveChordCache({
+    required String trackKey,
+    required String title,
+    required String artist,
+    String? originalKey,
+    required String content,
+    required String format,
+    required String source,
+  }) => customStatement(
+    'INSERT INTO chords_cache(track_key, title, artist, original_key, content, format, source, updated_at_ms) '
+    'VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(track_key) DO UPDATE SET content=excluded.content, '
+    'format=excluded.format, source=excluded.source, original_key=excluded.original_key, updated_at_ms=excluded.updated_at_ms',
+    [trackKey, title, artist, originalKey, content, format, source, _now()],
+  );
+
+  Future<DbChord?> getChordCache(String trackKey) async {
+    final rows = await selectRows(
+      'SELECT * FROM chords_cache WHERE track_key = ? LIMIT 1',
+      [Variable<String>(trackKey)],
+    );
+    if (rows.isEmpty) return null;
+    final r = rows.first;
+    return DbChord(
+      title: r.read<String>('title'),
+      artist: r.read<String>('artist'),
+      originalKey: r.readNullable<String>('original_key'),
+      content: r.read<String>('content'),
+      format: r.read<String>('format'),
+      source: r.read<String>('source'),
+    );
+  }
+
+  // ---- downloads --------------------------------------------------------------------------
+  Future<String> insertDownload({
+    String? trackId,
+    required String title,
+    required List<String> artists,
+    String? sourceId,
+    String quality = 'auto',
+    String format = 'auto',
+    String status = 'pending',
+  }) async {
+    final id = _uuid.v4();
+    final now = _now();
+    await customStatement(
+      'INSERT INTO downloads(id, track_id, title, artists_json, source_id, quality, format, status, '
+      'progress_bytes, total_bytes, created_at_ms, updated_at_ms) VALUES (?,?,?,?,?,?,?,?,0,0,?,?)',
+      [
+        id,
+        trackId,
+        title,
+        jsonEncode(artists),
+        sourceId,
+        quality,
+        format,
+        status,
+        now,
+        now,
+      ],
+    );
+    return id;
+  }
+
+  Future<void> updateDownload(
+    String id, {
+    String? status,
+    int? progressBytes,
+    int? totalBytes,
+    String? outputPath,
+    String? error,
+  }) => customStatement(
+    'UPDATE downloads SET status = COALESCE(?, status), progress_bytes = COALESCE(?, progress_bytes), '
+    'total_bytes = COALESCE(?, total_bytes), output_path = COALESCE(?, output_path), '
+    'error = ?, updated_at_ms = ? WHERE id = ?',
+    [status, progressBytes, totalBytes, outputPath, error, _now(), id],
+  );
+
+  Future<void> deleteDownload(String id) =>
+      customStatement('DELETE FROM downloads WHERE id = ?', [id]);
+
+  Future<List<DbDownload>> downloads() async {
+    final rows = await selectRows(
+      'SELECT * FROM downloads ORDER BY created_at_ms DESC',
+    );
+    return rows
+        .map(
+          (r) => DbDownload(
+            id: r.read<String>('id'),
+            trackId: r.readNullable<String>('track_id'),
+            title: r.read<String>('title'),
+            artistsJson: r.read<String>('artists_json'),
+            sourceId: r.readNullable<String>('source_id'),
+            quality: r.read<String>('quality'),
+            format: r.read<String>('format'),
+            status: r.read<String>('status'),
+            progressBytes: r.read<int>('progress_bytes'),
+            totalBytes: r.read<int>('total_bytes'),
+            outputPath: r.readNullable<String>('output_path'),
+            error: r.readNullable<String>('error'),
+            createdAtMs: r.read<int>('created_at_ms'),
+            updatedAtMs: r.read<int>('updated_at_ms'),
+          ),
+        )
+        .toList();
+  }
+
+  // ---- radio ------------------------------------------------------------------------------
+  Future<int> startRadioHistory(String stationId) async {
+    final now = _now();
+    await customStatement(
+      'INSERT INTO radio_history(station_id, started_at_ms) VALUES (?,?)',
+      [stationId, now],
+    );
+    final rows = await selectRows('SELECT last_insert_rowid() AS id');
+    return rows.first.read<int>('id');
+  }
+
+  Future<void> finishRadioHistory(int id, {String? recordingPath}) =>
+      customStatement(
+        'UPDATE radio_history SET ended_at_ms = ?, recording_path = COALESCE(?, recording_path) WHERE id = ?',
+        [_now(), recordingPath, id],
+      );
+
+  Future<List<String>> radioHistory() async {
+    final rows = await selectRows(
+      'SELECT station_id, started_at_ms, ended_at_ms, recording_path FROM radio_history '
+      'ORDER BY started_at_ms DESC LIMIT 100',
+    );
+    return rows
+        .map(
+          (r) =>
+              '${r.read<String>('station_id')} @ ${r.read<int>('started_at_ms')}'
+              '${r.readNullable<String>('recording_path') == null ? '' : ' → ${r.readNullable<String>('recording_path')}'}',
+        )
+        .toList();
+  }
+
+  Future<void> addNowPlaying({
+    required String title,
+    String? artist,
+    String source = 'radio',
+    Map<String, dynamic> metadata = const {},
+  }) => customStatement(
+    'INSERT INTO now_playing_log(title, artist, source, recognized_at_ms, metadata_json) VALUES (?,?,?,?,?)',
+    [title, artist, source, _now(), jsonEncode(metadata)],
+  );
+
+  Future<List<String>> nowPlayingLog({int limit = 100}) async {
+    final rows = await selectRows(
+      'SELECT title, artist, source, recognized_at_ms FROM now_playing_log '
+      'ORDER BY recognized_at_ms DESC LIMIT ?',
+      [Variable<int>(limit)],
+    );
+    return rows.map((r) {
+      final artist = r.readNullable<String>('artist');
+      return '${artist == null ? '' : '$artist — '}${r.read<String>('title')} '
+          '(${r.read<String>('source')}, ${r.read<int>('recognized_at_ms')})';
+    }).toList();
+  }
+
+  // ---- alarms / DSP profiles / features / import / sync / releases ------------------------
+  Future<String> saveAlarm({
+    String? id,
+    required String label,
+    required int hour,
+    required int minute,
+    int daysMask = 127,
+    String sourceType = 'wave',
+    String? sourceRef,
+    int fadeSeconds = 60,
+    bool enabled = true,
+  }) async {
+    final alarmId = id ?? _uuid.v4();
+    await customStatement(
+      'INSERT INTO alarms(id, label, hour, minute, days_mask, source_type, source_ref, fade_seconds, enabled) '
+      'VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET label=excluded.label, hour=excluded.hour, '
+      'minute=excluded.minute, days_mask=excluded.days_mask, source_type=excluded.source_type, '
+      'source_ref=excluded.source_ref, fade_seconds=excluded.fade_seconds, enabled=excluded.enabled',
+      [
+        alarmId,
+        label,
+        hour,
+        minute,
+        daysMask,
+        sourceType,
+        sourceRef,
+        fadeSeconds,
+        enabled ? 1 : 0,
+      ],
+    );
+    return alarmId;
+  }
+
+  Future<List<DbAlarm>> alarms() async {
+    final rows = await selectRows(
+      'SELECT * FROM alarms ORDER BY hour ASC, minute ASC',
+    );
+    return rows
+        .map(
+          (r) => DbAlarm(
+            id: r.read<String>('id'),
+            label: r.read<String>('label'),
+            hour: r.read<int>('hour'),
+            minute: r.read<int>('minute'),
+            daysMask: r.read<int>('days_mask'),
+            sourceType: r.read<String>('source_type'),
+            sourceRef: r.readNullable<String>('source_ref'),
+            fadeSeconds: r.read<int>('fade_seconds'),
+            enabled: r.read<int>('enabled') == 1,
+            lastFiredDate: r.readNullable<String>('last_fired_date'),
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> deleteAlarm(String id) =>
+      customStatement('DELETE FROM alarms WHERE id = ?', [id]);
+
+  Future<void> markAlarmFired(String id, String date) => customStatement(
+    'UPDATE alarms SET last_fired_date = ? WHERE id = ?',
+    [date, id],
+  );
+
+  Future<void> saveDspProfile(DbDspProfile profile) => customStatement(
+    'INSERT INTO output_dsp_profiles(device_id, preset_id, auto_eq_model, replay_gain_target_lufs, '
+    'drc_enabled, crossfade_ms, bit_perfect, updated_at_ms) VALUES (?,?,?,?,?,?,?,?) '
+    'ON CONFLICT(device_id) DO UPDATE SET preset_id=excluded.preset_id, auto_eq_model=excluded.auto_eq_model, '
+    'replay_gain_target_lufs=excluded.replay_gain_target_lufs, drc_enabled=excluded.drc_enabled, '
+    'crossfade_ms=excluded.crossfade_ms, bit_perfect=excluded.bit_perfect, updated_at_ms=excluded.updated_at_ms',
+    [
+      profile.deviceId,
+      profile.presetId,
+      profile.autoEqModel,
+      profile.replayGainTargetLufs,
+      profile.drcEnabled ? 1 : 0,
+      profile.crossfadeMs,
+      profile.bitPerfect ? 1 : 0,
+      _now(),
+    ],
+  );
+
+  Future<DbDspProfile?> dspProfile(String deviceId) async {
+    final rows = await selectRows(
+      'SELECT * FROM output_dsp_profiles WHERE device_id = ? LIMIT 1',
+      [Variable<String>(deviceId)],
+    );
+    if (rows.isEmpty) return null;
+    final r = rows.first;
+    return DbDspProfile(
+      deviceId: r.read<String>('device_id'),
+      presetId: r.readNullable<String>('preset_id'),
+      autoEqModel: r.readNullable<String>('auto_eq_model'),
+      replayGainTargetLufs: r.read<double>('replay_gain_target_lufs'),
+      drcEnabled: r.read<int>('drc_enabled') == 1,
+      crossfadeMs: r.read<int>('crossfade_ms'),
+      bitPerfect: r.read<int>('bit_perfect') == 1,
+    );
+  }
+
+  Future<void> saveImportJob({
+    required String source,
+    required String input,
+    required String status,
+    required int total,
+    required int matched,
+    required String reportJson,
+  }) => customStatement(
+    'INSERT INTO import_jobs(id, source, input, status, total_items, matched_items, report_json, created_at_ms, updated_at_ms) '
+    'VALUES (?,?,?,?,?,?,?,?,?)',
+    [
+      _uuid.v4(),
+      source,
+      input,
+      status,
+      total,
+      matched,
+      reportJson,
+      _now(),
+      _now(),
+    ],
+  );
+
+  Future<void> saveFeatures(
+    String trackId, {
+    double? bpm,
+    String? camelot,
+    double? energy,
+  }) => customStatement(
+    'INSERT INTO track_features(track_id, bpm, camelot, energy, analyzed_at_ms) VALUES (?,?,?,?,?) '
+    'ON CONFLICT(track_id) DO UPDATE SET bpm=excluded.bpm, camelot=excluded.camelot, '
+    'energy=excluded.energy, analyzed_at_ms=excluded.analyzed_at_ms',
+    [trackId, bpm, camelot, energy, _now()],
+  );
+
+  Future<void> upsertSyncDocument(
+    String collection,
+    String entityId,
+    String payloadJson, {
+    int? updatedAtMs,
+    bool deleted = false,
+  }) => customStatement(
+    'INSERT INTO sync_documents(collection, entity_id, payload_json, updated_at_ms, deleted) VALUES (?,?,?,?,?) '
+    'ON CONFLICT(collection, entity_id) DO UPDATE SET payload_json=excluded.payload_json, '
+    'updated_at_ms=excluded.updated_at_ms, deleted=excluded.deleted',
+    [collection, entityId, payloadJson, updatedAtMs ?? _now(), deleted ? 1 : 0],
+  );
+
+  Future<List<rust.SyncDocument>> syncDocuments() async {
+    final rows = await selectRows('SELECT * FROM sync_documents');
+    return rows
+        .map(
+          (r) => rust.SyncDocument(
+            collection: r.read<String>('collection'),
+            entityId: r.read<String>('entity_id'),
+            payloadJson: r.read<String>('payload_json'),
+            updatedAtMs: r.read<int>('updated_at_ms'),
+            deleted: r.read<int>('deleted') == 1,
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> addSyncPeer(
+    String name, {
+    String? address,
+    String? fingerprint,
+  }) => customStatement(
+    'INSERT INTO sync_peers(id, name, address, fingerprint, created_at_ms) VALUES (?,?,?,?,?) '
+    'ON CONFLICT(id) DO UPDATE SET name=excluded.name, address=excluded.address, fingerprint=excluded.fingerprint',
+    [_uuid.v4(), name, address, fingerprint, _now()],
+  );
+
+  Future<void> addTrackedArtist(
+    String displayName, {
+    String? sourceId,
+    String? externalId,
+  }) => customStatement(
+    'INSERT OR IGNORE INTO tracked_artists(artist_key, display_name, external_id, source_id, created_at_ms) '
+    'VALUES (?,?,?,?,?)',
+    [
+      displayName.toLowerCase().trim(),
+      displayName,
+      externalId,
+      sourceId,
+      _now(),
+    ],
+  );
+
+  Future<void> saveReleaseReleases(
+    List<rust.ArtistRelease> releases,
+    String artistKey,
+  ) async {
+    for (final rel in releases) {
+      await customStatement(
+        'INSERT OR IGNORE INTO release_radar(id, artist_key, title, album, release_date, cover_url, source_id, remote_id, discovered_at_ms) '
+        'VALUES (?,?,?,?,?,?,?,?,?)',
+        [
+          '${rel.sourceId}:${rel.remoteId}',
+          artistKey,
+          rel.title,
+          rel.album,
+          rel.releaseDate,
+          rel.coverUrl,
+          rel.sourceId,
+          rel.remoteId,
+          _now(),
+        ],
+      );
+    }
+    await customStatement(
+      'UPDATE tracked_artists SET last_checked_at_ms = ? WHERE artist_key = ?',
+      [_now(), artistKey],
+    );
+  }
+
+  Future<List<Map<String, Object?>>> releaseRadar({int limit = 100}) async {
+    final rows = await selectRows(
+      'SELECT id, artist_key, title, album, release_date, cover_url, source_id, remote_id, seen '
+      'FROM release_radar ORDER BY release_date DESC, discovered_at_ms DESC LIMIT ?',
+      [Variable<int>(limit)],
+    );
+    return rows
+        .map(
+          (r) => <String, Object?>{
+            'id': r.read<String>('id'),
+            'artist_key': r.read<String>('artist_key'),
+            'title': r.read<String>('title'),
+            'album': r.readNullable<String>('album'),
+            'release_date': r.readNullable<String>('release_date'),
+            'cover_url': r.readNullable<String>('cover_url'),
+            'source_id': r.readNullable<String>('source_id'),
+            'remote_id': r.readNullable<String>('remote_id'),
+            'seen': r.read<int>('seen') == 1,
+          },
+        )
+        .toList();
+  }
+
+  Future<List<String>> trackedArtists() async {
+    final rows = await selectRows(
+      'SELECT display_name FROM tracked_artists ORDER BY display_name COLLATE NOCASE',
+    );
+    return rows.map((r) => r.read<String>('display_name')).toList();
+  }
+
+  // ---- radio stations / recordings ---------------------------------------------------------
+  Future<List<rust.RadioStation>> savedRadioStations() async {
+    final rows = await selectRows(
+      'SELECT * FROM radio_stations ORDER BY is_favorite DESC, name COLLATE NOCASE',
+    );
+    return rows.map(_radioStationFromRow).toList();
+  }
+
+  rust.RadioStation _radioStationFromRow(QueryRow r) {
+    final route = switch (r.read<String>('region_route')) {
+      'DirectRF' => rust.RegionRoute.directRf,
+      'ProxyEU' => rust.RegionRoute.proxyEu,
+      _ => rust.RegionRoute.auto,
+    };
+    final tags = (jsonDecode(r.read<String>('tags_json')) as List)
+        .map((e) => e.toString())
+        .toList();
+    return rust.RadioStation(
+      id: r.read<String>('id'),
+      name: r.read<String>('name'),
+      streamUrl: r.read<String>('stream_url'),
+      homepage: r.readNullable<String>('homepage'),
+      faviconUrl: r.readNullable<String>('favicon_url'),
+      countryCode: r.read<String>('country_code'),
+      tags: tags,
+      codec: r.read<String>('codec'),
+      bitrateKbps: r.read<int>('bitrate_kbps'),
+      regionRoute: route,
+      isCustom: r.read<int>('is_custom') == 1,
+    );
+  }
+
+  Future<void> upsertRadioStation(rust.RadioStation station) => customStatement(
+    'INSERT INTO radio_stations(id, name, stream_url, homepage, favicon_url, country_code, tags_json, '
+    'codec, bitrate_kbps, region_route, is_custom, is_favorite, created_at_ms, updated_at_ms) '
+    'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, '
+    'stream_url=excluded.stream_url, homepage=excluded.homepage, favicon_url=excluded.favicon_url, '
+    'country_code=excluded.country_code, tags_json=excluded.tags_json, codec=excluded.codec, '
+    'bitrate_kbps=excluded.bitrate_kbps, region_route=excluded.region_route, '
+    'is_custom=excluded.is_custom, updated_at_ms=excluded.updated_at_ms',
+    [
+      station.id,
+      station.name,
+      station.streamUrl,
+      station.homepage,
+      station.faviconUrl,
+      station.countryCode,
+      jsonEncode(station.tags),
+      station.codec,
+      station.bitrateKbps,
+      switch (station.regionRoute) {
+        rust.RegionRoute.directRf => 'DirectRF',
+        rust.RegionRoute.proxyEu => 'ProxyEU',
+        rust.RegionRoute.auto => 'Auto',
+      },
+      station.isCustom ? 1 : 0,
+      0,
+      _now(),
+      _now(),
+    ],
+  );
+
+  Future<bool> toggleRadioFavorite(String stationId) async {
+    final rows = await selectRows(
+      'SELECT is_favorite FROM radio_stations WHERE id = ? LIMIT 1',
+      [Variable<String>(stationId)],
+    );
+    if (rows.isEmpty) return false;
+    final next = rows.first.read<int>('is_favorite') == 1 ? 0 : 1;
+    await customStatement(
+      'UPDATE radio_stations SET is_favorite = ?, updated_at_ms = ? WHERE id = ?',
+      [next, _now(), stationId],
+    );
+    return next == 1;
+  }
+
+  Future<List<String>> favoriteRadioIds() async {
+    final rows = await selectRows(
+      'SELECT id FROM radio_stations WHERE is_favorite = 1 ORDER BY name COLLATE NOCASE',
+    );
+    return rows.map((r) => r.read<String>('id')).toList();
+  }
+
+  Future<void> deleteCustomRadio(String stationId) => customStatement(
+    'DELETE FROM radio_stations WHERE id = ? AND is_custom = 1',
+    [stationId],
+  );
+
+  Future<void> saveRadioRecording({
+    required String stationId,
+    required String path,
+    required int startedAtMs,
+    int? endedAtMs,
+    int sizeBytes = 0,
+    String format = 'stream',
+  }) => customStatement(
+    'INSERT OR REPLACE INTO radio_recordings(id, station_id, path, started_at_ms, ended_at_ms, size_bytes, format) '
+    'VALUES (?,?,?,?,?,?,?)',
+    [
+      '$stationId-$startedAtMs',
+      stationId,
+      path,
+      startedAtMs,
+      endedAtMs,
+      sizeBytes,
+      format,
+    ],
+  );
+
+  // ---- Taste / bans / features -------------------------------------------------------------
+  Future<Map<String, double>> tasteWeightsForBucket(String bucket) async {
+    final rows = await selectRows(
+      'SELECT entity_type, entity_key, weight FROM taste_time_weights WHERE time_bucket = ?',
+      [Variable<String>(bucket)],
+    );
+    return {
+      for (final r in rows)
+        '${r.read<String>('entity_type')}:${r.read<String>('entity_key')}': r
+            .read<double>('weight'),
+    };
+  }
+
+  Future<Map<String, double>> allTasteWeights() async {
+    final rows = await selectRows(
+      'SELECT entity_type, entity_key, SUM(weight) AS total FROM taste_time_weights GROUP BY entity_type, entity_key',
+    );
+    return {
+      for (final r in rows)
+        '${r.read<String>('entity_type')}:${r.read<String>('entity_key')}': r
+            .read<double>('total'),
+    };
+  }
+
+  Future<List<String>> bannedWaveKeys() async {
+    final rows = await selectRows(
+      'SELECT entity_type, entity_key FROM ban_list ORDER BY created_at_ms DESC',
+    );
+    return rows
+        .map(
+          (r) =>
+              '${r.read<String>('entity_type')}:${r.read<String>('entity_key')}',
+        )
+        .toList();
+  }
+
+  Future<Map<String, rust.TrackFeatures>> trackFeatures() async {
+    final rows = await selectRows('SELECT * FROM track_features');
+    return {
+      for (final r in rows)
+        r.read<String>('track_id'): rust.TrackFeatures(
+          bpm: r.readNullable<double>('bpm'),
+          camelot: r.readNullable<String>('camelot'),
+          energy: r.readNullable<double>('energy'),
+        ),
+    };
+  }
+
+  // ---- offline queue -----------------------------------------------------------------------
+  Future<List<Map<String, Object?>>> pendingOfflineActions({
+    int limit = 50,
+  }) async {
+    final rows = await selectRows(
+      "SELECT id, action_type, payload_json, attempts FROM offline_action_queue "
+      "WHERE status = 'pending' AND next_attempt_at_ms <= ? ORDER BY id ASC LIMIT ?",
+      [Variable<int>(_now()), Variable<int>(limit)],
+    );
+    return rows
+        .map(
+          (r) => <String, Object?>{
+            'id': r.read<int>('id'),
+            'action_type': r.read<String>('action_type'),
+            'payload_json': r.read<String>('payload_json'),
+            'attempts': r.read<int>('attempts'),
+          },
+        )
+        .toList();
+  }
+
+  Future<int> offlineQueueCount() async {
+    final rows = await selectRows(
+      "SELECT COUNT(*) AS c FROM offline_action_queue WHERE status IN ('pending', 'running')",
+    );
+    return rows.first.read<int>('c');
+  }
+
+  Future<void> markOfflineAction(
+    int id, {
+    required String status,
+    String? error,
+    int? retryDelayMs,
+  }) => customStatement(
+    'UPDATE offline_action_queue SET status = ?, attempts = attempts + 1, last_error = ?, '
+    'next_attempt_at_ms = ? WHERE id = ?',
+    [status, error, _now() + (retryDelayMs ?? 0), id],
+  );
+
+  Future<void> enqueueUniqueOfflineAction(
+    String actionType,
+    String payloadJson,
+  ) async {
+    final rows = await selectRows(
+      "SELECT 1 FROM offline_action_queue WHERE action_type = ? AND payload_json = ? AND status IN ('pending', 'running') LIMIT 1",
+      [Variable<String>(actionType), Variable<String>(payloadJson)],
+    );
+    if (rows.isNotEmpty) return;
+    await customStatement(
+      'INSERT INTO offline_action_queue(action_type, payload_json, created_at_ms) VALUES (?,?,?)',
+      [actionType, payloadJson, _now()],
+    );
+  }
+}

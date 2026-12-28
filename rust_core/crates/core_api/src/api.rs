@@ -1,0 +1,2515 @@
+//! Dart-facing facade generated through flutter_rust_bridge v2.
+//!
+//! This crate contains no business logic: every function delegates to the canonical crates
+//! (`sources`, `resolver`, `network`, `vpn_engine`). Contracts live in `core_models`.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use chords_provider as chords_core;
+pub use core_models::{
+    ArtistRelease, AudioCodec, AudioStreamResult, AuditIssueItem, AutoEqBand, AutoEqModel,
+    AutoEqPreset, AutoEqProfile, CacheStatus, CanonicalTrack, CatalogSearchResponse, ChordDiagram,
+    ChordSheet, ClockSync, CueSlice, DeepLinkInfo, DownloadOutcome, DownloadRequest,
+    DownloadStatus, DspConfig, DuplicateGroup, EncryptedSnapshot, EndpointsUpdate, EqPreset,
+    HealthItem, HealthReport, HealthState, IcyMetadataEvent, IcyStreamMetadata, ImportEntry,
+    ImportMatch, ImportParseResult, ImportReport, LanPlaybackState, LibraryAuditReport,
+    LocalScanReport, LyricsBundle, LyricsLine, LyricsPayload, PlaybackHistoryEvent, QualityProfile,
+    RadioRecordingStatus, RadioStation, RegionRoute, ReleaseInfo, RouteClass, RouteDecision,
+    ScanIssue, StorageEntry, StorageReport, StreamRecordingConfig, SyncDocument, SyncKeyMaterial,
+    SyncSession, TasteProfile, TimeRange, TrackFeatures, UpdateCheck, UpdateDownload, VocalMode,
+    VpnMode, VpnNodeSummary, VpnState, VpnStatus, WaveConfig, WaveMood, WavePlan, WrappedItem,
+    WrappedStats,
+};
+use downloader as downloader_core;
+use dsp as dsp_core;
+use lyrics as lyrics_core;
+use meta_aggregator::MetaAggregator;
+use network::{EndpointsConfig, NetworkClient, SplitRouter};
+use plugin_traits::MusicSource;
+use radio_engine::{route_mode_for_station, RadioEngine};
+use resolver::CascadeResolver;
+use sources::{
+    parse_deep_link, parse_import_input, scan_directory, BandcampSource, LosslessRelaySource,
+    OpenSubsonicSource, SoundCloudSource, YoutubeVideoFallback, YtmSource,
+};
+use sync_engine as sync_core;
+use updater as updater_core;
+use vpn_engine::{resolve_singbox_binary, validate_loopback_only_config, VpnEngine, VpnSettings};
+use wave_engine as wave_core;
+
+const EMBEDDED_ENDPOINTS: &str = include_str!("../../../../config/endpoints_override.json");
+const USER_AGENT: &str = "OmniMusic/0.1 (Android/Windows; +https://github.com/thodstein/OmniMusic)";
+
+// ---------------------------------------------------------------------------------------------
+// flutter_rust_bridge mirrors for contracts defined in `core_models`.
+// Change the source type first, then mirror it here and regenerate both bridges (cargo xtask codegen).
+// ---------------------------------------------------------------------------------------------
+
+#[flutter_rust_bridge::frb(mirror(CanonicalTrack))]
+pub struct _CanonicalTrack {
+    pub id: String,
+    pub title: String,
+    pub artists: Vec<String>,
+    pub album: Option<String>,
+    pub year: Option<u16>,
+    pub track_number: Option<u16>,
+    pub duration_ms: u64,
+    pub isrc: Option<String>,
+    pub is_explicit: bool,
+    pub has_clean_version: bool,
+    pub cover_url: Option<String>,
+    pub local_cover_path: Option<String>,
+    pub local_path: Option<String>,
+    pub cache_status: CacheStatus,
+    pub bitrate_kbps: Option<u32>,
+    pub container: Option<String>,
+    pub codec: Option<AudioCodec>,
+    pub added_at_ms: i64,
+    pub source_hints: HashMap<String, String>,
+    pub cue: Option<CueSlice>,
+}
+
+#[flutter_rust_bridge::frb(mirror(CacheStatus))]
+pub enum _CacheStatus {
+    None,
+    Metadata,
+    Cached,
+    Downloaded,
+}
+
+#[flutter_rust_bridge::frb(mirror(AudioCodec))]
+pub enum _AudioCodec {
+    Flac,
+    Alac,
+    Wav,
+    Opus,
+    Aac,
+    Mp3,
+    Ogg,
+}
+
+#[flutter_rust_bridge::frb(mirror(CueSlice))]
+pub struct _CueSlice {
+    pub cue_path: String,
+    pub track_number: u16,
+    pub index00_ms: u64,
+    pub index01_ms: u64,
+    pub end_ms: Option<u64>,
+    pub file_name: String,
+}
+
+#[flutter_rust_bridge::frb(mirror(TimeRange))]
+pub struct _TimeRange {
+    pub start_ms: u64,
+    pub end_ms: u64,
+}
+
+#[flutter_rust_bridge::frb(mirror(AudioStreamResult))]
+pub struct _AudioStreamResult {
+    pub url_or_path: String,
+    pub codec: AudioCodec,
+    pub container: String,
+    pub bitrate_kbps: u32,
+    pub sample_rate_hz: u32,
+    pub bit_depth: Option<u8>,
+    pub replay_gain_db: Option<f32>,
+    pub source_id: String,
+    pub is_lossless: bool,
+    pub sponsorblock_skip_ranges: Vec<TimeRange>,
+    pub headers: HashMap<String, String>,
+    pub expires_at_ms: Option<i64>,
+}
+
+#[flutter_rust_bridge::frb(mirror(ScanIssue))]
+pub struct _ScanIssue {
+    pub path: String,
+    pub message: String,
+}
+
+#[flutter_rust_bridge::frb(mirror(LocalScanReport))]
+pub struct _LocalScanReport {
+    pub root: String,
+    pub audio_files: usize,
+    pub cue_sheets: usize,
+    pub tracks: Vec<CanonicalTrack>,
+    pub issues: Vec<ScanIssue>,
+}
+
+#[flutter_rust_bridge::frb(mirror(VpnMode))]
+pub enum _VpnMode {
+    Auto,
+    VpnOnly,
+    DirectOnly,
+}
+
+#[flutter_rust_bridge::frb(mirror(RouteClass))]
+pub enum _RouteClass {
+    RfDirect,
+    EuProxy,
+    DirectGlobal,
+}
+
+#[flutter_rust_bridge::frb(mirror(RouteDecision))]
+pub struct _RouteDecision {
+    pub host: String,
+    pub route_class: RouteClass,
+    pub via_proxy: bool,
+    pub reason: String,
+}
+
+#[flutter_rust_bridge::frb(mirror(VpnState))]
+pub enum _VpnState {
+    Stopped,
+    Starting,
+    Running,
+    Error,
+}
+
+#[flutter_rust_bridge::frb(mirror(VpnStatus))]
+pub struct _VpnStatus {
+    pub state: VpnState,
+    pub mode: VpnMode,
+    pub proxy_host: String,
+    pub proxy_port: u16,
+    pub active_node: Option<String>,
+    pub latency_ms: Option<u32>,
+    pub node_count: usize,
+    pub last_error: Option<String>,
+}
+
+#[flutter_rust_bridge::frb(mirror(VpnNodeSummary))]
+pub struct _VpnNodeSummary {
+    pub id: String,
+    pub label: String,
+    pub protocol: String,
+    pub host: String,
+    pub port: u16,
+    pub latency_ms: Option<u32>,
+}
+
+#[flutter_rust_bridge::frb(mirror(CatalogSearchResponse))]
+pub struct _CatalogSearchResponse {
+    pub tracks: Vec<CanonicalTrack>,
+    pub providers_ok: Vec<String>,
+    pub provider_errors: Vec<String>,
+}
+
+#[flutter_rust_bridge::frb(mirror(ArtistRelease))]
+pub struct _ArtistRelease {
+    pub artist: String,
+    pub title: String,
+    pub album: Option<String>,
+    pub release_date: Option<String>,
+    pub cover_url: Option<String>,
+    pub source_id: String,
+    pub remote_id: String,
+}
+
+#[flutter_rust_bridge::frb(mirror(HealthState))]
+pub enum _HealthState {
+    Ok,
+    Degraded,
+    Blocked,
+    Disabled,
+    Error,
+}
+
+#[flutter_rust_bridge::frb(mirror(HealthItem))]
+pub struct _HealthItem {
+    pub service: String,
+    pub state: HealthState,
+    pub latency_ms: Option<u32>,
+    pub detail: String,
+    pub route: String,
+}
+
+#[flutter_rust_bridge::frb(mirror(HealthReport))]
+pub struct _HealthReport {
+    pub generated_at_ms: i64,
+    pub items: Vec<HealthItem>,
+    pub exported_log: String,
+}
+
+#[flutter_rust_bridge::frb(mirror(EqPreset))]
+pub struct _EqPreset {
+    pub id: String,
+    pub name: String,
+    pub bands_db: Vec<f32>,
+    pub output_device_id: Option<String>,
+    pub builtin: bool,
+    pub updated_at_ms: i64,
+}
+
+#[flutter_rust_bridge::frb(mirror(AutoEqBand))]
+pub struct _AutoEqBand {
+    pub freq_hz: f32,
+    pub gain_db: f32,
+    pub q: f32,
+    pub kind: String,
+}
+
+#[flutter_rust_bridge::frb(mirror(AutoEqModel))]
+pub struct _AutoEqModel {
+    pub model_id: String,
+    pub name: String,
+    pub path: String,
+    pub source: String,
+    pub rig: String,
+}
+
+#[flutter_rust_bridge::frb(mirror(AutoEqPreset))]
+pub struct _AutoEqPreset {
+    pub model_id: String,
+    pub name: String,
+    pub source: String,
+    pub bands: Vec<AutoEqBand>,
+}
+
+#[flutter_rust_bridge::frb(mirror(AutoEqProfile))]
+pub struct _AutoEqProfile {
+    pub model_id: String,
+    pub preamp_db: f32,
+    pub bands: Vec<AutoEqBand>,
+    pub raw: String,
+}
+
+#[flutter_rust_bridge::frb(mirror(DspConfig))]
+pub struct _DspConfig {
+    pub replay_gain_enabled: bool,
+    pub target_lufs: f32,
+    pub preamp_db: f32,
+    pub eq_bands_db: Vec<f32>,
+    pub auto_eq_model: Option<String>,
+    pub auto_eq_bands: Vec<AutoEqBand>,
+    pub drc_enabled: bool,
+    pub drc_threshold_db: f32,
+    pub drc_ratio: f32,
+    pub skip_silence_enabled: bool,
+    pub silence_threshold_db: f32,
+    pub vocal_remover_enabled: bool,
+    pub mono_downmix: bool,
+    pub balance: f32,
+    pub micro_fade_ms: u32,
+    pub crossfade_ms: u32,
+    pub gapless: bool,
+    pub speed: f32,
+    pub pitch_semitones: f32,
+    pub ab_loop: Option<TimeRange>,
+    pub output_device_id: Option<String>,
+    pub bit_perfect: bool,
+    pub usb_dac_direct: bool,
+}
+
+#[flutter_rust_bridge::frb(mirror(DownloadStatus))]
+pub enum _DownloadStatus {
+    Pending,
+    Downloading,
+    Paused,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+#[flutter_rust_bridge::frb(mirror(DownloadRequest))]
+pub struct _DownloadRequest {
+    pub track: CanonicalTrack,
+    pub output_directory: String,
+    pub format: String,
+    pub max_bitrate_kbps: Option<u32>,
+    pub embed_cover: bool,
+    pub save_lrc: bool,
+    pub lrc_text: Option<String>,
+    pub index: u32,
+}
+
+#[flutter_rust_bridge::frb(mirror(DownloadOutcome))]
+pub struct _DownloadOutcome {
+    pub output_path: String,
+    pub bytes: u64,
+    pub codec: AudioCodec,
+    pub bitrate_kbps: u32,
+    pub source_id: String,
+    pub duration_ms: u64,
+    pub indexed: bool,
+}
+
+#[flutter_rust_bridge::frb(mirror(LyricsLine))]
+pub struct _LyricsLine {
+    pub timestamp_ms: u64,
+    pub text: String,
+}
+
+#[flutter_rust_bridge::frb(mirror(LyricsPayload))]
+pub struct _LyricsPayload {
+    pub provider: String,
+    pub plain: Option<String>,
+    pub synced: Vec<LyricsLine>,
+    pub language: Option<String>,
+}
+
+#[flutter_rust_bridge::frb(mirror(LyricsBundle))]
+pub struct _LyricsBundle {
+    pub lyrics: Option<LyricsPayload>,
+    pub translation: Option<LyricsPayload>,
+    pub attempts: Vec<String>,
+}
+
+#[flutter_rust_bridge::frb(mirror(WaveMood))]
+pub enum _WaveMood {
+    Any,
+    Energetic,
+    Invigorating,
+    Calm,
+    Focus,
+}
+
+#[flutter_rust_bridge::frb(mirror(VocalMode))]
+pub enum _VocalMode {
+    Any,
+    Instrumental,
+    Russian,
+    Foreign,
+}
+
+#[flutter_rust_bridge::frb(mirror(WaveConfig))]
+pub struct _WaveConfig {
+    pub mood: WaveMood,
+    pub discovery_ratio: f32,
+    pub vocal_mode: VocalMode,
+    pub exclude_artists: Vec<String>,
+    pub history_window_hours: u32,
+}
+
+#[flutter_rust_bridge::frb(mirror(TasteProfile))]
+pub struct _TasteProfile {
+    pub weights: HashMap<String, f64>,
+    pub updated_at_ms: i64,
+}
+
+#[flutter_rust_bridge::frb(mirror(PlaybackHistoryEvent))]
+pub struct _PlaybackHistoryEvent {
+    pub track_id: String,
+    pub started_at_ms: i64,
+    pub ms_played: u64,
+    pub completed: bool,
+    pub skipped_early: bool,
+    pub context: String,
+}
+
+#[flutter_rust_bridge::frb(mirror(WavePlan))]
+pub struct _WavePlan {
+    pub tracks: Vec<CanonicalTrack>,
+    pub scores: Vec<f64>,
+    pub reason: String,
+}
+
+#[flutter_rust_bridge::frb(mirror(WrappedItem))]
+pub struct _WrappedItem {
+    pub key: String,
+    pub label: String,
+    pub play_count: u32,
+    pub total_ms: u64,
+}
+
+#[flutter_rust_bridge::frb(mirror(WrappedStats))]
+pub struct _WrappedStats {
+    pub period_start_ms: i64,
+    pub period_end_ms: i64,
+    pub total_ms: u64,
+    pub play_count: u32,
+    pub top_tracks: Vec<WrappedItem>,
+    pub top_artists: Vec<WrappedItem>,
+    pub hourly_heatmap: Vec<u32>,
+    pub daily_counts: Vec<u32>,
+}
+
+#[flutter_rust_bridge::frb(mirror(TrackFeatures))]
+pub struct _TrackFeatures {
+    pub bpm: Option<f32>,
+    pub camelot: Option<String>,
+    pub energy: Option<f32>,
+}
+
+#[flutter_rust_bridge::frb(mirror(RegionRoute))]
+pub enum _RegionRoute {
+    DirectRf,
+    ProxyEu,
+    Auto,
+}
+
+#[flutter_rust_bridge::frb(mirror(RadioStation))]
+pub struct _RadioStation {
+    pub id: String,
+    pub name: String,
+    pub stream_url: String,
+    pub homepage: Option<String>,
+    pub favicon_url: Option<String>,
+    pub country_code: String,
+    pub tags: Vec<String>,
+    pub codec: String,
+    pub bitrate_kbps: u32,
+    pub region_route: RegionRoute,
+    pub is_custom: bool,
+}
+
+#[flutter_rust_bridge::frb(mirror(IcyMetadataEvent))]
+pub struct _IcyMetadataEvent {
+    pub raw_title: String,
+    pub parsed_artist: Option<String>,
+    pub parsed_track: Option<String>,
+    pub timestamp_ms: i64,
+}
+
+#[flutter_rust_bridge::frb(mirror(StreamRecordingConfig))]
+pub struct _StreamRecordingConfig {
+    pub station_id: String,
+    pub output_directory: String,
+    pub split_by_track: bool,
+}
+
+#[flutter_rust_bridge::frb(mirror(IcyStreamMetadata))]
+pub struct _IcyStreamMetadata {
+    pub icy_name: Option<String>,
+    pub icy_genre: Option<String>,
+    pub icy_bitrate: Option<u32>,
+    pub current_title: Option<String>,
+}
+
+#[flutter_rust_bridge::frb(mirror(RadioRecordingStatus))]
+pub struct _RadioRecordingStatus {
+    pub station_id: String,
+    pub path: String,
+    pub bytes: u64,
+    pub active: bool,
+}
+
+#[flutter_rust_bridge::frb(mirror(ChordDiagram))]
+pub struct _ChordDiagram {
+    pub name: String,
+    pub frets: Vec<i8>,
+    pub base_fret: u8,
+}
+
+#[flutter_rust_bridge::frb(mirror(ChordSheet))]
+pub struct _ChordSheet {
+    pub title: String,
+    pub artist: String,
+    pub original_key: Option<String>,
+    pub content: String,
+    pub format: String,
+    pub source: String,
+    pub diagrams: Vec<ChordDiagram>,
+}
+
+#[flutter_rust_bridge::frb(mirror(ImportEntry))]
+pub struct _ImportEntry {
+    pub artist: String,
+    pub title: String,
+    pub album: Option<String>,
+    pub duration_ms: Option<u64>,
+    pub isrc: Option<String>,
+    pub source_hint: Option<String>,
+}
+
+#[flutter_rust_bridge::frb(mirror(ImportParseResult))]
+pub struct _ImportParseResult {
+    pub source: String,
+    pub playlist_name: Option<String>,
+    pub entries: Vec<ImportEntry>,
+}
+
+#[flutter_rust_bridge::frb(mirror(ImportMatch))]
+pub struct _ImportMatch {
+    pub entry: ImportEntry,
+    pub matched: Option<CanonicalTrack>,
+    pub score: i32,
+    pub attempted_sources: Vec<String>,
+}
+
+#[flutter_rust_bridge::frb(mirror(ImportReport))]
+pub struct _ImportReport {
+    pub source: String,
+    pub playlist_name: Option<String>,
+    pub total: u32,
+    pub matched: u32,
+    pub items: Vec<ImportMatch>,
+    pub source_errors: Vec<String>,
+}
+
+#[flutter_rust_bridge::frb(mirror(DeepLinkInfo))]
+pub struct _DeepLinkInfo {
+    pub service: String,
+    pub kind: String,
+    pub id: String,
+}
+
+#[flutter_rust_bridge::frb(mirror(StorageEntry))]
+pub struct _StorageEntry {
+    pub path: String,
+    pub bytes: u64,
+    pub modified_at_ms: i64,
+    pub kind: String,
+}
+
+#[flutter_rust_bridge::frb(mirror(StorageReport))]
+pub struct _StorageReport {
+    pub root: String,
+    pub cache_bytes: u64,
+    pub downloads_bytes: u64,
+    pub recordings_bytes: u64,
+    pub covers_bytes: u64,
+    pub db_bytes: u64,
+    pub quota_bytes: u64,
+    pub entries: Vec<StorageEntry>,
+}
+
+#[flutter_rust_bridge::frb(mirror(DuplicateGroup))]
+pub struct _DuplicateGroup {
+    pub key: String,
+    pub track_ids: Vec<String>,
+    pub reason: String,
+}
+
+#[flutter_rust_bridge::frb(mirror(AuditIssueItem))]
+pub struct _AuditIssueItem {
+    pub track_id: String,
+    pub path: Option<String>,
+    pub issue: String,
+}
+
+#[flutter_rust_bridge::frb(mirror(LibraryAuditReport))]
+pub struct _LibraryAuditReport {
+    pub total_tracks: u32,
+    pub duplicates: Vec<DuplicateGroup>,
+    pub issues: Vec<AuditIssueItem>,
+}
+
+#[flutter_rust_bridge::frb(mirror(ReleaseInfo))]
+pub struct _ReleaseInfo {
+    pub version: String,
+    pub tag: String,
+    pub changelog: String,
+    pub android_url: Option<String>,
+    pub android_sha256: Option<String>,
+    pub windows_url: Option<String>,
+    pub windows_sha256: Option<String>,
+    pub published_at: Option<String>,
+}
+
+#[flutter_rust_bridge::frb(mirror(UpdateCheck))]
+pub struct _UpdateCheck {
+    pub current_version: String,
+    pub latest: Option<ReleaseInfo>,
+    pub update_available: bool,
+    pub platform_asset_url: Option<String>,
+    pub platform_sha256: Option<String>,
+    pub detail: String,
+}
+
+#[flutter_rust_bridge::frb(mirror(UpdateDownload))]
+pub struct _UpdateDownload {
+    pub path: String,
+    pub bytes: u64,
+    pub sha256: String,
+    pub verified: bool,
+}
+
+#[flutter_rust_bridge::frb(mirror(EndpointsUpdate))]
+pub struct _EndpointsUpdate {
+    pub saved_path: String,
+    pub schema_version: u32,
+    pub updated_at: String,
+    pub bytes: usize,
+}
+
+#[flutter_rust_bridge::frb(mirror(SyncKeyMaterial))]
+pub struct _SyncKeyMaterial {
+    pub auth_hash_hex: String,
+    pub encryption_key_hex: String,
+}
+
+#[flutter_rust_bridge::frb(mirror(EncryptedSnapshot))]
+pub struct _EncryptedSnapshot {
+    pub version: u32,
+    pub nonce_hex: String,
+    pub ciphertext_base64: String,
+    pub created_at_ms: i64,
+    pub device_id: String,
+}
+
+#[flutter_rust_bridge::frb(mirror(SyncDocument))]
+pub struct _SyncDocument {
+    pub collection: String,
+    pub entity_id: String,
+    pub payload_json: String,
+    pub updated_at_ms: i64,
+    pub deleted: bool,
+}
+
+#[flutter_rust_bridge::frb(mirror(SyncSession))]
+pub struct _SyncSession {
+    pub username: String,
+    pub token: String,
+    pub server_url: String,
+    pub expires_at_ms: Option<i64>,
+}
+
+#[flutter_rust_bridge::frb(mirror(LanPlaybackState))]
+pub struct _LanPlaybackState {
+    pub track_id: Option<String>,
+    pub track: Option<CanonicalTrack>,
+    pub position_ms: u64,
+    pub is_playing: bool,
+    pub volume: f32,
+    pub queue: Vec<CanonicalTrack>,
+    pub updated_at_ms: i64,
+    pub host_name: String,
+    pub jam_mode: bool,
+}
+
+#[flutter_rust_bridge::frb(mirror(ClockSync))]
+pub struct _ClockSync {
+    pub rtt_ms: u64,
+    pub offset_ms: i64,
+    pub server_time_ms: i64,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Runtime state
+// ---------------------------------------------------------------------------------------------
+
+fn endpoints_lock() -> &'static std::sync::RwLock<EndpointsConfig> {
+    static CONFIG: OnceLock<std::sync::RwLock<EndpointsConfig>> = OnceLock::new();
+    CONFIG.get_or_init(|| {
+        std::sync::RwLock::new(
+            EndpointsConfig::from_json(EMBEDDED_ENDPOINTS)
+                .expect("embedded endpoints_override.json is validated by tests"),
+        )
+    })
+}
+
+fn endpoints() -> EndpointsConfig {
+    endpoints_lock()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+fn router() -> SplitRouter {
+    SplitRouter::from_config(&endpoints())
+}
+
+fn vpn_slot() -> &'static Mutex<Option<Arc<VpnEngine>>> {
+    static VPN: OnceLock<Mutex<Option<Arc<VpnEngine>>>> = OnceLock::new();
+    VPN.get_or_init(|| Mutex::new(None))
+}
+
+fn network_client(mode: VpnMode, socks_port: Option<u16>) -> Result<NetworkClient, String> {
+    let port = match (mode, socks_port) {
+        (VpnMode::DirectOnly, _) | (_, None) => None,
+        (_, Some(0)) => return Err("SOCKS port must not be 0".into()),
+        (_, Some(port)) => Some(port),
+    };
+    NetworkClient::new(mode, port, router(), USER_AGENT).map_err(|e| e.to_string())
+}
+
+fn ytm_base_url() -> String {
+    endpoints()
+        .meta
+        .get("ytm")
+        .map(|g| g.base_url.clone())
+        .unwrap_or_else(|| "https://music.youtube.com".to_string())
+}
+
+fn ensure_vpn_engine(binary_path: Option<String>) -> Result<Arc<VpnEngine>, String> {
+    let mut slot = vpn_slot().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(path) = binary_path {
+        let path = PathBuf::from(path);
+        if !path.is_file() {
+            return Err(format!("sing-box binary not found at {}", path.display()));
+        }
+        let engine = Arc::new(VpnEngine::new(path, VpnSettings::default()));
+        *slot = Some(engine.clone());
+        return Ok(engine);
+    }
+    if let Some(existing) = slot.as_ref() {
+        return Ok(existing.clone());
+    }
+    let binary = resolve_singbox_binary().ok_or_else(|| {
+        "sing-box binary not found: pass the platform path or bundle it with the app".to_string()
+    })?;
+    let engine = Arc::new(VpnEngine::new(binary, VpnSettings::default()));
+    *slot = Some(engine.clone());
+    Ok(engine)
+}
+
+fn crash_log_dir() -> &'static Mutex<Option<PathBuf>> {
+    static DIR: OnceLock<Mutex<Option<PathBuf>>> = OnceLock::new();
+    DIR.get_or_init(|| Mutex::new(None))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------------------------
+
+/// Returns the Rust core version string shown on the diagnostics screen.
+#[flutter_rust_bridge::frb(sync)]
+pub fn core_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+/// Installs a process-wide Rust panic hook that persists panic reports to `log_dir`.
+/// The previous hook is chained afterwards. Returns the resolved log directory.
+pub fn init_crash_guard(log_dir: String) -> Result<String, String> {
+    let dir = PathBuf::from(&log_dir);
+    std::fs::create_dir_all(&dir).map_err(|e| format!("cannot create crash log dir: {e}"))?;
+    *crash_log_dir().lock().unwrap_or_else(|e| e.into_inner()) = Some(dir.clone());
+    static INSTALLED: OnceLock<()> = OnceLock::new();
+    if INSTALLED.set(()).is_ok() {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let message = info
+                    .payload()
+                    .downcast_ref::<&str>()
+                    .map(|s| (*s).to_string())
+                    .or_else(|| info.payload().downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "non-string panic payload".to_string());
+                let location = info
+                    .location()
+                    .map(|l| format!("{}:{}:{}", l.file(), l.line(), l.column()))
+                    .unwrap_or_else(|| "unknown location".to_string());
+                let thread = std::thread::current()
+                    .name()
+                    .unwrap_or("unnamed")
+                    .to_string();
+                let report = format!(
+                    "OmniMusic Rust crash\nwhen_unix_ms: {}\nthread: {thread}\nlocation: {location}\nmessage: {message}\nbacktrace:\n{}\n",
+                    core_models::now_ms(),
+                    std::backtrace::Backtrace::force_capture()
+                );
+                let dir_opt = crash_log_dir()
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .clone();
+                if let Some(dir) = dir_opt {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let file = dir.join(format!("crash-{}-rust.log", core_models::now_ms()));
+                    let _ = std::fs::write(file, report);
+                }
+            }));
+            previous(info);
+        }));
+    }
+    Ok(dir.to_string_lossy().to_string())
+}
+
+/// Lists crash log file names in `log_dir`, newest first.
+pub fn list_crash_logs(log_dir: String) -> Vec<String> {
+    let mut entries: Vec<_> = std::fs::read_dir(&log_dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|name| name.starts_with("crash-") && name.ends_with(".log"))
+        .collect();
+    entries.sort();
+    entries.reverse();
+    entries
+}
+
+/// Reads one crash log (bounded to 64 KiB so the UI cannot freeze on a corrupted file).
+pub fn read_crash_log(log_dir: String, file_name: String) -> Result<String, String> {
+    if file_name.contains('/') || file_name.contains('\\') || file_name.contains("..") {
+        return Err("invalid crash log file name".into());
+    }
+    let path = Path::new(&log_dir).join(&file_name);
+    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read crash log: {e}"))?;
+    let truncated = &bytes[..bytes.len().min(64 * 1024)];
+    Ok(String::from_utf8_lossy(truncated).into_owned())
+}
+
+/// Classifies a host/URL under a VPN mode using the hot-reloadable endpoints config.
+#[flutter_rust_bridge::frb(sync)]
+pub fn classify_route(host_or_url: String, mode: VpnMode) -> RouteDecision {
+    router().decide(&host_or_url, mode)
+}
+
+/// Scans a local folder (including `.cue` sheets) and returns canonical tracks + per-file issues.
+pub fn scan_local_library(root: String) -> Result<LocalScanReport, String> {
+    let path = Path::new(&root);
+    if !path.exists() {
+        return Err(format!("folder does not exist: {root}"));
+    }
+    Ok(scan_directory(path))
+}
+
+/// Searches YouTube Music InnerTube anonymously. Pass `VpnMode::DirectOnly` when the proxy is off.
+pub async fn ytm_search(
+    query: String,
+    limit: u32,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Vec<CanonicalTrack>, String> {
+    let client = network_client(mode, socks_port)?;
+    let source = YtmSource::with_base_url(client, ytm_base_url());
+    source
+        .search_tracks(&query, limit.max(1) as usize)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Resolves a direct audio stream for a YouTube video id via InnerTube.
+pub async fn ytm_resolve(
+    video_id: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+    max_bitrate_kbps: Option<u32>,
+) -> Result<AudioStreamResult, String> {
+    let client = network_client(mode, socks_port)?;
+    let source = YtmSource::with_base_url(client, ytm_base_url());
+    let quality = QualityProfile {
+        prefer_lossless: true,
+        max_bitrate_kbps,
+        allow_video_fallback: true,
+    };
+    source
+        .resolve_video(&video_id, &quality)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Returns a platform path to the pinned sing-box binary if discoverable (env/bundle/third_party).
+#[flutter_rust_bridge::frb(sync)]
+pub fn vpn_resolve_binary() -> Option<String> {
+    resolve_singbox_binary().map(|p| p.to_string_lossy().to_string())
+}
+
+/// Initializes the VPN engine. On Android pass the native library path
+/// (`<nativeLibraryDir>/libsingbox.so`); on Windows pass `None` to use bundled discovery.
+pub fn vpn_initialize(binary_path: Option<String>) -> Result<VpnStatus, String> {
+    let engine = ensure_vpn_engine(binary_path)?;
+    Ok(engine.status())
+}
+
+/// Starts the local in-app SOCKS5 proxy on 127.0.0.1:`port`.
+/// `node_payload` (share links or sing-box JSON) is secret material passed from secure storage.
+pub async fn vpn_start(
+    mode: VpnMode,
+    port: u16,
+    node_payload: Option<String>,
+) -> Result<VpnStatus, String> {
+    let engine = ensure_vpn_engine(None)?;
+    engine
+        .start(mode, port, node_payload.as_deref())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Stops the in-app proxy and wipes its temporary config.
+pub async fn vpn_stop() -> Result<VpnStatus, String> {
+    let engine = ensure_vpn_engine(None)?;
+    engine.stop().await.map_err(|e| e.to_string())
+}
+
+/// Current proxy status. Safe to call before initialization.
+#[flutter_rust_bridge::frb(sync)]
+pub fn vpn_status() -> VpnStatus {
+    let guard = vpn_slot().lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .as_ref()
+        .map(|engine| engine.status())
+        .unwrap_or_else(|| VpnStatus {
+            state: VpnState::Stopped,
+            mode: VpnMode::Auto,
+            proxy_host: "127.0.0.1".into(),
+            proxy_port: 0,
+            active_node: None,
+            latency_ms: None,
+            node_count: 0,
+            last_error: None,
+        })
+}
+
+/// Replaces the in-memory node list from share links or sing-box JSON.
+pub fn vpn_set_nodes(payload: String) -> Result<Vec<VpnNodeSummary>, String> {
+    let engine = ensure_vpn_engine(None)?;
+    engine.set_nodes(&payload).map_err(|e| e.to_string())
+}
+
+/// Lists the in-memory nodes (no secrets are returned).
+#[flutter_rust_bridge::frb(sync)]
+pub fn vpn_nodes() -> Vec<VpnNodeSummary> {
+    let guard = vpn_slot().lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .as_ref()
+        .map(|engine| engine.nodes())
+        .unwrap_or_default()
+}
+
+/// Downloads a subscription URL and replaces the node list.
+pub async fn vpn_refresh_nodes(subscription_url: String) -> Result<Vec<VpnNodeSummary>, String> {
+    let engine = ensure_vpn_engine(None)?;
+    engine
+        .refresh_nodes(&subscription_url)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Downloads a subscription payload so Dart can persist it in secure storage before refreshing.
+/// The payload contains node credentials and must never be written to SQLite or logs.
+pub async fn vpn_fetch_subscription(subscription_url: String) -> Result<String, String> {
+    let client = reqwest::Client::builder()
+        .user_agent(USER_AGENT)
+        .timeout(std::time::Duration::from_secs(20))
+        .build()
+        .map_err(|e| format!("cannot build HTTP client: {e}"))?;
+    let response = client
+        .get(&subscription_url)
+        .send()
+        .await
+        .map_err(|e| format!("subscription request failed: {e}"))?;
+    if !response.status().is_success() {
+        return Err(format!(
+            "subscription URL returned HTTP {}",
+            response.status().as_u16()
+        ));
+    }
+    let text = response
+        .text()
+        .await
+        .map_err(|e| format!("cannot read subscription body: {e}"))?;
+    if text.len() > 2_000_000 {
+        return Err("subscription payload is larger than 2 MB".into());
+    }
+    if text.trim().is_empty() {
+        return Err("subscription payload is empty".into());
+    }
+    Ok(text)
+}
+
+/// Measures TCP latency of all nodes and selects the fastest reachable one.
+pub fn vpn_select_fastest_node() -> Result<Option<VpnNodeSummary>, String> {
+    let engine = ensure_vpn_engine(None)?;
+    engine.select_fastest_node().map_err(|e| e.to_string())
+}
+
+/// Validates that a sing-box JSON config only uses a loopback mixed/socks/http inbound.
+#[flutter_rust_bridge::frb(sync)]
+pub fn vpn_validate_config(json_config: String) -> Result<(), String> {
+    let value: serde_json::Value =
+        serde_json::from_str(&json_config).map_err(|e| format!("invalid JSON: {e}"))?;
+    validate_loopback_only_config(&value).map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sprint 2-7 API: catalog, cascade, DSP, downloads, lyrics, wave, radio, chords, sync, updater
+// ---------------------------------------------------------------------------------------------
+
+fn current_config() -> EndpointsConfig {
+    endpoints()
+}
+
+fn base_for(cfg: &EndpointsConfig, group: &str, fallback: &str) -> String {
+    cfg.meta
+        .get(group)
+        .map(|g| {
+            if !g.base_url.is_empty() {
+                g.base_url.clone()
+            } else {
+                g.mirrors
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| fallback.to_string())
+            }
+        })
+        .unwrap_or_else(|| fallback.to_string())
+        .trim_end_matches('/')
+        .to_string()
+}
+
+fn extra_str(cfg: &EndpointsConfig, group: &str, key: &str) -> Option<String> {
+    cfg.meta
+        .get(group)
+        .and_then(|g| g.extra.get(key))
+        .and_then(|v| v.as_str())
+        .map(ToOwned::to_owned)
+}
+
+fn build_cascade(
+    client: NetworkClient,
+    cfg: &EndpointsConfig,
+    allow_video: bool,
+) -> CascadeResolver {
+    let mut sources: Vec<Arc<dyn MusicSource>> = Vec::new();
+    for relay in sources::parse_relay_endpoints(cfg) {
+        sources.push(Arc::new(LosslessRelaySource::new(client.clone(), relay)));
+    }
+    let ytm_base = base_for(cfg, "ytm", "https://music.youtube.com");
+    sources.push(Arc::new(YtmSource::with_base_url(
+        client.clone(),
+        ytm_base.clone(),
+    )));
+    if allow_video {
+        let video_enabled = cfg
+            .audio
+            .pointer("/yt_video_fallback/enabled")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(true);
+        if video_enabled {
+            let categories = cfg
+                .audio
+                .pointer("/yt_video_fallback/sponsorblock_categories")
+                .and_then(serde_json::Value::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|v| v.as_str().map(ToOwned::to_owned))
+                        .collect::<Vec<_>>()
+                })
+                .filter(|v| !v.is_empty())
+                .unwrap_or_else(|| vec!["music_offtopic".into(), "intro".into(), "outro".into()]);
+            let sb_base = cfg
+                .meta
+                .get("sponsorblock")
+                .map(|g| g.base_url.clone())
+                .filter(|s| !s.is_empty());
+            sources.push(Arc::new(YoutubeVideoFallback::new(
+                client.clone(),
+                ytm_base,
+                sb_base,
+                categories,
+            )));
+        }
+    }
+    let sc_enabled = cfg
+        .audio
+        .pointer("/ru_sources/soundcloud/enabled")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true);
+    if sc_enabled {
+        let web = cfg
+            .audio
+            .pointer("/ru_sources/soundcloud/base_url")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("https://soundcloud.com");
+        let api = cfg
+            .audio
+            .pointer("/ru_sources/soundcloud/api_base_url")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("https://api-v2.soundcloud.com");
+        sources.push(Arc::new(SoundCloudSource::with_bases(
+            client.clone(),
+            web,
+            api,
+        )));
+    }
+    let bc_enabled = cfg
+        .audio
+        .pointer("/ru_sources/bandcamp/enabled")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true);
+    if bc_enabled {
+        let bc = cfg
+            .audio
+            .pointer("/ru_sources/bandcamp/base_url")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("https://bandcamp.com");
+        sources.push(Arc::new(BandcampSource::new(client, bc)));
+    }
+    CascadeResolver::new(sources)
+}
+
+/// Aggregated keyless catalog search (Deezer + iTunes + MusicBrainz + optional YTM).
+pub async fn catalog_search(
+    query: String,
+    limit: u32,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+    include_ytm: bool,
+) -> Result<CatalogSearchResponse, String> {
+    let client = network_client(mode, socks_port)?;
+    let cfg = current_config();
+    let aggregator = MetaAggregator::new(client, &cfg).with_ytm(include_ytm);
+    Ok(aggregator.search(&query, limit).await)
+}
+
+/// Release Radar / discography helper: Deezer artist albums.
+pub async fn catalog_artist_releases(
+    artist: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Vec<ArtistRelease>, String> {
+    let client = network_client(mode, socks_port)?;
+    let cfg = current_config();
+    MetaAggregator::new(client, &cfg)
+        .artist_releases(&artist)
+        .await
+}
+
+/// Resolves a canonical track through the full 6-level cascade with Smart Replace.
+pub async fn resolve_track(
+    track: CanonicalTrack,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+    prefer_lossless: bool,
+    max_bitrate_kbps: Option<u32>,
+    allow_video_fallback: bool,
+) -> Result<AudioStreamResult, String> {
+    let client = network_client(mode, socks_port)?;
+    let cfg = current_config();
+    let cascade = build_cascade(client, &cfg, allow_video_fallback);
+    let quality = QualityProfile {
+        prefer_lossless,
+        max_bitrate_kbps,
+        allow_video_fallback,
+    };
+    let resolved = cascade
+        .resolve_with_smart_replace(&track, &quality)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(resolved.stream)
+}
+
+// ---- DSP / AutoEQ -------------------------------------------------------------------------
+
+/// Default DSP configuration for the client.
+#[flutter_rust_bridge::frb(sync)]
+pub fn dsp_default_config() -> DspConfig {
+    DspConfig::default()
+}
+
+/// Builds the libmpv `af` filter chain for the given DSP configuration.
+#[flutter_rust_bridge::frb(sync)]
+pub fn dsp_build_filter(config: DspConfig) -> String {
+    dsp_core::build_mpv_audio_filter(&config)
+}
+
+/// Builds mpv `key=value` properties (speed, pitch correction, gapless, af, exclusive output).
+#[flutter_rust_bridge::frb(sync)]
+pub fn dsp_build_properties(config: DspConfig) -> Vec<String> {
+    dsp_core::build_mpv_property_list(&config)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn dsp_loudness_gain(source_lufs: f32, target_lufs: f32, true_peak_db: Option<f32>) -> f32 {
+    dsp_core::loudness_gain_db(source_lufs, target_lufs, true_peak_db)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn dsp_quality_label(
+    codec: Option<String>,
+    bitrate_kbps: Option<u32>,
+    sample_rate_hz: Option<u32>,
+    bit_depth: Option<u8>,
+) -> String {
+    dsp_core::quality_label(codec.as_deref(), bitrate_kbps, sample_rate_hz, bit_depth)
+}
+
+/// Searches the bundled AutoEQ catalog (5000+ models).
+#[flutter_rust_bridge::frb(sync)]
+pub fn autoeq_search(query: String, limit: u32) -> Vec<AutoEqModel> {
+    dsp_core::search_autoeq(&query, limit.max(1) as usize)
+}
+
+/// Parses an AutoEQ ParametricEQ.txt body.
+#[flutter_rust_bridge::frb(sync)]
+pub fn autoeq_parse_profile(model_id: String, text: String) -> AutoEqProfile {
+    dsp_core::parse_autoeq_profile(&model_id, &text)
+}
+
+/// Fetches a model's ParametricEQ.txt from the AutoEQ repository (through the active route).
+pub async fn autoeq_fetch_profile(
+    model_id: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<AutoEqProfile, String> {
+    let url = dsp_core::autoeq_profile_url(&model_id);
+    let client = network_client(mode, socks_port)?;
+    let text = client
+        .get_text(&url, &HashMap::new())
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(dsp_core::parse_autoeq_profile(&model_id, &text))
+}
+
+// ---- Lyrics --------------------------------------------------------------------------------
+
+/// Fetches lyrics via LRCLIB -> NetEase -> YTM cascade with optional translation.
+pub async fn lyrics_fetch(
+    track: CanonicalTrack,
+    translate_to: Option<String>,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<LyricsBundle, String> {
+    let client = network_client(mode, socks_port)?;
+    let cfg = current_config();
+    let cascade = lyrics_core::LyricsCascade::from_config(client, &cfg);
+    Ok(cascade.fetch(&track, translate_to.as_deref()).await)
+}
+
+/// Lyrics Search: finds tracks by a line of lyrics through LRCLIB.
+pub async fn lyrics_search(
+    query: String,
+    limit: u32,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Vec<CanonicalTrack>, String> {
+    let client = network_client(mode, socks_port)?;
+    let cfg = current_config();
+    let source = lyrics_core::LrclibSearchSource::new(
+        client,
+        base_for(&cfg, "lrclib", "https://lrclib.net"),
+    );
+    let filter = core_models::SearchFilter {
+        limit: limit.max(1),
+        include_explicit: true,
+        country: None,
+    };
+    source
+        .search(&query, &filter)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn lyrics_parse_lrc(text: String) -> Vec<LyricsLine> {
+    lyrics_core::parse_lrc(&text)
+}
+
+// ---- My Wave / Wrapped / Smart Playlists ---------------------------------------------------
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn wave_generate(
+    config: WaveConfig,
+    candidates: Vec<CanonicalTrack>,
+    profile: TasteProfile,
+    history: Vec<PlaybackHistoryEvent>,
+    banned_keys: Vec<String>,
+    now_ms: Option<i64>,
+) -> WavePlan {
+    wave_core::generate_wave(
+        &config,
+        &candidates,
+        &profile,
+        &history,
+        &banned_keys,
+        now_ms.unwrap_or_else(core_models::now_ms),
+    )
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn wave_apply_event(
+    profile: TasteProfile,
+    event: PlaybackHistoryEvent,
+    duration_ms: u64,
+    artist: Option<String>,
+) -> TasteProfile {
+    let mut next = profile;
+    wave_core::apply_playback_event(&mut next, &event, duration_ms, artist.as_deref());
+    next
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn wave_add_weight(
+    profile: TasteProfile,
+    key: String,
+    delta: f64,
+    now_ms: Option<i64>,
+) -> TasteProfile {
+    let mut next = profile;
+    wave_core::add_taste_weight(
+        &mut next,
+        &key,
+        delta,
+        now_ms.unwrap_or_else(core_models::now_ms),
+    );
+    next
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn wrapped_stats(
+    events: Vec<PlaybackHistoryEvent>,
+    tracks: Vec<CanonicalTrack>,
+    period_start_ms: i64,
+    period_end_ms: i64,
+) -> WrappedStats {
+    wave_core::wrapped_stats(&events, &tracks, period_start_ms, period_end_ms)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn smart_playlist_filter(
+    tracks: Vec<CanonicalTrack>,
+    rules_json: String,
+    features: Vec<TrackFeatures>,
+    feature_ids: Vec<String>,
+    history: Vec<PlaybackHistoryEvent>,
+    now_ms: Option<i64>,
+) -> Vec<CanonicalTrack> {
+    wave_core::filter_smart_playlist(
+        &tracks,
+        &rules_json,
+        &features,
+        &feature_ids,
+        &history,
+        now_ms.unwrap_or_else(core_models::now_ms),
+    )
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn camelot_from_key(key: String) -> Option<String> {
+    wave_core::camelot_from_key(&key)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn track_features(bpm: Option<f32>, key: Option<String>, energy: Option<f32>) -> TrackFeatures {
+    TrackFeatures {
+        bpm,
+        camelot: key.as_deref().and_then(wave_core::camelot_from_key),
+        energy,
+    }
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn harmonic_automix(
+    tracks: Vec<CanonicalTrack>,
+    features: Vec<TrackFeatures>,
+    feature_ids: Vec<String>,
+) -> Vec<CanonicalTrack> {
+    wave_core::harmonic_automix_order(&tracks, &features, &feature_ids)
+}
+
+// ---- Radio ---------------------------------------------------------------------------------
+
+pub async fn radio_search(
+    query: String,
+    tag: Option<String>,
+    country: Option<String>,
+    limit: u32,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Vec<RadioStation>, String> {
+    let client = network_client(mode, socks_port)?;
+    let cfg = current_config();
+    let engine = RadioEngine::new(client, &cfg);
+    engine
+        .search_stations(&query, tag.as_deref(), country.as_deref(), limit)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn radio_resolve_playlist(
+    url: String,
+    region_route: RegionRoute,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    let effective_mode = route_mode_for_station(region_route, mode);
+    let client = network_client(effective_mode, socks_port)?;
+    let cfg = current_config();
+    let engine = RadioEngine::new(client, &cfg);
+    engine
+        .resolve_playlist_url(&url)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn radio_parse_icy(raw: String, station_name: Option<String>) -> IcyMetadataEvent {
+    radio_engine::parse_icy_metadata_with_station(&raw, station_name.as_deref())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn radio_parse_fallback_catalog(json: String) -> Result<Vec<RadioStation>, String> {
+    radio_engine::parse_fallback_catalog(&json).map_err(|e| e.to_string())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn radio_parse_playlist(content: String, base_url: Option<String>) -> Result<String, String> {
+    radio_engine::parse_playlist(&content, base_url.as_deref()).map_err(|e| e.to_string())
+}
+
+fn recording_engines() -> &'static Mutex<HashMap<String, Arc<RadioEngine>>> {
+    static ENGINES: OnceLock<Mutex<HashMap<String, Arc<RadioEngine>>>> = OnceLock::new();
+    ENGINES.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+pub async fn radio_recording_start(
+    config: StreamRecordingConfig,
+    stream_url: String,
+    station_name: Option<String>,
+    region_route: RegionRoute,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+    split_by_track: bool,
+) -> Result<(), String> {
+    let effective_mode = route_mode_for_station(region_route, mode);
+    let client = network_client(effective_mode, socks_port)?;
+    let cfg = current_config();
+    let engine = Arc::new(RadioEngine::new(client, &cfg));
+    let mut rec_config = config.clone();
+    rec_config.split_by_track = split_by_track;
+    engine
+        .start_recording(rec_config, stream_url, station_name)
+        .await
+        .map_err(|e| e.to_string())?;
+    recording_engines()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(config.station_id, engine);
+    Ok(())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn radio_recording_stop(station_id: String) -> Result<String, String> {
+    let engine = recording_engines()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&station_id)
+        .ok_or_else(|| format!("no active recording for {station_id}"))?;
+    engine
+        .stop_recording(&station_id)
+        .map_err(|e| e.to_string())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn radio_recording_status(station_id: String) -> Option<RadioRecordingStatus> {
+    let engines = recording_engines()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    engines
+        .get(&station_id)
+        .and_then(|engine| engine.recording_status(&station_id))
+}
+
+// ---- Downloads / Storage / Library Audit / Ringtones ---------------------------------------
+
+pub async fn download_track(
+    request: DownloadRequest,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<DownloadOutcome, String> {
+    let client = network_client(mode, socks_port)?;
+    let cfg = current_config();
+    let format = request.format.to_ascii_lowercase();
+    let prefer_lossless = matches!(format.as_str(), "" | "auto" | "flac");
+    let allow_video = !matches!(format.as_str(), "opus" | "mp3" | "aac" | "m4a");
+    let cascade = build_cascade(client.clone(), &cfg, allow_video);
+    let quality = QualityProfile {
+        prefer_lossless,
+        max_bitrate_kbps: request.max_bitrate_kbps,
+        allow_video_fallback: allow_video,
+    };
+    let resolved = cascade
+        .resolve_with_smart_replace(&request.track, &quality)
+        .await
+        .map_err(|e| e.to_string())?;
+    let downloader = downloader_core::Downloader::new(client);
+    downloader.download(&request, &resolved.stream).await
+}
+
+pub async fn opensubsonic_search(
+    base_url: String,
+    username: String,
+    password: String,
+    query: String,
+    limit: u32,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Vec<CanonicalTrack>, String> {
+    let client = network_client(mode, socks_port)?;
+    let source = OpenSubsonicSource::new(client, base_url, username, password);
+    let filter = core_models::SearchFilter {
+        limit: limit.max(1),
+        include_explicit: true,
+        country: None,
+    };
+    source
+        .search(&query, &filter)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn opensubsonic_album(
+    base_url: String,
+    username: String,
+    password: String,
+    album_id: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Vec<CanonicalTrack>, String> {
+    let client = network_client(mode, socks_port)?;
+    let source = OpenSubsonicSource::new(client, base_url, username, password);
+    source
+        .fetch_album(&album_id)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn opensubsonic_resolve(
+    track: CanonicalTrack,
+    base_url: String,
+    username: String,
+    password: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<AudioStreamResult, String> {
+    let client = network_client(mode, socks_port)?;
+    let source = OpenSubsonicSource::new(client, base_url, username, password);
+    source
+        .resolve_stream(&track, &QualityProfile::default())
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn plan_precache(
+    queue: Vec<CanonicalTrack>,
+    current_index: u32,
+    lookahead: u32,
+) -> Vec<CanonicalTrack> {
+    downloader_core::plan_precache(&queue, current_index as usize, lookahead as usize)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn storage_scan(root: String, quota_bytes: u64) -> StorageReport {
+    downloader_core::scan_storage(Path::new(&root), quota_bytes)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn storage_prune_lru(root: String, quota_bytes: u64) -> Vec<String> {
+    downloader_core::prune_lru(Path::new(&root), quota_bytes)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn storage_compress_flac(source_path: String, output_dir: String) -> Result<String, String> {
+    downloader_core::compress_flac_to_opus(Path::new(&source_path), Path::new(&output_dir))
+        .map(|p| p.to_string_lossy().to_string())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn library_audit(tracks: Vec<CanonicalTrack>) -> LibraryAuditReport {
+    downloader_core::audit_library(&tracks)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn ringtone_waveform(path: String, points: u32) -> Result<Vec<f32>, String> {
+    downloader_core::waveform_peaks(Path::new(&path), points.max(1) as usize)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn ringtone_cut_wav(
+    source_path: String,
+    output_path: String,
+    start_ms: u64,
+    end_ms: u64,
+    fade_in_ms: u64,
+    fade_out_ms: u64,
+) -> Result<u64, String> {
+    downloader_core::cut_wav_ringtone(
+        Path::new(&source_path),
+        Path::new(&output_path),
+        start_ms,
+        end_ms,
+        fade_in_ms,
+        fade_out_ms,
+    )
+}
+
+// ---- Chords / Tabs -------------------------------------------------------------------------
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn chords_parse(input: String, source: String) -> ChordSheet {
+    chords_core::parse_chord_sheet(&input, &source)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn chords_transpose(sheet: ChordSheet, semitones: i32) -> ChordSheet {
+    chords_core::transpose_sheet(&sheet, semitones)
+}
+
+pub async fn chords_fetch_amdm(
+    query: String,
+    base_url: Option<String>,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<ChordSheet, String> {
+    let client = network_client(mode, socks_port)?;
+    let cfg = current_config();
+    let base = base_url
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| base_for(&cfg, "chords", "https://amdm.ru"));
+    chords_core::fetch_amdm(&client, &base, &query).await
+}
+
+// ---- Import / Deep Links -------------------------------------------------------------------
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn import_parse(input: String, source_hint: Option<String>) -> ImportParseResult {
+    parse_import_input(&input, source_hint.as_deref())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn deep_link_parse(url: String) -> Option<DeepLinkInfo> {
+    parse_deep_link(&url).map(|d| DeepLinkInfo {
+        service: d.service,
+        kind: d.kind,
+        id: d.id,
+    })
+}
+
+/// Resolves a public deep link into import entries using keyless oEmbed / Deezer public API.
+pub async fn import_resolve_deep_link(
+    url: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<ImportParseResult, String> {
+    let Some(link) = parse_deep_link(&url) else {
+        return Err("unsupported or unrecognized deep link".into());
+    };
+    let client = network_client(mode, socks_port)?;
+    let source = format!("deeplink:{}:{}:{}", link.service, link.kind, link.id);
+    if link.kind != "track" {
+        return Ok(ImportParseResult {
+            source,
+            playlist_name: Some(format!("{} {}", link.service, link.kind)),
+            entries: Vec::new(),
+        });
+    }
+    let mut entry = ImportEntry {
+        artist: String::new(),
+        title: String::new(),
+        album: None,
+        duration_ms: None,
+        isrc: None,
+        source_hint: Some(format!("{}:{}", link.service, link.id)),
+    };
+    match link.service.as_str() {
+        "youtube" => {
+            let oembed = format!(
+                "https://www.youtube.com/oembed?url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D{}&format=json",
+                link.id
+            );
+            let value = client.get_json(&oembed).await.map_err(|e| e.to_string())?;
+            entry.title = value
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            entry.artist = value
+                .get("author_name")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+        }
+        "spotify" => {
+            let oembed = format!(
+                "https://open.spotify.com/oembed?url=https%3A%2F%2Fopen.spotify.com%2Ftrack%2F{}",
+                link.id
+            );
+            let value = client.get_json(&oembed).await.map_err(|e| e.to_string())?;
+            entry.title = value
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+        }
+        "deezer" => {
+            let value = client
+                .get_json(&format!("https://api.deezer.com/track/{}", link.id))
+                .await
+                .map_err(|e| e.to_string())?;
+            entry.title = value
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            entry.artist = value
+                .pointer("/artist/name")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            entry.album = value
+                .pointer("/album/title")
+                .and_then(serde_json::Value::as_str)
+                .map(ToOwned::to_owned);
+            entry.duration_ms = value
+                .get("duration")
+                .and_then(serde_json::Value::as_u64)
+                .map(|s| s * 1000);
+        }
+        "soundcloud" => {
+            let oembed = format!(
+                "https://soundcloud.com/oembed?format=json&url=https%3A%2F%2Fsoundcloud.com%2F{}",
+                link.id
+            );
+            let value = client.get_json(&oembed).await.map_err(|e| e.to_string())?;
+            entry.title = value
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            entry.artist = value
+                .get("author_name")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+        }
+        _ => {
+            return Err(format!(
+                "{} track links require catalog search by title/artist (no keyless public API)",
+                link.service
+            ));
+        }
+    }
+    if entry.title.trim().is_empty() {
+        return Err("deep link metadata did not contain a title".into());
+    }
+    Ok(ImportParseResult {
+        source,
+        playlist_name: None,
+        entries: vec![entry],
+    })
+}
+
+/// Matches imported entries against the meta-catalog and Smart Replace ranking.
+pub async fn import_match_entries(
+    parsed: ImportParseResult,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+    limit: u32,
+) -> Result<ImportReport, String> {
+    let client = network_client(mode, socks_port)?;
+    let cfg = current_config();
+    let aggregator = MetaAggregator::new(client, &cfg);
+    let entries = parsed
+        .entries
+        .into_iter()
+        .take(limit.max(1) as usize * 100)
+        .collect::<Vec<_>>();
+    let mut items = Vec::new();
+    let mut matched_count = 0u32;
+    let mut source_errors: Vec<String> = Vec::new();
+    for entry in &entries {
+        let mut direct_hint_track: Option<CanonicalTrack> = None;
+        if let Some(hint) = &entry.source_hint {
+            if let Some((service, id)) = hint.split_once(':') {
+                if service == "youtube" {
+                    let mut t =
+                        CanonicalTrack::new(entry.title.clone(), vec![entry.artist.clone()]);
+                    t.source_hints.insert("youtube".into(), id.to_string());
+                    direct_hint_track = Some(t);
+                }
+            }
+        }
+        let query = format!("{} {}", entry.artist, entry.title);
+        let search = aggregator.search(query.trim(), 8).await;
+        for err in &search.provider_errors {
+            if !source_errors.contains(err) {
+                source_errors.push(err.clone());
+            }
+        }
+        let mut candidates = search.tracks;
+        if let Some(direct) = direct_hint_track {
+            candidates.insert(0, direct);
+        }
+        let target = CanonicalTrack::new(
+            entry.title.clone(),
+            if entry.artist.trim().is_empty() {
+                vec!["Unknown artist".into()]
+            } else {
+                vec![entry.artist.clone()]
+            },
+        );
+        let mut target = target;
+        target.album = entry.album.clone();
+        target.duration_ms = entry.duration_ms.unwrap_or(0);
+        target.isrc = entry.isrc.clone();
+        let ranked = resolver::rank_smart_replace(&target, &candidates);
+        let (matched, score) = ranked
+            .first()
+            .map(|(t, s)| (Some((*t).clone()), *s))
+            .unwrap_or((None, 0));
+        let accepted = matched.filter(|_| score >= 40);
+        if accepted.is_some() {
+            matched_count += 1;
+        }
+        items.push(ImportMatch {
+            entry: entry.clone(),
+            matched: accepted,
+            score,
+            attempted_sources: search.providers_ok,
+        });
+    }
+    Ok(ImportReport {
+        source: parsed.source,
+        playlist_name: parsed.playlist_name,
+        total: entries.len() as u32,
+        matched: matched_count,
+        items,
+        source_errors,
+    })
+}
+
+// ---- Diagnostics / Health ------------------------------------------------------------------
+
+fn sanitize_diagnostics_text(text: &str) -> String {
+    text.split_whitespace()
+        .map(|token| {
+            let trimmed = token.trim_matches(|c: char| matches!(c, ',' | ';' | ')' | '('));
+            let parts: Vec<&str> = trimmed.split('.').collect();
+            let ipv4 = parts.len() == 4
+                && parts.iter().all(|p| {
+                    !p.is_empty() && p.len() <= 3 && p.chars().all(|c| c.is_ascii_digit())
+                });
+            if ipv4 || trimmed.contains("://") || trimmed.contains('@') {
+                token.replace(trimmed, "[redacted]")
+            } else {
+                token.to_string()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+async fn timed_probe<F>(service: &str, route: &str, timeout_ms: u64, fut: F) -> HealthItem
+where
+    F: std::future::Future<Output = Result<String, String>>,
+{
+    let started = std::time::Instant::now();
+    match tokio::time::timeout(std::time::Duration::from_millis(timeout_ms.max(500)), fut).await {
+        Ok(Ok(detail)) => HealthItem {
+            service: service.to_string(),
+            state: HealthState::Ok,
+            latency_ms: Some(started.elapsed().as_millis().min(u32::MAX as u128) as u32),
+            detail,
+            route: route.to_string(),
+        },
+        Ok(Err(err)) => HealthItem {
+            service: service.to_string(),
+            state: if err.to_ascii_lowercase().contains("proxy") {
+                HealthState::Blocked
+            } else {
+                HealthState::Error
+            },
+            latency_ms: Some(started.elapsed().as_millis().min(u32::MAX as u128) as u32),
+            detail: err,
+            route: route.to_string(),
+        },
+        Err(_) => HealthItem {
+            service: service.to_string(),
+            state: HealthState::Blocked,
+            latency_ms: Some(timeout_ms.min(u32::MAX as u64) as u32),
+            detail: "request timed out".into(),
+            route: route.to_string(),
+        },
+    }
+}
+
+/// Live health probes for all sources with latency and a sanitized export report.
+pub async fn health_check_all(
+    mode: VpnMode,
+    socks_port: Option<u16>,
+    timeout_ms: u32,
+) -> HealthReport {
+    let cfg = current_config();
+    let client = match network_client(mode, socks_port) {
+        Ok(c) => c,
+        Err(err) => {
+            let item = HealthItem {
+                service: "network".into(),
+                state: HealthState::Error,
+                latency_ms: None,
+                detail: err,
+                route: "direct".into(),
+            };
+            let report = HealthReport {
+                generated_at_ms: core_models::now_ms(),
+                exported_log: format!("OmniMusic diagnostics\nnetwork error: {}", item.detail),
+                items: vec![item],
+            };
+            return report;
+        }
+    };
+    let timeout = timeout_ms.max(1000) as u64;
+    let vpn = vpn_status();
+    let vpn_route = format!("127.0.0.1:{}", vpn.proxy_port);
+    let vpn_item = HealthItem {
+        service: "vpn".into(),
+        state: match vpn.state {
+            VpnState::Running => HealthState::Ok,
+            VpnState::Starting => HealthState::Degraded,
+            VpnState::Error => HealthState::Error,
+            VpnState::Stopped => HealthState::Disabled,
+        },
+        latency_ms: vpn.latency_ms,
+        detail: format!(
+            "state={:?}, mode={:?}, nodes={}, proxy=127.0.0.1:{}",
+            vpn.state, vpn.mode, vpn.node_count, vpn.proxy_port
+        ),
+        route: vpn_route,
+    };
+
+    let deezer_url = "https://api.deezer.com/search?q=daft%20punk&limit=1";
+    let itunes_url = "https://itunes.apple.com/search?term=daft%20punk&entity=song&limit=1";
+    let mb_url = "https://musicbrainz.org/ws/2/recording?query=daft%20punk&fmt=json&limit=1";
+    let lrclib_url = "https://lrclib.net/api/get?artist_name=Daft%20Punk&track_name=One%20More%20Time&album_name=Discovery&duration=320";
+
+    let q1 = async {
+        let value = client
+            .get_json(deezer_url)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(format!(
+            "tracks: {}",
+            value
+                .get("data")
+                .and_then(|d| d.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0)
+        ))
+    };
+    let q2 = async {
+        let value = client
+            .get_json(itunes_url)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(format!(
+            "results: {}",
+            value
+                .get("resultCount")
+                .and_then(|d| d.as_u64())
+                .unwrap_or(0)
+        ))
+    };
+    let q3 = async {
+        let value = client.get_json(mb_url).await.map_err(|e| e.to_string())?;
+        Ok(format!(
+            "recordings: {}",
+            value
+                .get("recordings")
+                .and_then(|d| d.as_array())
+                .map(|a| a.len())
+                .unwrap_or(0)
+        ))
+    };
+    let q4 = async {
+        let value = client
+            .get_json(lrclib_url)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(format!(
+            "syncedLyrics: {}",
+            value
+                .get("syncedLyrics")
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| !s.is_empty())
+        ))
+    };
+    let q5 = async {
+        let source = YtmSource::with_base_url(
+            client.clone(),
+            base_for(&cfg, "ytm", "https://music.youtube.com"),
+        );
+        let tracks = source
+            .search_tracks("daft punk", 1)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(format!("tracks: {}", tracks.len()))
+    };
+    let q6 = async {
+        let browser = radio_engine::RadioBrowserClient::new(client.clone(), &cfg);
+        let stations = browser
+            .search("record", None, Some("RU"), 1)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(format!("stations: {}", stations.len()))
+    };
+    let q7 = async {
+        let block = sources::SponsorBlockClient::new(
+            client.clone(),
+            base_for(&cfg, "sponsorblock", "https://sponsor.ajay.app"),
+            vec!["music_offtopic".into()],
+        );
+        let ranges = block.skip_ranges("dQw4w9WgXcQ").await?;
+        Ok(format!("segments: {}", ranges.len()))
+    };
+    let q8 = async {
+        let source = SoundCloudSource::new(client.clone());
+        let filter = core_models::SearchFilter {
+            limit: 1,
+            include_explicit: true,
+            country: None,
+        };
+        let tracks = source
+            .search("daft punk", &filter)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(format!("tracks: {}", tracks.len()))
+    };
+    let q9 = async {
+        let source = BandcampSource::new(client.clone(), "https://bandcamp.com");
+        let filter = core_models::SearchFilter {
+            limit: 1,
+            include_explicit: true,
+            country: None,
+        };
+        let tracks = source
+            .search("daft punk", &filter)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(format!("tracks: {}", tracks.len()))
+    };
+
+    let (deezer, itunes, mb, lrclib, ytm, radio, sb, sc, bc) = tokio::join!(
+        timed_probe("deezer", "eu_proxy", timeout, q1),
+        timed_probe("itunes", "eu_proxy", timeout, q2),
+        timed_probe("musicbrainz", "eu_proxy", timeout, q3),
+        timed_probe("lrclib", "eu_proxy", timeout, q4),
+        timed_probe("ytm", "eu_proxy", timeout, q5),
+        timed_probe("radio_browser", "eu_proxy", timeout, q6),
+        timed_probe("sponsorblock", "eu_proxy", timeout, q7),
+        timed_probe("soundcloud", "eu_proxy", timeout, q8),
+        timed_probe("bandcamp", "eu_proxy", timeout, q9),
+    );
+    let mut items = vec![vpn_item];
+    let relay_endpoints = sources::parse_relay_endpoints(&cfg);
+    if relay_endpoints.is_empty() {
+        items.push(HealthItem {
+            service: "lossless_relays".into(),
+            state: HealthState::Disabled,
+            latency_ms: None,
+            detail: "no lossless relays configured in audio.lossless_relays".into(),
+            route: "eu_proxy".into(),
+        });
+    } else {
+        for relay in relay_endpoints {
+            let item = timed_probe(&format!("relay_{}", relay.id), "eu_proxy", timeout, {
+                let c = client.clone();
+                let r = relay.clone();
+                async move {
+                    let source = LosslessRelaySource::new(c, r);
+                    let filter = core_models::SearchFilter {
+                        limit: 1,
+                        include_explicit: true,
+                        country: None,
+                    };
+                    let tracks = source
+                        .search("test", &filter)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Ok(format!("tracks: {}", tracks.len()))
+                }
+            })
+            .await;
+            items.push(item);
+        }
+    }
+    items.extend([deezer, itunes, mb, lrclib, ytm, radio, sb, sc, bc]);
+    let generated_at_ms = core_models::now_ms();
+    let mut log = format!("OmniMusic diagnostics report\ngenerated_at_ms: {generated_at_ms}\n");
+    for item in &items {
+        log.push_str(&format!(
+            "{} | {:?} | {} ms | route={} | {}\n",
+            item.service,
+            item.state,
+            item.latency_ms
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "-".into()),
+            item.route,
+            item.detail
+        ));
+    }
+    HealthReport {
+        generated_at_ms,
+        items,
+        exported_log: sanitize_diagnostics_text(&log),
+    }
+}
+
+// ---- Sync / Backup / LAN -------------------------------------------------------------------
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn sync_derive_keys(username: String, password: String) -> Result<SyncKeyMaterial, String> {
+    sync_core::derive_key_material(&username, &password)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn sync_encrypt_snapshot(
+    key_hex: String,
+    documents: Vec<SyncDocument>,
+    device_id: String,
+) -> Result<EncryptedSnapshot, String> {
+    sync_core::encrypt_snapshot(&key_hex, &documents, &device_id)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn sync_decrypt_snapshot(
+    key_hex: String,
+    snapshot: EncryptedSnapshot,
+) -> Result<Vec<SyncDocument>, String> {
+    sync_core::decrypt_snapshot(&key_hex, &snapshot)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn sync_merge_documents(
+    local: Vec<SyncDocument>,
+    remote: Vec<SyncDocument>,
+) -> Vec<SyncDocument> {
+    sync_core::merge_documents(&local, &remote)
+}
+
+pub async fn sync_register(
+    server_url: String,
+    username: String,
+    password: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<(), String> {
+    let material = sync_core::derive_key_material(&username, &password)?;
+    let client = sync_core::SyncClient::new(network_client(mode, socks_port)?, server_url);
+    client.register(&username, &material.auth_hash_hex).await
+}
+
+pub async fn sync_login(
+    server_url: String,
+    username: String,
+    password: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<SyncSession, String> {
+    let client = sync_core::SyncClient::new(network_client(mode, socks_port)?, server_url);
+    client.login(&username, &password).await
+}
+
+pub async fn sync_push(
+    session: SyncSession,
+    snapshot: EncryptedSnapshot,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<(), String> {
+    let client = sync_core::SyncClient::new(
+        network_client(mode, socks_port)?,
+        session.server_url.clone(),
+    );
+    client.push(&session, &snapshot).await
+}
+
+pub async fn sync_pull(
+    session: SyncSession,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Option<EncryptedSnapshot>, String> {
+    let client = sync_core::SyncClient::new(
+        network_client(mode, socks_port)?,
+        session.server_url.clone(),
+    );
+    client.pull(&session).await
+}
+
+pub async fn sync_logout(
+    session: SyncSession,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<(), String> {
+    let client = sync_core::SyncClient::new(
+        network_client(mode, socks_port)?,
+        session.server_url.clone(),
+    );
+    client.logout(&session).await
+}
+
+pub async fn sync_webdav_put(
+    url: String,
+    username: String,
+    password: String,
+    snapshot: EncryptedSnapshot,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<(), String> {
+    let store =
+        sync_core::WebDavStore::new(network_client(mode, socks_port)?, url, &username, &password);
+    store.put_snapshot(&snapshot).await
+}
+
+pub async fn sync_webdav_get(
+    url: String,
+    username: String,
+    password: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<EncryptedSnapshot, String> {
+    let store =
+        sync_core::WebDavStore::new(network_client(mode, socks_port)?, url, &username, &password);
+    store.get_snapshot().await
+}
+
+pub async fn sync_github_get(
+    token: String,
+    repo: String,
+    path: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<EncryptedSnapshot, String> {
+    let store =
+        sync_core::GitHubStore::new(network_client(mode, socks_port)?, token, repo, path, None);
+    Ok(store.get_snapshot().await?.0)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn sync_github_put(
+    token: String,
+    repo: String,
+    path: String,
+    snapshot: EncryptedSnapshot,
+    sha: Option<String>,
+    message: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<(), String> {
+    let store =
+        sync_core::GitHubStore::new(network_client(mode, socks_port)?, token, repo, path, None);
+    store
+        .put_snapshot(&snapshot, sha.as_deref(), &message)
+        .await
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn backup_encrypt(password: String, plaintext: String) -> Result<String, String> {
+    sync_core::encrypt_backup(&password, plaintext.as_bytes())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn backup_decrypt(password: String, envelope_json: String) -> Result<String, String> {
+    let bytes = sync_core::decrypt_backup(&password, &envelope_json)?;
+    String::from_utf8(bytes).map_err(|e| format!("backup is not UTF-8: {e}"))
+}
+
+fn lan_server_slot() -> &'static Mutex<Option<sync_core::LanServer>> {
+    static SERVER: OnceLock<Mutex<Option<sync_core::LanServer>>> = OnceLock::new();
+    SERVER.get_or_init(|| Mutex::new(None))
+}
+
+pub async fn lan_server_start(port: u16, initial: LanPlaybackState) -> Result<String, String> {
+    {
+        let mut slot = lan_server_slot().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(old) = slot.take() {
+            old.stop();
+        }
+    }
+    let server = sync_core::LanServer::start(port, initial).await?;
+    let addr = server.connect_addr().to_string();
+    *lan_server_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(server);
+    Ok(addr)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn lan_server_stop() -> bool {
+    let mut slot = lan_server_slot().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(server) = slot.take() {
+        server.stop();
+        true
+    } else {
+        false
+    }
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn lan_server_get_state() -> Option<LanPlaybackState> {
+    let slot = lan_server_slot().lock().unwrap_or_else(|e| e.into_inner());
+    slot.as_ref().map(|s| s.state())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn lan_server_set_state(state: LanPlaybackState) -> Result<(), String> {
+    let slot = lan_server_slot().lock().unwrap_or_else(|e| e.into_inner());
+    let server = slot
+        .as_ref()
+        .ok_or_else(|| "LAN server is not running".to_string())?;
+    server.set_state(state);
+    Ok(())
+}
+
+pub async fn lan_client_get_state(addr: String) -> Result<LanPlaybackState, String> {
+    sync_core::lan_get_state(&addr).await
+}
+
+pub async fn lan_client_set_state(
+    addr: String,
+    state: LanPlaybackState,
+) -> Result<LanPlaybackState, String> {
+    sync_core::lan_set_state(&addr, &state).await
+}
+
+pub async fn lan_client_ping(addr: String) -> Result<ClockSync, String> {
+    sync_core::lan_ping(&addr).await
+}
+
+// ---- Updater / Endpoints hot reload --------------------------------------------------------
+
+pub async fn updater_check(
+    repo: String,
+    manifest_url: Option<String>,
+    current_version: String,
+    platform: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<UpdateCheck, String> {
+    let client = network_client(mode, socks_port)?;
+    let cfg = current_config();
+    let manifest = manifest_url
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| extra_str(&cfg, "updater", "manifest_url"));
+    let mut manifest_error = String::new();
+    if let Some(url) = manifest {
+        match updater_core::check_from_manifest(&client, &url, &current_version, &platform).await {
+            Ok(check) => return Ok(check),
+            Err(err) => manifest_error = err,
+        }
+    }
+    updater_core::check_github_release(&client, &repo, &current_version, &platform)
+        .await
+        .map_err(|e| {
+            if manifest_error.is_empty() {
+                e
+            } else {
+                format!("manifest: {manifest_error}; github: {e}")
+            }
+        })
+}
+
+pub async fn updater_download(
+    url: String,
+    expected_sha256: String,
+    dest_path: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<UpdateDownload, String> {
+    let client = network_client(mode, socks_port)?;
+    updater_core::download_update(&client, &url, &expected_sha256, &dest_path).await
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn updater_prepare_windows(
+    zip_path: String,
+    install_dir: String,
+    script_path: String,
+) -> Result<String, String> {
+    updater_core::prepare_windows_update(&zip_path, &install_dir, &script_path)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn updater_launch_windows_script(script_path: String) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let script = Path::new(&script_path);
+        if !script.is_file() {
+            return Err(format!("update script not found: {script_path}"));
+        }
+        std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                &script_path,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("cannot launch update script: {e}"))?;
+        Ok(())
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = script_path;
+        Err("Windows update script can only be launched on Windows".into())
+    }
+}
+
+pub async fn updater_refresh_endpoints(
+    url: Option<String>,
+    dest_path: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<EndpointsUpdate, String> {
+    let client = network_client(mode, socks_port)?;
+    let cfg = current_config();
+    let url = url
+        .filter(|s| !s.trim().is_empty())
+        .or_else(|| extra_str(&cfg, "updater", "endpoints_raw_url"))
+        .ok_or_else(|| "updater.endpoints_raw_url is not configured".to_string())?;
+    let update = updater_core::refresh_endpoints_override(&client, &url, &dest_path).await?;
+    let raw = std::fs::read_to_string(&dest_path).map_err(|e| e.to_string())?;
+    let parsed = EndpointsConfig::from_json(&raw).map_err(|e| e.to_string())?;
+    *endpoints_lock().write().unwrap_or_else(|e| e.into_inner()) = parsed;
+    Ok(update)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn endpoints_reload_file(path: String) -> Result<EndpointsUpdate, String> {
+    let raw = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let parsed = EndpointsConfig::from_json(&raw).map_err(|e| e.to_string())?;
+    let update = EndpointsUpdate {
+        saved_path: path,
+        schema_version: parsed.schema_version,
+        updated_at: parsed.updated_at.clone(),
+        bytes: raw.len(),
+    };
+    *endpoints_lock().write().unwrap_or_else(|e| e.into_inner()) = parsed;
+    Ok(update)
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn endpoints_current_json() -> String {
+    serde_json::to_string_pretty(&current_config())
+        .unwrap_or_else(|_| EMBEDDED_ENDPOINTS.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_endpoints_and_route_classification_work() {
+        let d = classify_route("https://music.youtube.com/watch?v=x".into(), VpnMode::Auto);
+        assert_eq!(d.route_class, RouteClass::EuProxy);
+        assert!(d.via_proxy);
+        let rf = classify_route("https://vk.com/audio".into(), VpnMode::Auto);
+        assert_eq!(rf.route_class, RouteClass::RfDirect);
+        assert!(!rf.via_proxy);
+    }
+
+    #[test]
+    fn crash_log_listing_and_path_traversal_guard() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("crash-2-rust.log"), "two").unwrap();
+        std::fs::write(dir.path().join("crash-1-flutter.log"), "one").unwrap();
+        std::fs::write(dir.path().join("notes.txt"), "ignore").unwrap();
+        let dir_str = dir.path().to_string_lossy().to_string();
+        let files = list_crash_logs(dir_str.clone());
+        assert_eq!(files, vec!["crash-2-rust.log", "crash-1-flutter.log"]);
+        assert_eq!(
+            read_crash_log(dir_str.clone(), files[0].clone()).unwrap(),
+            "two"
+        );
+        assert!(read_crash_log(dir_str, "../secret".into()).is_err());
+    }
+
+    #[test]
+    fn vpn_validation_bridge_rejects_tun() {
+        let tun = r#"{"inbounds":[{"type":"tun","tag":"t"}],"outbounds":[{"type":"direct","tag":"direct"}]}"#;
+        assert!(vpn_validate_config(tun.into()).is_err());
+        let ok = r#"{"inbounds":[{"type":"mixed","listen":"127.0.0.1","listen_port":1080}],"outbounds":[{"type":"direct","tag":"direct"}]}"#;
+        assert!(vpn_validate_config(ok.into()).is_ok());
+    }
+
+    #[test]
+    fn uninitialized_vpn_status_is_safe() {
+        let status = vpn_status();
+        assert_eq!(status.proxy_host, "127.0.0.1");
+    }
+}

@@ -1,0 +1,8 @@
+local.properties
+.gradle/
+.kotlin/
+build/
+app/build/
+# Build artifacts: cargo-ndk output and the staged sing-box sidecar binary.
+app/src/main/jniLibs/arm64-v8a/libomnimusic_uniffi.so
+app/src/main/jniLibs/arm64-v8a/libsingbox.so

@@ -1,0 +1,1665 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
+package dev.thodstein.omnimusic.native
+
+import android.Manifest
+import android.content.ComponentName
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.provider.DocumentsContract
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Tab
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import dev.thodstein.omnimusic.core.NativeScanReport
+import dev.thodstein.omnimusic.core.NativeTrack
+import dev.thodstein.omnimusic.core.NativeVpnStatus
+import dev.thodstein.omnimusic.core.NativeWavePlan
+import dev.thodstein.omnimusic.nativeclient.R
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+
+private const val SECRET_VPN_NODES = "vpn.nodes"
+private const val SECRET_VPN_SUBSCRIPTION = "vpn.subscription"
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        LibraryStore.init(applicationContext)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
+        setContent {
+            OmniMusicTheme {
+                NativeApp()
+            }
+        }
+    }
+}
+
+private val OmniAmoledColors =
+    darkColorScheme(
+        primary = Color(0xFF5EEAD4),
+        onPrimary = Color(0xFF00201B),
+        primaryContainer = Color(0xFF0F3D36),
+        onPrimaryContainer = Color(0xFFB8F5EA),
+        secondary = Color(0xFFA5B4FC),
+        onSecondary = Color(0xFF141B4D),
+        tertiary = Color(0xFFF0ABFC),
+        background = Color.Black,
+        onBackground = Color(0xFFE6EDF3),
+        surface = Color(0xFF0B0F17),
+        onSurface = Color(0xFFE6EDF3),
+        surfaceVariant = Color(0xFF131A26),
+        onSurfaceVariant = Color(0xFFAAB4C3),
+        outline = Color(0xFF2A3342),
+        error = Color(0xFFF87171),
+        onError = Color(0xFF2A0505),
+    )
+
+@Composable
+private fun OmniMusicTheme(content: @Composable () -> Unit) {
+    MaterialTheme(
+        colorScheme = OmniAmoledColors,
+        content = content,
+    )
+}
+
+@Composable
+private fun NativeApp() {
+    val context = LocalContext.current
+    val core = remember { OmniCore.get(context) }
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    fun showMessage(text: String) {
+        if (text.isBlank()) return
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(text, withDismissAction = true)
+        }
+    }
+
+    // ---- Core version ---------------------------------------------------------------------
+    var coreVersion by remember { mutableStateOf<String?>(null) }
+    var coreError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        core.coreVersion().fold(
+            onSuccess = { coreVersion = it },
+            onFailure = { coreError = it.message ?: "native core unavailable" },
+        )
+    }
+
+    // ---- VPN ------------------------------------------------------------------------------
+    var vpnStatus by remember { mutableStateOf<NativeVpnStatus?>(null) }
+    var vpnBusy by remember { mutableStateOf(false) }
+    var showNodesDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        // Pre-initialize the Rust VPN engine on Dispatchers.IO (the wrapper handles it).
+        val initialized = core.ensureVpnInitialized().getOrNull()
+        if (initialized != null && initialized.nodeCount == 0u) {
+            val savedPayload = SecureSecretStore.get(context, SECRET_VPN_NODES)
+            val savedSubscription = SecureSecretStore.get(context, SECRET_VPN_SUBSCRIPTION)
+            when {
+                !savedPayload.isNullOrBlank() -> core.vpnSetNodes(savedPayload)
+                !savedSubscription.isNullOrBlank() -> core.vpnRefreshNodes(savedSubscription)
+            }
+        }
+        vpnStatus = core.vpnStatus().getOrNull()
+        while (true) {
+            delay(2_000)
+            core.vpnStatus().getOrNull()?.let { vpnStatus = it }
+        }
+    }
+
+    fun toggleVpn() {
+        if (vpnBusy) return
+        scope.launch {
+            vpnBusy = true
+            try {
+                val current = core.vpnStatus().getOrNull() ?: vpnStatus
+                val state = current?.state ?: OmniCore.VPN_STATE_STOPPED
+                if (state == OmniCore.VPN_STATE_RUNNING || state == OmniCore.VPN_STATE_STARTING) {
+                    core.vpnStop().fold(
+                        onSuccess = { status ->
+                            vpnStatus = status
+                            status.lastError?.takeIf { it.isNotBlank() }?.let { showMessage(it) }
+                        },
+                        onFailure = { showMessage(it.message ?: "VPN stop failed") },
+                    )
+                } else {
+                    val initialized = core.ensureVpnInitialized()
+                    val initStatus = initialized.getOrNull()
+                    if (initialized.isFailure) {
+                        showMessage(
+                            initialized.exceptionOrNull()?.message
+                                ?: context.getString(R.string.vpn_button_error),
+                        )
+                    } else if (initStatus != null && initStatus.nodeCount == 0u) {
+                        showMessage(context.getString(R.string.vpn_no_nodes))
+                    } else {
+                        core
+                            .vpnStart(
+                                mode = OmniCore.VPN_MODE_AUTO,
+                                port = OmniCore.DEFAULT_VPN_PORT,
+                                nodePayload = null,
+                            ).fold(
+                                onSuccess = { status ->
+                                    vpnStatus = status
+                                    if (status.state == OmniCore.VPN_STATE_ERROR) {
+                                        showMessage(
+                                            status.lastError?.takeIf { it.isNotBlank() }
+                                                ?: context.getString(R.string.vpn_button_error),
+                                        )
+                                    }
+                                },
+                                onFailure = { error ->
+                                    showMessage(error.message ?: context.getString(R.string.vpn_button_error))
+                                },
+                            )
+                    }
+                }
+            } finally {
+                core.vpnStatus().getOrNull()?.let { vpnStatus = it }
+                vpnBusy = false
+            }
+        }
+    }
+
+    // ---- Playback service connection ------------------------------------------------------
+    var controller by remember { mutableStateOf<MediaController?>(null) }
+    DisposableEffect(context) {
+        var disposed = false
+        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
+        val controllerFuture = MediaController.Builder(context, token).buildAsync()
+        controllerFuture.addListener(
+            {
+                if (disposed) return@addListener
+                try {
+                    controller = controllerFuture.get()
+                } catch (e: Exception) {
+                    showMessage(e.message ?: "player connection failed")
+                }
+            },
+            ContextCompat.getMainExecutor(context),
+        )
+        onDispose {
+            disposed = true
+            MediaController.releaseFuture(controllerFuture)
+            controller = null
+        }
+    }
+
+    LaunchedEffect(controller) {
+        val active = controller ?: return@LaunchedEffect
+        val listener =
+            object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    val detail = error.message?.takeIf { it.isNotBlank() } ?: error.errorCodeName
+                    showMessage(context.getString(R.string.playback_error, detail))
+                }
+            }
+        active.addListener(listener)
+        try {
+            awaitCancellation()
+        } finally {
+            active.removeListener(listener)
+        }
+    }
+
+    fun playItems(items: List<MediaItem>) {
+        val active = controller
+        if (active == null) {
+            showMessage(context.getString(R.string.player_not_connected))
+            return
+        }
+        if (items.isEmpty()) return
+        active.setMediaItems(items)
+        active.prepare()
+        active.play()
+    }
+
+    fun playLocalTrack(track: NativeTrack) {
+        playItems(listOf(track.toLocalMediaItem(CoverArtProvider.cachedCoverUri(context, track.id))))
+    }
+
+    fun playYtmTrack(track: NativeTrack) {
+        val item = track.toYtmMediaItem()
+        if (item == null) {
+            showMessage(context.getString(R.string.search_no_video_id))
+            return
+        }
+        playItems(listOf(item))
+    }
+
+    fun playRadioStation(station: RadioStation) {
+        playItems(listOf(station.toMediaItem()))
+    }
+
+    // ---- Notifications permission ---------------------------------------------------------
+    val notificationPermissionLauncher =
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
+    // ---- Local library scan ---------------------------------------------------------------
+    val defaultPath =
+        remember {
+            File(Environment.getExternalStorageDirectory(), "Music").absolutePath
+        }
+    var localPath by rememberSaveable { mutableStateOf(defaultPath) }
+    var scanning by remember { mutableStateOf(false) }
+    var scanReport by remember { mutableStateOf(LibraryStore.scanReport()) }
+    var scanError by remember { mutableStateOf<String?>(null) }
+
+    fun runScan(path: String) {
+        if (scanning) return
+        scanning = true
+        scanError = null
+        scope.launch {
+            core.scanLocalLibrary(path).fold(
+                onSuccess = { report ->
+                    LibraryStore.setScanReport(report)
+                    scanReport = report
+                },
+                onFailure = { scanError = it.message ?: "scan failed" },
+            )
+            scanning = false
+        }
+    }
+
+    val scanPermission =
+        remember {
+            if (Build.VERSION.SDK_INT >= 33) {
+                Manifest.permission.READ_MEDIA_AUDIO
+            } else {
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            }
+        }
+    var pendingScanPath by remember { mutableStateOf<String?>(null) }
+    val permissionLauncher =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.RequestPermission(),
+        ) { granted ->
+            val pending = pendingScanPath
+            pendingScanPath = null
+            if (granted && pending != null) {
+                runScan(pending)
+            } else {
+                showMessage(context.getString(R.string.wave_permission_needed))
+            }
+        }
+
+    fun requestScan(rawPath: String) {
+        val path = rawPath.trim()
+        if (path.isEmpty()) {
+            showMessage(context.getString(R.string.wave_empty_path))
+            return
+        }
+        if (ContextCompat.checkSelfPermission(context, scanPermission) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            runScan(path)
+        } else {
+            pendingScanPath = path
+            permissionLauncher.launch(scanPermission)
+        }
+    }
+
+    val treeLauncher =
+        rememberLauncherForActivityResult(
+            ActivityResultContracts.OpenDocumentTree(),
+        ) { uri ->
+            if (uri != null) {
+                val resolved = resolveTreeUriToPath(uri)
+                if (resolved != null) {
+                    localPath = resolved
+                    requestScan(resolved)
+                } else {
+                    showMessage(context.getString(R.string.wave_folder_unresolved))
+                }
+            }
+        }
+
+    // ---- My Wave (offline Rust planner) ---------------------------------------------------
+    var wavePlan by remember { mutableStateOf<NativeWavePlan?>(null) }
+    var waveGenerating by remember { mutableStateOf(false) }
+
+    fun generateWave() {
+        val tracks = scanReport?.tracks.orEmpty()
+        if (tracks.isEmpty()) {
+            showMessage(context.getString(R.string.wave_no_tracks))
+            return
+        }
+        if (waveGenerating) return
+        waveGenerating = true
+        scope.launch {
+            val favorites = LibraryStore.favorites().mapNotNull { rawTrackId(it.mediaId) }
+            val recent = LibraryStore.recent().mapNotNull { rawTrackId(it.mediaId) }
+            core.waveGenerateLocal(tracks, favorites, recent).fold(
+                onSuccess = { plan ->
+                    wavePlan = plan
+                    if (plan.tracks.isEmpty()) {
+                        showMessage(context.getString(R.string.wave_plan_empty))
+                    } else {
+                        showMessage(context.getString(R.string.wave_plan_ready, plan.tracks.size))
+                    }
+                },
+                onFailure = { showMessage(it.message ?: "wave failed") },
+            )
+            waveGenerating = false
+        }
+    }
+
+    // ---- Search ---------------------------------------------------------------------------
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var searchResults by remember { mutableStateOf<List<NativeTrack>>(emptyList()) }
+    var searchLoading by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf<String?>(null) }
+    var searchPerformed by remember { mutableStateOf(false) }
+
+    fun runSearch() {
+        val query = searchQuery.trim()
+        if (query.isEmpty()) {
+            showMessage(context.getString(R.string.search_empty_query))
+            return
+        }
+        if (searchLoading) return
+        searchLoading = true
+        searchError = null
+        searchPerformed = true
+        scope.launch {
+            core.searchYtm(query, OmniCore.DEFAULT_SEARCH_LIMIT).fold(
+                onSuccess = { searchResults = it },
+                onFailure = {
+                    searchResults = emptyList()
+                    searchError = it.message ?: "search failed"
+                },
+            )
+            searchLoading = false
+        }
+    }
+
+    fun downloadTrack(track: NativeTrack) {
+        val outputDir = File(context.getExternalFilesDir(null) ?: context.filesDir, "downloads").absolutePath
+        showMessage(context.getString(R.string.search_download_started, track.title))
+        scope.launch {
+            core
+                .downloadCatalogTrack(
+                    title = track.title,
+                    artists = track.artists,
+                    album = track.album,
+                    durationMs = track.durationMs,
+                    youtubeId = track.youtubeId,
+                    outputDirectory = outputDir,
+                ).fold(
+                    onSuccess = { raw ->
+                        val path = runCatching { JSONObject(raw).optString("output_path") }.getOrNull()
+                        showMessage(
+                            context.getString(
+                                R.string.search_download_done,
+                                path?.takeIf { it.isNotBlank() } ?: raw,
+                            ),
+                        )
+                    },
+                    onFailure = { showMessage(it.message ?: "download failed") },
+                )
+        }
+    }
+
+    // ---- Radio catalog --------------------------------------------------------------------
+    var radioStations by remember { mutableStateOf<List<RadioStation>?>(null) }
+    var radioError by remember { mutableStateOf<String?>(null) }
+    var radioQuery by rememberSaveable { mutableStateOf("") }
+    var radioSearchResults by remember { mutableStateOf<List<RadioStation>?>(null) }
+    var radioSearching by remember { mutableStateOf(false) }
+    var radioSearchError by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(Unit) {
+        try {
+            radioStations = withContext(Dispatchers.IO) { RadioCatalog.load(context) }
+        } catch (e: Exception) {
+            radioError = e.message ?: e.javaClass.simpleName
+        }
+    }
+
+    fun runRadioSearch() {
+        val query = radioQuery.trim()
+        if (query.isEmpty()) {
+            showMessage(context.getString(R.string.search_empty_query))
+            return
+        }
+        if (radioSearching) return
+        radioSearching = true
+        radioSearchError = null
+        scope.launch {
+            core.searchRadio(query, 30u).fold(
+                onSuccess = { results ->
+                    radioSearchResults =
+                        results.map {
+                            RadioStation(
+                                id = it.id,
+                                name = it.name,
+                                streamUrl = it.streamUrl,
+                                homepage = null,
+                                faviconUrl = null,
+                                countryCode = it.countryCode,
+                                tags = emptyList(),
+                                codec = it.codec,
+                                bitrateKbps = it.bitrateKbps.toInt(),
+                                regionRoute = it.regionRoute,
+                                isCustom = false,
+                            )
+                        }
+                },
+                onFailure = {
+                    radioSearchResults = null
+                    radioSearchError = it.message ?: "radio search failed"
+                },
+            )
+            radioSearching = false
+        }
+    }
+
+    // ---- UI -------------------------------------------------------------------------------
+    var selectedTab by rememberSaveable { mutableStateOf(0) }
+
+    val vpnLabelRes =
+        when {
+            vpnBusy -> R.string.vpn_button_busy
+            vpnStatus?.state == OmniCore.VPN_STATE_RUNNING -> R.string.vpn_button_on
+            vpnStatus?.state == OmniCore.VPN_STATE_STARTING -> R.string.vpn_button_starting
+            vpnStatus?.state == OmniCore.VPN_STATE_ERROR -> R.string.vpn_button_error
+            else -> R.string.vpn_button_off
+        }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(snackbarHostState) },
+        topBar = {
+            CenterAlignedTopAppBar(
+                colors =
+                    TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background,
+                        titleContentColor = MaterialTheme.colorScheme.onBackground,
+                    ),
+                title = {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = stringResource(R.string.app_name),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text =
+                                when {
+                                    coreVersion != null ->
+                                        stringResource(R.string.core_version_format, coreVersion.orEmpty())
+                                    coreError != null -> stringResource(R.string.core_version_error)
+                                    else -> stringResource(R.string.core_version_loading)
+                                },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                        )
+                    }
+                },
+                actions = {
+                    FilledTonalButton(
+                        onClick = { toggleVpn() },
+                        enabled = !vpnBusy,
+                        modifier = Modifier.padding(end = 6.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            text = stringResource(vpnLabelRes),
+                            style = MaterialTheme.typography.labelMedium,
+                            maxLines = 1,
+                        )
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier =
+                Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .imePadding(),
+        ) {
+            VpnStatusRow(
+                status = vpnStatus,
+                onOpenNodes = { showNodesDialog = true },
+            )
+            PrimaryTabRow(
+                selectedTabIndex = selectedTab,
+                containerColor = MaterialTheme.colorScheme.background,
+            ) {
+                Tab(
+                    selected = selectedTab == 0,
+                    onClick = { selectedTab = 0 },
+                    text = { Text(stringResource(R.string.tab_wave), maxLines = 1) },
+                )
+                Tab(
+                    selected = selectedTab == 1,
+                    onClick = { selectedTab = 1 },
+                    text = { Text(stringResource(R.string.tab_search), maxLines = 1) },
+                )
+                Tab(
+                    selected = selectedTab == 2,
+                    onClick = { selectedTab = 2 },
+                    text = { Text(stringResource(R.string.tab_radio), maxLines = 1) },
+                )
+                Tab(
+                    selected = selectedTab == 3,
+                    onClick = { selectedTab = 3 },
+                    text = { Text(stringResource(R.string.tab_tools), maxLines = 1) },
+                )
+            }
+            Box(modifier = Modifier.fillMaxSize()) {
+                when (selectedTab) {
+                    0 ->
+                        WaveTab(
+                            path = localPath,
+                            onPathChange = { localPath = it },
+                            scanning = scanning,
+                            report = scanReport,
+                            scanError = scanError,
+                            onPickFolder = { treeLauncher.launch(null) },
+                            onScan = { requestScan(localPath) },
+                            controllerReady = controller != null,
+                            onPlayLocal = { playLocalTrack(it) },
+                            wavePlan = wavePlan,
+                            waveGenerating = waveGenerating,
+                            onGenerateWave = { generateWave() },
+                        )
+                    1 ->
+                        SearchTab(
+                            query = searchQuery,
+                            onQueryChange = { searchQuery = it },
+                            loading = searchLoading,
+                            results = searchResults,
+                            error = searchError,
+                            performed = searchPerformed,
+                            controllerReady = controller != null,
+                            onSearch = { runSearch() },
+                            onPlay = { playYtmTrack(it) },
+                            onDownload = { downloadTrack(it) },
+                        )
+                    2 ->
+                        RadioTab(
+                            stations = radioSearchResults ?: radioStations,
+                            error = radioSearchError ?: radioError,
+                            controllerReady = controller != null,
+                            onPlay = { playRadioStation(it) },
+                            query = radioQuery,
+                            onQueryChange = { radioQuery = it },
+                            searching = radioSearching,
+                            onSearch = { runRadioSearch() },
+                        )
+                    else ->
+                        ToolsTab(
+                            core = core,
+                            coreVersion = coreVersion,
+                            onMessage = { showMessage(it) },
+                        )
+                }
+            }
+        }
+    }
+
+    if (showNodesDialog) {
+        VpnNodesDialog(
+            core = core,
+            onDismiss = { showNodesDialog = false },
+            onMessage = { showMessage(it) },
+            onNodesChanged = {
+                scope.launch {
+                    core.vpnStatus().getOrNull()?.let { vpnStatus = it }
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun VpnStatusRow(
+    status: NativeVpnStatus?,
+    onOpenNodes: () -> Unit,
+) {
+    val stateLabel =
+        when (status?.state) {
+            OmniCore.VPN_STATE_RUNNING -> stringResource(R.string.vpn_status_running)
+            OmniCore.VPN_STATE_STARTING -> stringResource(R.string.vpn_status_starting)
+            OmniCore.VPN_STATE_ERROR -> stringResource(R.string.vpn_status_error)
+            else -> stringResource(R.string.vpn_status_stopped)
+        }
+    val activeSuffix =
+        status
+            ?.activeNode
+            ?.takeIf { it.isNotBlank() }
+            ?.let {
+                stringResource(R.string.vpn_active_node_format, it)
+            }.orEmpty()
+    val errorSuffix =
+        status
+            ?.lastError
+            ?.takeIf { it.isNotBlank() }
+            ?.let { " · $it" }
+            .orEmpty()
+    val suffix = activeSuffix + errorSuffix
+    val line =
+        if (status != null && status.state == OmniCore.VPN_STATE_RUNNING) {
+            stringResource(
+                R.string.vpn_status_format,
+                status.proxyHost.ifBlank { "127.0.0.1" },
+                status.proxyPort.toInt(),
+                status.nodeCount.toInt(),
+                suffix,
+            )
+        } else {
+            stringResource(
+                R.string.vpn_status_plain_format,
+                stateLabel,
+                status?.nodeCount?.toInt() ?: 0,
+                suffix,
+            )
+        }
+    val dotColor =
+        when (status?.state) {
+            OmniCore.VPN_STATE_RUNNING -> Color(0xFF34D399)
+            OmniCore.VPN_STATE_STARTING -> Color(0xFFFBBF24)
+            OmniCore.VPN_STATE_ERROR -> MaterialTheme.colorScheme.error
+            else -> MaterialTheme.colorScheme.outline
+        }
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier =
+                Modifier
+                    .size(8.dp)
+                    .background(dotColor, CircleShape),
+        )
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = line,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onOpenNodes) {
+            Text(stringResource(R.string.vpn_nodes_button))
+        }
+    }
+}
+
+@Composable
+private fun WaveTab(
+    path: String,
+    onPathChange: (String) -> Unit,
+    scanning: Boolean,
+    report: NativeScanReport?,
+    scanError: String?,
+    onPickFolder: () -> Unit,
+    onScan: () -> Unit,
+    controllerReady: Boolean,
+    onPlayLocal: (NativeTrack) -> Unit,
+    wavePlan: NativeWavePlan?,
+    waveGenerating: Boolean,
+    onGenerateWave: () -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        item(key = "wave-header") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.wave_scan_title),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                OutlinedTextField(
+                    value = path,
+                    onValueChange = onPathChange,
+                    label = { Text(stringResource(R.string.wave_path_label)) },
+                    placeholder = { Text(stringResource(R.string.wave_path_hint)) },
+                    singleLine = true,
+                    enabled = !scanning,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onPickFolder,
+                        enabled = !scanning,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(stringResource(R.string.wave_pick_folder), maxLines = 1)
+                    }
+                    Button(
+                        onClick = onScan,
+                        enabled = !scanning,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        if (scanning) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(stringResource(R.string.wave_scanning), maxLines = 1)
+                        } else {
+                            Text(stringResource(R.string.wave_scan), maxLines = 1)
+                        }
+                    }
+                }
+                Button(
+                    onClick = onGenerateWave,
+                    enabled = !waveGenerating && !scanning && report?.tracks?.isNotEmpty() == true,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        stringResource(
+                            if (waveGenerating) R.string.wave_generating else R.string.wave_generate,
+                        ),
+                    )
+                }
+                if (wavePlan != null) {
+                    Text(
+                        text = stringResource(R.string.wave_plan_reason, wavePlan.reason),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                if (scanError != null) {
+                    ErrorText(stringResource(R.string.error_generic, scanError))
+                }
+                if (report == null) {
+                    Text(
+                        text = stringResource(R.string.wave_idle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        text =
+                            stringResource(
+                                R.string.wave_scan_summary,
+                                report.audioFiles.toInt(),
+                                report.cueSheets.toInt(),
+                                report.tracks.size,
+                            ),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (report.tracks.isEmpty()) {
+                        Text(
+                            text = stringResource(R.string.wave_no_tracks),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (report.issues.isNotEmpty()) {
+                        Text(
+                            text =
+                                stringResource(
+                                    R.string.wave_scan_issues,
+                                    report.issues.size,
+                                ),
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                        report.issues.take(3).forEach { issue ->
+                            Text(
+                                text = "${issue.path}: ${issue.message}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (report != null && report.tracks.isNotEmpty()) {
+            itemsIndexed(
+                items = report.tracks,
+                key = { index, track -> "$index:${track.id}" },
+            ) { _, track ->
+                val artists =
+                    track.artists.joinToString(", ").ifBlank {
+                        stringResource(R.string.unknown_artist)
+                    }
+                TrackRow(
+                    title = track.title,
+                    subtitle = artists,
+                    trailing = formatDurationMs(track.durationMs.toLong()),
+                    explicit = track.isExplicit,
+                    enabled = controllerReady,
+                    onClick = { onPlayLocal(track) },
+                )
+            }
+        }
+        if (wavePlan != null && wavePlan.tracks.isNotEmpty()) {
+            item(key = "wave-plan-header") {
+                Text(
+                    text = stringResource(R.string.wave_plan_tracks_title, wavePlan.tracks.size),
+                    style = MaterialTheme.typography.titleSmall,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+            itemsIndexed(
+                items = wavePlan.tracks,
+                key = { index, track -> "plan:$index:${track.id}" },
+            ) { _, track ->
+                val artists =
+                    track.artists.joinToString(", ").ifBlank {
+                        stringResource(R.string.unknown_artist)
+                    }
+                TrackRow(
+                    title = track.title,
+                    subtitle = artists,
+                    trailing = formatDurationMs(track.durationMs.toLong()),
+                    explicit = track.isExplicit,
+                    enabled = controllerReady,
+                    onClick = { onPlayLocal(track) },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SearchTab(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    loading: Boolean,
+    results: List<NativeTrack>,
+    error: String?,
+    performed: Boolean,
+    controllerReady: Boolean,
+    onSearch: () -> Unit,
+    onPlay: (NativeTrack) -> Unit,
+    onDownload: (NativeTrack) -> Unit,
+) {
+    Column(
+        modifier =
+            Modifier
+                .fillMaxSize()
+                .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            label = { Text(stringResource(R.string.search_label)) },
+            placeholder = { Text(stringResource(R.string.search_hint)) },
+            singleLine = true,
+            enabled = !loading,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Button(onClick = onSearch, enabled = !loading) {
+                if (loading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(stringResource(R.string.search_progress))
+                } else {
+                    Text(stringResource(R.string.search_action))
+                }
+            }
+            if (performed && !loading && error == null && results.isNotEmpty()) {
+                Text(
+                    text = stringResource(R.string.search_results_count, results.size),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (error != null) {
+            ErrorText(stringResource(R.string.error_generic, error))
+        }
+        if (performed && !loading && error == null && results.isEmpty()) {
+            Text(
+                text = stringResource(R.string.search_no_results),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        LazyColumn(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(bottom = 8.dp),
+        ) {
+            itemsIndexed(
+                items = results,
+                key = { index, track -> "$index:${track.id}" },
+            ) { _, track ->
+                val subtitle =
+                    listOfNotNull(
+                        track.artists.joinToString(", ").takeIf { it.isNotBlank() },
+                        track.album?.takeIf { it.isNotBlank() },
+                    ).joinToString(" · ")
+                TrackRow(
+                    title = track.title,
+                    subtitle = subtitle,
+                    trailing = formatDurationMs(track.durationMs.toLong()),
+                    explicit = track.isExplicit,
+                    enabled = controllerReady,
+                    onClick = { onPlay(track) },
+                    trailingContent =
+                        if (!track.youtubeId.isNullOrBlank()) {
+                            {
+                                TextButton(
+                                    onClick = { onDownload(track) },
+                                    enabled = controllerReady,
+                                ) {
+                                    Text(stringResource(R.string.search_download))
+                                }
+                            }
+                        } else {
+                            null
+                        },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RadioTab(
+    stations: List<RadioStation>?,
+    error: String?,
+    controllerReady: Boolean,
+    onPlay: (RadioStation) -> Unit,
+    query: String,
+    onQueryChange: (String) -> Unit,
+    searching: Boolean,
+    onSearch: () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                label = { Text(stringResource(R.string.radio_search_label)) },
+                singleLine = true,
+                enabled = !searching,
+                modifier = Modifier.weight(1f),
+            )
+            Button(onClick = onSearch, enabled = !searching) {
+                if (searching) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary,
+                    )
+                } else {
+                    Text(stringResource(R.string.radio_search_action))
+                }
+            }
+        }
+        Box(modifier = Modifier.fillMaxSize()) {
+            when {
+                error != null ->
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(16.dp),
+                    ) {
+                        ErrorText(stringResource(R.string.radio_error, error))
+                    }
+                stations == null ->
+                    Row(
+                        modifier =
+                            Modifier
+                                .fillMaxSize()
+                                .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                        Text(
+                            text = stringResource(R.string.radio_loading),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                stations.isEmpty() ->
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .padding(16.dp),
+                    ) {
+                        Text(
+                            text = stringResource(R.string.radio_empty),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                else ->
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        itemsIndexed(
+                            items = stations,
+                            key = { index, station -> "$index:${station.id}" },
+                        ) { _, station ->
+                            val subtitle =
+                                listOf(
+                                    station.codec,
+                                    if (station.bitrateKbps > 0) "${station.bitrateKbps} kbps" else "",
+                                    station.countryCode,
+                                ).filter { it.isNotBlank() }.joinToString(" · ")
+                            TrackRow(
+                                title = station.name,
+                                subtitle = subtitle.ifBlank { station.regionRoute },
+                                trailing = null,
+                                explicit = false,
+                                enabled = controllerReady,
+                                onClick = { onPlay(station) },
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TrackRow(
+    title: String,
+    subtitle: String,
+    trailing: String?,
+    explicit: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    trailingContent: (@Composable () -> Unit)? = null,
+) {
+    Card(
+        onClick = onClick,
+        enabled = enabled,
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (explicit) {
+                        Text(
+                            text = stringResource(R.string.search_explicit),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+                if (subtitle.isNotBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (!trailing.isNullOrBlank()) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = trailing,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (trailingContent != null) {
+                Spacer(Modifier.width(4.dp))
+                trailingContent()
+            }
+        }
+    }
+}
+
+private fun rawTrackId(mediaId: String): String? =
+    MediaIds.localTrackId(mediaId)
+        ?: MediaIds.ytmVideoId(mediaId)
+        ?: mediaId.takeIf { it.isNotBlank() && !it.startsWith("radio:") }
+
+@Composable
+private fun ToolsTab(
+    core: OmniCore,
+    coreVersion: String?,
+    onMessage: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var lyricsTitle by rememberSaveable { mutableStateOf("") }
+    var lyricsArtist by rememberSaveable { mutableStateOf("") }
+    var lyricsText by remember { mutableStateOf<String?>(null) }
+    var lyricsError by remember { mutableStateOf<String?>(null) }
+    var lyricsLoading by remember { mutableStateOf(false) }
+
+    var storageReport by remember { mutableStateOf<String?>(null) }
+    var storageLoading by remember { mutableStateOf(false) }
+
+    var updateRepo by rememberSaveable { mutableStateOf("thodstein/OmniMusic") }
+    var updateText by remember { mutableStateOf<String?>(null) }
+    var updateError by remember { mutableStateOf<String?>(null) }
+    var updateLoading by remember { mutableStateOf(false) }
+
+    var historyCount by remember { mutableStateOf(0) }
+    var recentHistory by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    fun refreshHistory() {
+        try {
+            val db = OmniDatabase.get(context)
+            historyCount = db.playHistoryCount()
+            recentHistory =
+                db.latestPlayHistory(5).map { item ->
+                    val title = item.optString("title").ifBlank { item.optString("trackId") }
+                    val artists = item.optString("artists")
+                    if (artists.isBlank()) title else "$title — $artists"
+                }
+        } catch (_: Exception) {
+            // history is diagnostic only
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        refreshHistory()
+        val root = File(context.filesDir, "storage").apply { mkdirs() }.absolutePath
+        storageLoading = true
+        core.storageScan(root, 2uL * 1024uL * 1024uL * 1024uL).fold(
+            onSuccess = { storageReport = it },
+            onFailure = { storageReport = null },
+        )
+        storageLoading = false
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        item(key = "tools-lyrics") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.tools_lyrics_title),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                OutlinedTextField(
+                    value = lyricsTitle,
+                    onValueChange = { lyricsTitle = it },
+                    label = { Text(stringResource(R.string.tools_lyrics_title_label)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = lyricsArtist,
+                    onValueChange = { lyricsArtist = it },
+                    label = { Text(stringResource(R.string.tools_lyrics_artist_label)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                    onClick = {
+                        val title = lyricsTitle.trim()
+                        if (title.isEmpty() || lyricsLoading) return@Button
+                        lyricsLoading = true
+                        lyricsError = null
+                        lyricsText = null
+                        scope.launch {
+                            val artists =
+                                lyricsArtist.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                            core.fetchLyrics(title, artists).fold(
+                                onSuccess = { raw ->
+                                    val bundle = runCatching { JSONObject(raw) }.getOrNull()
+                                    val payload = bundle?.optJSONObject("lyrics")
+                                    val plain = payload?.optString("plain")?.takeIf { it.isNotBlank() }
+                                    if (plain != null) {
+                                        lyricsText = plain
+                                    } else {
+                                        val synced = payload?.optJSONArray("synced")
+                                        val lines = ArrayList<String>()
+                                        if (synced != null) {
+                                            for (i in 0 until synced.length()) {
+                                                val line = synced.optJSONObject(i)
+                                                val text = line?.optString("text").orEmpty()
+                                                if (text.isNotBlank()) lines.add(text)
+                                            }
+                                        }
+                                        if (lines.isNotEmpty()) {
+                                            lyricsText = lines.joinToString("\n")
+                                        } else {
+                                            lyricsError =
+                                                bundle?.optJSONArray("attempts")?.join("; ")
+                                                    ?: "lyrics not found"
+                                        }
+                                    }
+                                },
+                                onFailure = { lyricsError = it.message ?: "lyrics failed" },
+                            )
+                            lyricsLoading = false
+                        }
+                    },
+                    enabled = !lyricsLoading && lyricsTitle.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        stringResource(
+                            if (lyricsLoading) R.string.tools_loading else R.string.tools_lyrics_action,
+                        ),
+                    )
+                }
+                if (lyricsError != null) {
+                    ErrorText(stringResource(R.string.error_generic, lyricsError!!))
+                }
+                if (lyricsText != null) {
+                    Text(
+                        text = lyricsText!!,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+        item(key = "tools-storage") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.tools_storage_title),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                val report = storageReport
+                if (storageLoading) {
+                    Text(
+                        text = stringResource(R.string.tools_loading),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                } else if (report != null) {
+                    val json = runCatching { JSONObject(report) }.getOrNull()
+                    Text(
+                        text =
+                            stringResource(
+                                R.string.tools_storage_summary,
+                                json?.optLong("cache_bytes", 0L) ?: 0L,
+                                json?.optLong("downloads_bytes", 0L) ?: 0L,
+                                json?.optLong("recordings_bytes", 0L) ?: 0L,
+                                json?.optJSONArray("entries")?.length() ?: 0,
+                            ),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                OutlinedButton(
+                    onClick = {
+                        if (storageLoading) return@OutlinedButton
+                        storageLoading = true
+                        val root = File(context.filesDir, "storage").apply { mkdirs() }.absolutePath
+                        scope.launch {
+                            core.storageScan(root, 2uL * 1024uL * 1024uL * 1024uL).fold(
+                                onSuccess = { storageReport = it },
+                                onFailure = {
+                                    storageReport = null
+                                    onMessage(it.message ?: "storage scan failed")
+                                },
+                            )
+                            storageLoading = false
+                        }
+                    },
+                    enabled = !storageLoading,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.tools_storage_refresh))
+                }
+            }
+        }
+        item(key = "tools-updater") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = stringResource(R.string.tools_updater_title),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                OutlinedTextField(
+                    value = updateRepo,
+                    onValueChange = { updateRepo = it },
+                    label = { Text(stringResource(R.string.tools_updater_repo_label)) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                    onClick = {
+                        val repo = updateRepo.trim()
+                        if (repo.isEmpty() || updateLoading) return@Button
+                        updateLoading = true
+                        updateError = null
+                        updateText = null
+                        scope.launch {
+                            core
+                                .updaterCheck(
+                                    repo = repo,
+                                    manifestUrl = null,
+                                    currentVersion = coreVersion ?: "0.0.0",
+                                    platform = "android",
+                                ).fold(
+                                    onSuccess = { raw ->
+                                        val check = runCatching { JSONObject(raw) }.getOrNull()
+                                        val latest = check?.optJSONObject("latest")
+                                        val detail = check?.optString("detail").orEmpty()
+                                        updateText =
+                                            if (check?.optBoolean("update_available") == true && latest != null) {
+                                                "Доступно обновление: ${latest.optString(
+                                                    "version",
+                                                )} (${latest.optString("tag")})"
+                                            } else {
+                                                "Обновлений нет · $detail"
+                                            }
+                                    },
+                                    onFailure = { updateError = it.message ?: "update check failed" },
+                                )
+                            updateLoading = false
+                        }
+                    },
+                    enabled = !updateLoading && updateRepo.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        stringResource(
+                            if (updateLoading) R.string.tools_loading else R.string.tools_updater_action,
+                        ),
+                    )
+                }
+                if (updateError != null) {
+                    ErrorText(stringResource(R.string.error_generic, updateError!!))
+                }
+                if (updateText != null) {
+                    Text(text = updateText!!, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        item(key = "tools-history") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = stringResource(R.string.tools_history_title),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = stringResource(R.string.tools_history_count, historyCount),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                recentHistory.forEach { entry ->
+                    Text(
+                        text = entry,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                OutlinedButton(
+                    onClick = { refreshHistory() },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.tools_history_refresh))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ErrorText(text: String) {
+    Text(
+        text = text,
+        color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodySmall,
+    )
+}
+
+@Composable
+private fun VpnNodesDialog(
+    core: OmniCore,
+    onDismiss: () -> Unit,
+    onMessage: (String) -> Unit,
+    onNodesChanged: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var payload by remember { mutableStateOf("") }
+    var subscription by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text(stringResource(R.string.vpn_nodes_title)) },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                OutlinedTextField(
+                    value = subscription,
+                    onValueChange = { subscription = it },
+                    label = { Text(stringResource(R.string.vpn_subscription_hint)) },
+                    singleLine = true,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedButton(
+                    onClick = {
+                        val url = subscription.trim()
+                        if (url.isEmpty() || busy) return@OutlinedButton
+                        busy = true
+                        scope.launch {
+                            core.vpnRefreshNodes(url).fold(
+                                onSuccess = { nodes ->
+                                    SecureSecretStore.put(context, SECRET_VPN_SUBSCRIPTION, url)
+                                    SecureSecretStore.remove(context, SECRET_VPN_NODES)
+                                    onMessage(context.getString(R.string.vpn_nodes_loaded, nodes.size))
+                                    onNodesChanged()
+                                    subscription = ""
+                                },
+                                onFailure = { error ->
+                                    onMessage(
+                                        error.message ?: context.getString(R.string.vpn_button_error),
+                                    )
+                                },
+                            )
+                            busy = false
+                        }
+                    },
+                    enabled = !busy && subscription.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(stringResource(R.string.vpn_load_subscription))
+                }
+                HorizontalDivider()
+                OutlinedTextField(
+                    value = payload,
+                    onValueChange = { payload = it },
+                    label = { Text(stringResource(R.string.vpn_nodes_hint)) },
+                    minLines = 3,
+                    maxLines = 6,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = {
+                    val raw = payload.trim()
+                    if (raw.isEmpty() || busy) return@TextButton
+                    busy = true
+                    scope.launch {
+                        core.vpnSetNodes(raw).fold(
+                            onSuccess = { nodes ->
+                                SecureSecretStore.put(context, SECRET_VPN_NODES, raw)
+                                onMessage(context.getString(R.string.vpn_nodes_loaded, nodes.size))
+                                onNodesChanged()
+                                payload = ""
+                                busy = false
+                                onDismiss()
+                            },
+                            onFailure = { error ->
+                                onMessage(
+                                    error.message ?: context.getString(R.string.vpn_button_error),
+                                )
+                                busy = false
+                            },
+                        )
+                    }
+                },
+                enabled = !busy && payload.isNotBlank(),
+            ) {
+                Text(stringResource(R.string.vpn_apply_nodes))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !busy) {
+                Text(stringResource(R.string.close))
+            }
+        },
+    )
+}
+
+/**
+ * Converts a SAF tree document id (`primary:Music/Album`, `1A2B-3C4D:Backup`) into a raw
+ * filesystem path that the Rust core scanner can open. Provider-backed trees (cloud, `home:`,
+ * etc.) cannot be mapped and return `null`.
+ */
+private fun resolveTreeUriToPath(uri: Uri): String? {
+    return try {
+        val documentId = DocumentsContract.getTreeDocumentId(uri)
+        val separator = documentId.indexOf(':')
+        val volume = if (separator >= 0) documentId.substring(0, separator) else documentId
+        val relative = if (separator >= 0) documentId.substring(separator + 1).trim('/') else ""
+        val base =
+            when {
+                volume.equals("primary", ignoreCase = true) ->
+                    Environment.getExternalStorageDirectory().absolutePath
+                volume.isBlank() || volume.equals("home", ignoreCase = true) -> null
+                else -> "/storage/$volume"
+            } ?: return null
+        if (relative.isEmpty()) base else "$base${File.separator}$relative"
+    } catch (_: Exception) {
+        null
+    }
+}

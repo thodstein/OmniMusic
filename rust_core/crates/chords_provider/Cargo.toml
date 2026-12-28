@@ -1,0 +1,12 @@
+[package]
+name = "chords_provider"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+core_models = { path = "../core_models" }
+network = { path = "../network" }
+percent-encoding.workspace = true
+serde.workspace = true
+serde_json.workspace = true

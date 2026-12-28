@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tools tab -->
+    <string name="tab_tools">Инструменты</string>
+
+    <!-- My Wave offline planner -->
+    <string name="wave_generate">Сгенерировать волну</string>
+    <string name="wave_generating">Генерация…</string>
+    <string name="wave_plan_empty">Волна пуста: нет подходящих треков</string>
+    <string name="wave_plan_ready">Волна готова: %1$d трек(ов)</string>
+    <string name="wave_plan_reason">%1$s</string>
+    <string name="wave_plan_tracks_title">План волны (%1$d)</string>
+
+    <!-- Search download -->
+    <string name="search_download">Скачать</string>
+    <string name="search_download_started">Скачивание: %1$s…</string>
+    <string name="search_download_done">Сохранено: %1$s</string>
+
+    <!-- Radio Browser search -->
+    <string name="radio_search_label">Поиск Radio Browser</string>
+    <string name="radio_search_action">Найти</string>
+
+    <!-- Tools: lyrics / storage / updater / history -->
+    <string name="tools_lyrics_title">Тексты песен (LRCLIB → NetEase → YTM)</string>
+    <string name="tools_lyrics_title_label">Название трека</string>
+    <string name="tools_lyrics_artist_label">Исполнители (через запятую)</string>
+    <string name="tools_lyrics_action">Найти текст</string>
+    <string name="tools_loading">Загрузка…</string>
+    <string name="tools_storage_title">Хранилище</string>
+    <string name="tools_storage_summary">Кэш: %1$d Б · Загрузки: %2$d Б · Записи: %3$d Б · Файлов: %4$d</string>
+    <string name="tools_storage_refresh">Сканировать хранилище</string>
+    <string name="tools_updater_title">Обновления</string>
+    <string name="tools_updater_repo_label">GitHub-репозиторий</string>
+    <string name="tools_updater_action">Проверить обновления</string>
+    <string name="tools_history_title">История прослушивания (SQLite v2)</string>
+    <string name="tools_history_count">Записей: %1$d</string>
+    <string name="tools_history_refresh">Обновить историю</string>
+</resources>

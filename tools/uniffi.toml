@@ -1,0 +1,4 @@
+# UniFFI 0.33 global config format: [defaults] is merged into every crate config.
+[defaults.bindings.kotlin]
+package_name = "dev.thodstein.omnimusic.core"
+cdylib_name = "omnimusic_uniffi"

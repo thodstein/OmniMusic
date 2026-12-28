@@ -1,0 +1,30 @@
+{
+  "name": "sing-box",
+  "version": "1.14.11",
+  "tag": "v1.14.11",
+  "repository": "https://github.com/SagerNet/sing-box",
+  "license": "GPL-3.0-or-later",
+  "revision": "dd41fd809165ededc39f55d8017713cc7a223b30",
+  "note": "Prebuilt official release binaries. Go is never compiled inside Cargo; CI and local builds use these pinned artifacts. Both configs only ever use a loopback mixed/socks inbound (no TUN, no VpnService).",
+  "artifacts": {
+    "windows-x64": {
+      "asset": "sing-box-1.14.11-windows-amd64.zip",
+      "url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.11/sing-box-1.14.11-windows-amd64.zip",
+      "asset_sha256": "8cccfc8e6c8f1fe5c52095f62140b86c0b507a94b94010db4281b7dec7c27405",
+      "asset_size": 31399608,
+      "binary": "windows-x64/sing-box.exe",
+      "binary_sha256": "221a7ecb4e3caa723f77976ed4e085d625f54d776d1425492aeef4a90cb814d6",
+      "binary_size": 73859584
+    },
+    "android-arm64": {
+      "asset": "sing-box-1.14.11-android-arm64.tar.gz",
+      "url": "https://github.com/SagerNet/sing-box/releases/download/v1.14.11/sing-box-1.14.11-android-arm64.tar.gz",
+      "asset_sha256": "04aa5868820357d39117ae30ac895651338947fa8d4b1c200206ece192258406",
+      "asset_size": 24014540,
+      "binary": "android-arm64/sing-box",
+      "binary_sha256": "960cd51101f59ebce8e6007a28b64a34ab1ab414a6c863b72e5b96b3b34701d6",
+      "binary_size": 74286872,
+      "packaging": "Packaged as app/android/app/src/main/jniLibs/arm64-v8a/libsingbox.so (executable from nativeLibraryDir, no extraction to world-writable storage)."
+    }
+  }
+}

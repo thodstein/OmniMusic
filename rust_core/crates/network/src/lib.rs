@@ -1,0 +1,803 @@
+//! Centralized HTTP layer: reqwest clients with optional in-app SOCKS5 proxy, split routing,
+//! mirror fallbacks and a small circuit breaker.
+
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use core_models::{now_ms, RouteClass, RouteDecision, VpnMode};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use thiserror::Error;
+
+/// Errors produced by the network layer.
+#[derive(Debug, Error)]
+pub enum NetworkError {
+    #[error("proxy is required for {host} ({mode:?}) but the in-app proxy port is not configured")]
+    ProxyUnavailable { host: String, mode: VpnMode },
+    #[error("invalid endpoint configuration: {0}")]
+    InvalidConfig(String),
+    #[error("failed to read endpoints config: {0}")]
+    ConfigIo(String),
+    #[error("failed to build HTTP client: {0}")]
+    ClientBuild(String),
+    #[error("HTTP request failed: {0}")]
+    Request(String),
+    #[error("HTTP status {0} from {1}")]
+    HttpStatus(u16, String),
+    #[error("invalid JSON payload: {0}")]
+    Json(String),
+    #[error("circuit breaker is open for {0}")]
+    CircuitOpen(String),
+    #[error("no endpoint candidates were provided")]
+    NoCandidates,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct SplitRoutingConfig {
+    #[serde(default)]
+    pub rf_direct_suffixes: Vec<String>,
+    #[serde(default)]
+    pub eu_proxy_suffixes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct VpnEndpoints {
+    pub listen_host: String,
+    pub default_port: u16,
+    pub split_routing: SplitRoutingConfig,
+}
+
+/// Endpoint group from `config/endpoints_override.json`. Unknown fields are preserved.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct EndpointGroup {
+    #[serde(default)]
+    pub base_url: String,
+    #[serde(default)]
+    pub mirrors: Vec<String>,
+    pub route: String,
+    #[serde(default)]
+    pub timeout_ms: Option<u64>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
+}
+
+/// Typed view of `config/endpoints_override.json`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct EndpointsConfig {
+    pub schema_version: u32,
+    pub updated_at: String,
+    pub meta: BTreeMap<String, EndpointGroup>,
+    pub vpn: VpnEndpoints,
+    #[serde(default)]
+    pub audio: Value,
+    #[serde(default)]
+    pub notes: Option<String>,
+}
+
+impl EndpointsConfig {
+    pub fn from_json(json: &str) -> Result<Self, NetworkError> {
+        let cfg: Self =
+            serde_json::from_str(json).map_err(|e| NetworkError::InvalidConfig(e.to_string()))?;
+        cfg.validate()?;
+        Ok(cfg)
+    }
+
+    pub fn from_file(path: &Path) -> Result<Self, NetworkError> {
+        let raw = std::fs::read_to_string(path)
+            .map_err(|e| NetworkError::ConfigIo(format!("{}: {e}", path.display())))?;
+        Self::from_json(&raw)
+    }
+
+    pub fn validate(&self) -> Result<(), NetworkError> {
+        if self.schema_version == 0 {
+            return Err(NetworkError::InvalidConfig(
+                "schema_version must be >= 1".into(),
+            ));
+        }
+        if self.meta.is_empty() {
+            return Err(NetworkError::InvalidConfig(
+                "meta endpoint groups must not be empty".into(),
+            ));
+        }
+        for (name, group) in &self.meta {
+            if group.base_url.is_empty() && group.mirrors.is_empty() {
+                return Err(NetworkError::InvalidConfig(format!(
+                    "meta.{name} must define base_url or mirrors"
+                )));
+            }
+            if !group.base_url.is_empty() {
+                let valid_base = group.base_url.starts_with("https://")
+                    || group.base_url.starts_with("http://127.0.0.1")
+                    || group.base_url.starts_with("http://localhost");
+                if !valid_base {
+                    return Err(NetworkError::InvalidConfig(format!(
+                        "meta.{name}.base_url must be https (or loopback http): {}",
+                        group.base_url
+                    )));
+                }
+            }
+            for mirror in &group.mirrors {
+                if !mirror.starts_with("https://") && !mirror.starts_with("http://") {
+                    return Err(NetworkError::InvalidConfig(format!(
+                        "meta.{name} has an invalid mirror: {mirror}"
+                    )));
+                }
+            }
+        }
+        if self.vpn.listen_host != "127.0.0.1" && self.vpn.listen_host != "::1" {
+            return Err(NetworkError::InvalidConfig(format!(
+                "vpn.listen_host must be loopback, got {}",
+                self.vpn.listen_host
+            )));
+        }
+        if self.vpn.default_port == 0 {
+            return Err(NetworkError::InvalidConfig(
+                "vpn.default_port must be non-zero".into(),
+            ));
+        }
+        let split = &self.vpn.split_routing;
+        if split.rf_direct_suffixes.is_empty() || split.eu_proxy_suffixes.is_empty() {
+            return Err(NetworkError::InvalidConfig(
+                "split routing suffix lists must not be empty".into(),
+            ));
+        }
+        for suffix in &split.rf_direct_suffixes {
+            if normalize_suffix(suffix).is_empty() {
+                return Err(NetworkError::InvalidConfig(
+                    "empty RF suffix is not allowed".into(),
+                ));
+            }
+        }
+        for suffix in &split.eu_proxy_suffixes {
+            let normalized = normalize_suffix(suffix);
+            if normalized.is_empty() {
+                return Err(NetworkError::InvalidConfig(
+                    "empty EU suffix is not allowed".into(),
+                ));
+            }
+            if split
+                .rf_direct_suffixes
+                .iter()
+                .any(|rf| normalize_suffix(rf) == normalized)
+            {
+                return Err(NetworkError::InvalidConfig(format!(
+                    "suffix {normalized} is present in both RF and EU lists"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Candidate URLs for a group: base URL first, then mirrors, de-duplicated, `path` appended.
+    pub fn candidate_urls(&self, group: &str, path: &str) -> Result<Vec<String>, NetworkError> {
+        let g = self.meta.get(group).ok_or_else(|| {
+            NetworkError::InvalidConfig(format!("unknown endpoint group {group}"))
+        })?;
+        let mut bases = Vec::with_capacity(1 + g.mirrors.len());
+        if !g.base_url.is_empty() {
+            bases.push(g.base_url.clone());
+        }
+        bases.extend(g.mirrors.iter().cloned());
+        let mut out = Vec::new();
+        for base in bases {
+            let url = format!(
+                "{}/{}",
+                base.trim_end_matches('/'),
+                path.trim_start_matches('/')
+            );
+            if !out.contains(&url) {
+                out.push(url);
+            }
+        }
+        Ok(out)
+    }
+}
+
+fn normalize_suffix(suffix: &str) -> String {
+    suffix
+        .trim()
+        .trim_start_matches('.')
+        .trim_end_matches('.')
+        .to_ascii_lowercase()
+}
+
+/// Host classifier implementing the RF-DIRECT / EU-PROXY split.
+#[derive(Debug, Clone, Default)]
+pub struct SplitRouter {
+    rf_suffixes: Vec<String>,
+    eu_suffixes: Vec<String>,
+}
+
+impl SplitRouter {
+    pub fn new(rf_suffixes: Vec<String>, eu_suffixes: Vec<String>) -> Self {
+        Self {
+            rf_suffixes: rf_suffixes
+                .into_iter()
+                .map(|s| normalize_suffix(&s))
+                .filter(|s| !s.is_empty())
+                .collect(),
+            eu_suffixes: eu_suffixes
+                .into_iter()
+                .map(|s| normalize_suffix(&s))
+                .filter(|s| !s.is_empty())
+                .collect(),
+        }
+    }
+
+    pub fn from_config(config: &EndpointsConfig) -> Self {
+        let split = &config.vpn.split_routing;
+        Self::new(
+            split.rf_direct_suffixes.clone(),
+            split.eu_proxy_suffixes.clone(),
+        )
+    }
+
+    pub fn rf_suffixes(&self) -> &[String] {
+        &self.rf_suffixes
+    }
+
+    pub fn eu_suffixes(&self) -> &[String] {
+        &self.eu_suffixes
+    }
+
+    /// Extracts and normalizes the host from an absolute URL.
+    pub fn host_from_url(url: &str) -> Option<String> {
+        let parsed = url::Url::parse(url).ok()?;
+        let host = parsed
+            .host_str()?
+            .trim_end_matches('.')
+            .to_ascii_lowercase();
+        Some(
+            host.trim_start_matches('[')
+                .trim_end_matches(']')
+                .to_string(),
+        )
+    }
+
+    /// Classifies a host. RF suffixes win over EU suffixes; unknown hosts are DirectGlobal.
+    pub fn classify_host(&self, host: &str) -> RouteClass {
+        let host = normalize_suffix(host);
+        if host.is_empty() {
+            return RouteClass::DirectGlobal;
+        }
+        if self.matches(&host, &self.rf_suffixes) {
+            return RouteClass::RfDirect;
+        }
+        if self.matches(&host, &self.eu_suffixes) {
+            return RouteClass::EuProxy;
+        }
+        RouteClass::DirectGlobal
+    }
+
+    fn matches(&self, host: &str, suffixes: &[String]) -> bool {
+        suffixes.iter().any(|suffix| {
+            if host == suffix {
+                return true;
+            }
+            // IP addresses and port-like strings cannot suffix-match domains.
+            host.strip_suffix(suffix.as_str())
+                .is_some_and(|prefix| prefix.ends_with('.'))
+        })
+    }
+
+    /// Full routing decision for a URL or raw host under the selected VPN mode.
+    pub fn decide(&self, host_or_url: &str, mode: VpnMode) -> RouteDecision {
+        let host = if host_or_url.contains("://") {
+            Self::host_from_url(host_or_url)
+                .unwrap_or_else(|| host_or_url.trim().to_ascii_lowercase())
+        } else {
+            normalize_suffix(host_or_url)
+        };
+        let class = self.classify_host(&host);
+        let (via_proxy, reason) = match mode {
+            VpnMode::DirectOnly => (false, "direct-only mode".to_string()),
+            VpnMode::VpnOnly => (true, "all traffic through in-app SOCKS5 proxy".to_string()),
+            VpnMode::Auto => match class {
+                RouteClass::RfDirect => (
+                    false,
+                    "RF suffix: direct route to avoid geo-blocking".to_string(),
+                ),
+                RouteClass::EuProxy => (
+                    true,
+                    "EU/world suffix: route through in-app SOCKS5 proxy".to_string(),
+                ),
+                RouteClass::DirectGlobal => {
+                    (false, "unknown/local host: direct by default".to_string())
+                }
+            },
+        };
+        RouteDecision {
+            host,
+            route_class: class,
+            via_proxy,
+            reason,
+        }
+    }
+}
+
+/// Simple consecutive-failure circuit breaker per host.
+#[derive(Debug, Clone)]
+pub struct CircuitBreaker {
+    threshold: u32,
+    open_for_ms: i64,
+    state: Arc<Mutex<HashMap<String, BreakerEntry>>>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct BreakerEntry {
+    failures: u32,
+    open_until_ms: i64,
+}
+
+impl CircuitBreaker {
+    pub fn new(threshold: u32, open_for_ms: i64) -> Self {
+        Self {
+            threshold: threshold.max(1),
+            open_for_ms: open_for_ms.max(1),
+            state: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    /// Returns true when a request to `host` is allowed at `now`.
+    pub fn allow(&self, host: &str, now: i64) -> bool {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = guard.entry(host.to_string()).or_default();
+        if entry.open_until_ms == 0 {
+            return true;
+        }
+        if now >= entry.open_until_ms {
+            *entry = BreakerEntry::default();
+            return true;
+        }
+        false
+    }
+
+    pub fn record_failure(&self, host: &str, now: i64) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = guard.entry(host.to_string()).or_default();
+        entry.failures = entry.failures.saturating_add(1);
+        if entry.failures >= self.threshold {
+            entry.open_until_ms = now.saturating_add(self.open_for_ms);
+        }
+    }
+
+    pub fn record_success(&self, host: &str) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.remove(host);
+    }
+
+    pub fn failure_count(&self, host: &str) -> u32 {
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.get(host).map(|e| e.failures).unwrap_or(0)
+    }
+}
+
+/// Central HTTP client factory used by all Rust adapters.
+#[derive(Clone)]
+pub struct NetworkClient {
+    mode: VpnMode,
+    socks_port: Option<u16>,
+    direct: reqwest::Client,
+    proxied: Option<reqwest::Client>,
+    router: SplitRouter,
+    breaker: CircuitBreaker,
+}
+
+impl std::fmt::Debug for NetworkClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NetworkClient")
+            .field("mode", &self.mode)
+            .field("socks_port", &self.socks_port)
+            .field("has_proxied_client", &self.proxied.is_some())
+            .finish()
+    }
+}
+
+impl NetworkClient {
+    /// Builds direct and (when needed) SOCKS5-proxied clients. The proxy always points at loopback.
+    pub fn new(
+        mode: VpnMode,
+        socks_port: Option<u16>,
+        router: SplitRouter,
+        user_agent: &str,
+    ) -> Result<Self, NetworkError> {
+        let direct = reqwest::Client::builder()
+            .user_agent(user_agent)
+            .timeout(Duration::from_secs(15))
+            .connect_timeout(Duration::from_secs(8))
+            .pool_max_idle_per_host(8)
+            .build()
+            .map_err(|e| NetworkError::ClientBuild(e.to_string()))?;
+
+        let proxied = match (mode, socks_port) {
+            (VpnMode::DirectOnly, _) | (_, None) => None,
+            (_, Some(port)) => {
+                let proxy_url = format!("socks5h://127.0.0.1:{port}");
+                let proxy = reqwest::Proxy::all(&proxy_url)
+                    .map_err(|e| NetworkError::ClientBuild(e.to_string()))?;
+                let client = reqwest::Client::builder()
+                    .user_agent(user_agent)
+                    .proxy(proxy)
+                    .timeout(Duration::from_secs(15))
+                    .connect_timeout(Duration::from_secs(8))
+                    .pool_max_idle_per_host(8)
+                    .build()
+                    .map_err(|e| NetworkError::ClientBuild(e.to_string()))?;
+                Some(client)
+            }
+        };
+
+        Ok(Self {
+            mode,
+            socks_port,
+            direct,
+            proxied,
+            router,
+            breaker: CircuitBreaker::new(3, 60_000),
+        })
+    }
+
+    /// Builds a client from the JSON text of `endpoints_override.json`.
+    pub fn from_config_json(
+        config_json: &str,
+        mode: VpnMode,
+        socks_port: Option<u16>,
+        user_agent: &str,
+    ) -> Result<Self, NetworkError> {
+        let cfg = EndpointsConfig::from_json(config_json)?;
+        let router = SplitRouter::from_config(&cfg);
+        Self::new(mode, socks_port, router, user_agent)
+    }
+
+    pub fn mode(&self) -> VpnMode {
+        self.mode
+    }
+
+    pub fn router(&self) -> &SplitRouter {
+        &self.router
+    }
+
+    pub fn breaker(&self) -> &CircuitBreaker {
+        &self.breaker
+    }
+
+    /// Returns the routing decision and the correct reqwest client for a URL.
+    /// Foreign traffic in Auto/VpnOnly fails closed when no proxy port is available.
+    pub fn client_for_url(
+        &self,
+        url: &str,
+    ) -> Result<(reqwest::Client, RouteDecision), NetworkError> {
+        let decision = self.router.decide(url, self.mode);
+        if decision.via_proxy {
+            match &self.proxied {
+                Some(client) => Ok((client.clone(), decision)),
+                None => Err(NetworkError::ProxyUnavailable {
+                    host: decision.host,
+                    mode: self.mode,
+                }),
+            }
+        } else {
+            Ok((self.direct.clone(), decision))
+        }
+    }
+
+    /// Performs a GET request through the correct route.
+    pub async fn get(&self, url: &str) -> Result<reqwest::Response, NetworkError> {
+        self.get_with_headers(url, &HashMap::new()).await
+    }
+
+    /// Performs a GET request with extra session headers through the correct route.
+    pub async fn get_with_headers(
+        &self,
+        url: &str,
+        headers: &HashMap<String, String>,
+    ) -> Result<reqwest::Response, NetworkError> {
+        let (client, decision) = self.client_for_url(url)?;
+        let host_for_log = url.to_string();
+        if !self.breaker.allow(&decision.host, now_ms()) {
+            return Err(NetworkError::CircuitOpen(decision.host));
+        }
+        let mut request = client.get(url);
+        for (key, value) in headers {
+            request = request.header(key, value);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|e| NetworkError::Request(format!("{host_for_log}: {e}")))?;
+        let status = response.status();
+        if status.is_server_error() || status.as_u16() == 429 {
+            self.breaker.record_failure(&decision.host, now_ms());
+        } else {
+            self.breaker.record_success(&decision.host);
+        }
+        if !status.is_success() {
+            return Err(NetworkError::HttpStatus(status.as_u16(), host_for_log));
+        }
+        Ok(response)
+    }
+
+    /// GET JSON with optional session headers (authenticated sync / bridge APIs).
+    pub async fn get_json_with_headers(
+        &self,
+        url: &str,
+        headers: &HashMap<String, String>,
+    ) -> Result<Value, NetworkError> {
+        let response = self.get_with_headers(url, headers).await?;
+        response
+            .json::<Value>()
+            .await
+            .map_err(|e| NetworkError::Json(e.to_string()))
+    }
+
+    /// GET text with optional session headers (HTML/playlist/LRC bodies, bounded by caller).
+    pub async fn get_text(
+        &self,
+        url: &str,
+        headers: &HashMap<String, String>,
+    ) -> Result<String, NetworkError> {
+        let response = self.get_with_headers(url, headers).await?;
+        response
+            .text()
+            .await
+            .map_err(|e| NetworkError::Request(format!("{url}: {e}")))
+    }
+
+    /// POST JSON with extra headers (for authenticated sync / bridge APIs).
+    pub async fn post_json_headers(
+        &self,
+        url: &str,
+        body: &Value,
+        headers: &HashMap<String, String>,
+    ) -> Result<Value, NetworkError> {
+        let (client, decision) = self.client_for_url(url)?;
+        if !self.breaker.allow(&decision.host, now_ms()) {
+            return Err(NetworkError::CircuitOpen(decision.host));
+        }
+        let mut request = client.post(url).json(body);
+        for (key, value) in headers {
+            request = request.header(key, value);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|e| NetworkError::Request(format!("{url}: {e}")))?;
+        let status = response.status();
+        if status.is_server_error() || status.as_u16() == 429 {
+            self.breaker.record_failure(&decision.host, now_ms());
+        } else {
+            self.breaker.record_success(&decision.host);
+        }
+        if !status.is_success() {
+            return Err(NetworkError::HttpStatus(status.as_u16(), url.to_string()));
+        }
+        let text = response.text().await.unwrap_or_default();
+        if text.trim().is_empty() {
+            Ok(Value::Null)
+        } else {
+            serde_json::from_str(&text).map_err(|e| NetworkError::Json(e.to_string()))
+        }
+    }
+
+    /// PUT JSON with extra headers (WebDAV / zero-server sync).
+    pub async fn put_json_headers(
+        &self,
+        url: &str,
+        body: &Value,
+        headers: &HashMap<String, String>,
+    ) -> Result<Value, NetworkError> {
+        let (client, decision) = self.client_for_url(url)?;
+        if !self.breaker.allow(&decision.host, now_ms()) {
+            return Err(NetworkError::CircuitOpen(decision.host));
+        }
+        let mut request = client.put(url).json(body);
+        for (key, value) in headers {
+            request = request.header(key, value);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|e| NetworkError::Request(format!("{url}: {e}")))?;
+        let status = response.status();
+        if status.is_server_error() || status.as_u16() == 429 {
+            self.breaker.record_failure(&decision.host, now_ms());
+        } else {
+            self.breaker.record_success(&decision.host);
+        }
+        if !status.is_success() {
+            return Err(NetworkError::HttpStatus(status.as_u16(), url.to_string()));
+        }
+        let text = response.text().await.unwrap_or_default();
+        if text.trim().is_empty() {
+            Ok(Value::Null)
+        } else {
+            serde_json::from_str(&text).map_err(|e| NetworkError::Json(e.to_string()))
+        }
+    }
+
+    /// GET JSON through the correct route with circuit breaker accounting.
+    pub async fn get_json(&self, url: &str) -> Result<Value, NetworkError> {
+        let response = self.get(url).await?;
+        response
+            .json::<Value>()
+            .await
+            .map_err(|e| NetworkError::Json(e.to_string()))
+    }
+
+    /// POST JSON through the correct route.
+    pub async fn post_json(&self, url: &str, body: &Value) -> Result<Value, NetworkError> {
+        let (client, decision) = self.client_for_url(url)?;
+        if !self.breaker.allow(&decision.host, now_ms()) {
+            return Err(NetworkError::CircuitOpen(decision.host));
+        }
+        let response = client
+            .post(url)
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| NetworkError::Request(format!("{url}: {e}")))?;
+        let status = response.status();
+        if status.is_server_error() || status.as_u16() == 429 {
+            self.breaker.record_failure(&decision.host, now_ms());
+        } else {
+            self.breaker.record_success(&decision.host);
+        }
+        if !status.is_success() {
+            return Err(NetworkError::HttpStatus(status.as_u16(), url.to_string()));
+        }
+        let text = response.text().await.unwrap_or_default();
+        if text.trim().is_empty() {
+            Ok(Value::Null)
+        } else {
+            serde_json::from_str(&text).map_err(|e| NetworkError::Json(e.to_string()))
+        }
+    }
+
+    /// Tries candidate URLs in order with mirror fallback and per-host circuit breaker.
+    pub async fn get_json_mirrors(&self, candidates: &[String]) -> Result<Value, NetworkError> {
+        if candidates.is_empty() {
+            return Err(NetworkError::NoCandidates);
+        }
+        let mut last_err: Option<NetworkError> = None;
+        for url in candidates {
+            match self.get_json(url).await {
+                Ok(value) => return Ok(value),
+                Err(err) => last_err = Some(err),
+            }
+        }
+        Err(last_err.unwrap_or(NetworkError::NoCandidates))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_config() -> EndpointsConfig {
+        let raw = include_str!("../../../../config/endpoints_override.json");
+        EndpointsConfig::from_json(raw).expect("repository endpoints config must be valid")
+    }
+
+    #[test]
+    fn repository_config_is_valid_and_candidates_unique() {
+        let cfg = sample_config();
+        assert_eq!(cfg.schema_version, 1);
+        let candidates = cfg
+            .candidate_urls("radio_browser", "/json/stations")
+            .unwrap();
+        assert_eq!(candidates.len(), 3);
+        assert_eq!(cfg.vpn.listen_host, "127.0.0.1");
+        let unique: std::collections::BTreeSet<_> = candidates.iter().collect();
+        assert_eq!(unique.len(), candidates.len());
+    }
+
+    #[test]
+    fn rf_hosts_stay_direct_in_auto_mode() {
+        let router = SplitRouter::from_config(&sample_config());
+        for url in [
+            "https://music.yandex.ru/track/1",
+            "https://vk.com/audio",
+            "https://radiorecord.hostingradio.ru/rr_main96.aacp",
+            "https://ekb.promodj.com/track",
+        ] {
+            let d = router.decide(url, VpnMode::Auto);
+            assert_eq!(d.route_class, RouteClass::RfDirect, "{url}");
+            assert!(!d.via_proxy, "{url}");
+        }
+    }
+
+    #[test]
+    fn eu_hosts_use_proxy_in_auto_mode() {
+        let router = SplitRouter::from_config(&sample_config());
+        for url in [
+            "https://music.youtube.com/youtubei/v1/search",
+            "https://rr1---sn.googlevideo.com/watch",
+            "https://api.deezer.com/search",
+            "https://lrclib.net/api/search",
+            "https://github.com/thodstein/OmniMusic",
+        ] {
+            let d = router.decide(url, VpnMode::Auto);
+            assert_eq!(d.route_class, RouteClass::EuProxy, "{url}");
+            assert!(d.via_proxy, "{url}");
+        }
+    }
+
+    #[test]
+    fn suffix_matching_respects_label_boundary() {
+        let router = SplitRouter::new(vec!["ru".into()], vec!["youtube.com".into()]);
+        assert_eq!(router.classify_host("example.ru"), RouteClass::RfDirect);
+        assert_eq!(
+            router.classify_host("notru.example"),
+            RouteClass::DirectGlobal
+        );
+        // A lookalike suffix must not match without a dot boundary.
+        assert_eq!(
+            router.classify_host("evilyoutube.com"),
+            RouteClass::DirectGlobal
+        );
+        assert_eq!(
+            router.classify_host("music.youtube.com"),
+            RouteClass::EuProxy
+        );
+    }
+
+    #[test]
+    fn mode_overrides_are_respected() {
+        let router = SplitRouter::from_config(&sample_config());
+        let direct = router.decide("https://music.youtube.com", VpnMode::DirectOnly);
+        assert!(!direct.via_proxy);
+        let rf_in_vpn_only = router.decide("https://vk.com", VpnMode::VpnOnly);
+        assert!(rf_in_vpn_only.via_proxy);
+        let unknown = router.decide("https://example.org", VpnMode::Auto);
+        assert_eq!(unknown.route_class, RouteClass::DirectGlobal);
+        assert!(!unknown.via_proxy);
+    }
+
+    #[test]
+    fn invalid_configs_are_rejected() {
+        let raw = include_str!("../../../../config/endpoints_override.json");
+        let overlap = raw.replace("\"ru\",", "\"youtube.com\",\n        \"ru\",");
+        let err = EndpointsConfig::from_json(&overlap).unwrap_err();
+        assert!(matches!(err, NetworkError::InvalidConfig(_)));
+        let mut cfg = sample_config();
+        cfg.vpn.listen_host = "0.0.0.0".into();
+        assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn circuit_breaker_opens_and_recovers() {
+        let breaker = CircuitBreaker::new(3, 1_000);
+        let host = "music.youtube.com";
+        assert!(breaker.allow(host, 0));
+        breaker.record_failure(host, 10);
+        breaker.record_failure(host, 20);
+        assert!(breaker.allow(host, 30));
+        breaker.record_failure(host, 30);
+        assert!(!breaker.allow(host, 40));
+        assert!(!breaker.allow(host, 1_029));
+        assert!(breaker.allow(host, 1_031));
+        assert_eq!(breaker.failure_count(host), 0);
+    }
+
+    #[test]
+    fn proxied_client_is_required_for_eu_in_auto() {
+        let cfg = sample_config();
+        let router = SplitRouter::from_config(&cfg);
+        let client =
+            NetworkClient::new(VpnMode::Auto, None, router.clone(), "OmniMusic/test").unwrap();
+        let err = client
+            .client_for_url("https://music.youtube.com")
+            .unwrap_err();
+        assert!(matches!(err, NetworkError::ProxyUnavailable { .. }));
+        let direct = client.client_for_url("https://vk.com").unwrap();
+        assert!(!direct.1.via_proxy);
+        let with_proxy =
+            NetworkClient::new(VpnMode::Auto, Some(10808), router, "OmniMusic/test").unwrap();
+        let proxied = with_proxy
+            .client_for_url("https://music.youtube.com")
+            .unwrap();
+        assert!(proxied.1.via_proxy);
+    }
+}

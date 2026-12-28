@@ -1,0 +1,76 @@
+# External donors and reference repositories are for study only (read-only, never committed).
+/donors/
+/reference/
+
+# Build output
+/target/
+/dist/
+/artifacts/
+**/build/
+**/.gradle/
+**/.dart_tool/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/.packages
+**/pubspec.lock.bak
+**/generated_plugin_registrant.*.tmp
+*.iml
+.idea/
+.vscode/
+*.log
+
+# Rust
+**/target/
+**/*.pdb
+
+# Flutter / Dart
+app/.dart_tool/
+app/build/
+app/.flutter-plugins-dependencies
+app/android/.gradle/
+app/android/local.properties
+app/android/key.properties
+app/android/app/*.jks
+app/android/app/*.keystore
+app/windows/flutter/ephemeral/
+app/windows/runner/Debug/
+app/windows/runner/Release/
+app/linux/flutter/ephemeral/
+app/macos/Flutter/ephemeral/
+app/ios/Pods/
+app/ios/.symlinks/
+.pub-cache/
+.pub/
+
+# Android native client
+app_android_native/.gradle/
+app_android_native/local.properties
+app_android_native/**/build/
+app_android_native/key.properties
+app_android_native/**/*.jks
+app_android_native/**/*.keystore
+# Staged from third_party/sing-box by `cargo xtask codegen`
+app/android/app/src/main/jniLibs/arm64-v8a/libsingbox.so
+
+# Local databases / crash dumps / caches
+*.sqlite-wal
+*.sqlite-shm
+*.db-wal
+*.db-shm
+crash-*.log
+.cache/
+.tmp/
+tmp/
+scratch/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# OS junk
+.DS_Store
+Thumbs.db
+desktop.ini
