@@ -195,5 +195,19 @@ SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`).
 - **Конфиг/маршрутизация:** `lastfm`/`listenbrainz` meta и суффиксы в `eu_proxy_suffixes`;
   `app/assets/endpoints_override.json` синхронизирован.
 - **Релиз:** версия `0.2.0` (Flutter `0.2.0+4`, native versionCode 4, Rust workspace `0.2.0`);
-  тег `v0.2.0`, CI и Release проверяются в GitHub Actions; хеши/подпись фиксируются ниже
-  после публикации.
+  коммит `11f62b3`, подписанный тег `v0.2.0`, GitHub Release
+  https://github.com/thodstein/OmniMusic/releases/tag/v0.2.0 (workflow `52563967307` —
+  **success**: verify → android-arm64 + windows-x64 → publish-release; CI `52563932957` на
+  `11f62b3` — **success**: `check-all` + `native-android`):
+  - `omnimusic-0.2.0-android-arm64-v8a.apk` — 44 411 015 байт,
+    SHA-256 `c012a2fe68b2316e75de88b994e80590c50f57d85366893922f604fc61ce5ea0`;
+  - `omnimusic-0.2.0-windows-x64.zip` — 65 424 941 байт,
+    SHA-256 `46e5fd72cb46df7f1537cc7a7b1a4fad19ea402a7b916b858839e205753d9cba`;
+  - `latest.json` (19888 байт), `SHA256SUMS`; `releases/latest/download/latest.json`
+    анонимно отдаёт `tag=v0.2.0`. Скачанный APK проверен `apksigner verify --print-certs`:
+    CN=OmniMusic, SHA-256 сертификата
+    `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5`;
+    SHA-256 совпадает с `latest.json`.
+- **Health-smoke (живой, 2026-12-30):** Deezer, iTunes Search, LRCLIB, Radio Browser SRV/API и
+  YouTube Music InnerTube — все **OK**; iTunes podcast search (`media=podcast`) возвращает
+  `feedUrl` (проверено вручную, `anchor.fm`).
