@@ -83,6 +83,16 @@ UniFFI); заглушек в production-коде нет.
   - Скачанный анонимно APK проверен `apksigner verify --print-certs`: CN=OmniMusic,
     SHA-256 сертификата `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5`;
     SHA-256 совпадает с `latest.json`/`SHA256SUMS`.
+- **Опубликованный GitHub Release `v0.1.1`** (исправление воспроизведения YouTube Music,
+  `https://github.com/thodstein/OmniMusic/releases/tag/v0.1.1`, target commit `8e14500`,
+  workflow run `52466853920` — **success**: verify → android-arm64 + windows-x64 →
+  publish-release; CI `52466820986` на `8e14500` — **success**):
+  - `omnimusic-0.1.1-android-arm64-v8a.apk` — 44 222 592 байт,
+    SHA-256 `7d1c1e6eb154a1cec2877172443bab14121d0654b2ebfcae2168aac94041ca7a`;
+  - `omnimusic-0.1.1-windows-x64.zip` — 65 080 987 байт,
+    SHA-256 `7f76e3582c5ecbd4b5d5f8b62708af565ceebd8fc7eb384682f6a0762522f0dd`;
+  - `latest.json` (15355 байт), `SHA256SUMS`; `releases/latest/download/latest.json`
+    анонимно отдаёт `tag=v0.1.1`, `version=0.1.1`.
 - Локальные артефакты в `dist/` (gitignored, пересобраны после фикса Windows CMake):
   `omnimusic-0.1.0-android-arm64-v8a.apk` — 42 349 828 байт (`456f81c6…4afc6`),
   `omnimusic-0.1.0-windows-x64.zip` — 65 067 206 байт (`5c769dca…9319e3`), `latest.json`,
@@ -101,7 +111,9 @@ visibility` → `PUBLIC`); keystore/`key.properties` в репозиторий �
 - **GitHub Actions (после public):** раннеры заработали. CI прогон `52447218759` на коммите
   `b388390` — **success** (job `check-all` и job `native-android`: JDK 21, Android SDK/NDK 28.2,
   `cargo ndk`, `gradlew :app:testDebugUnitTest :app:assembleDebug`); CI `52450890999` на
-  `e2ae4c2` — **success**; Release `52450897813` на теге `v0.1.0` — **success**.
+  `e2ae4c2` — **success**; Release `52450897813` на теге `v0.1.0` — **success**;
+  CI `52466820986` на `8e14500` — **success**; Release `52466853920` на теге `v0.1.1` —
+  **success**.
   Исправления: `native-android` падал на `android-actions/setup-android@v3` (искал несуществующий
   пакет `tools` в sdkmanager) — заменено на предустановленный Android SDK раннера
   (`ci.yml`/`release.yml`); Windows-сборка падала на MSVC 14.52 (VS 18) из-за
