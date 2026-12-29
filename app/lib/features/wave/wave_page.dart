@@ -285,10 +285,33 @@ class _WavePageState extends ConsumerState<WavePage> {
             child: Builder(
               builder: (context) {
                 final wrapped = wave.wrapped;
+                final primary = Theme.of(context).colorScheme.primary;
+                final periods = const [
+                  (7, '7 дней'),
+                  (30, '30 дней'),
+                  (365, '365 дней'),
+                  (0, 'Всё время'),
+                ];
+                final periodChips = Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    for (final period in periods)
+                      ChoiceChip(
+                        key: ValueKey('wave-wrapped-period-${period.$1}'),
+                        label: Text(period.$2),
+                        selected: wave.wrappedDays == period.$1,
+                        onSelected: (_) =>
+                            controller.computeWrapped(days: period.$1),
+                      ),
+                  ],
+                );
                 if (wrapped == null) {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      periodChips,
+                      const SizedBox(height: 8),
                       const Text(
                         'Статистика ещё не рассчитана.',
                         style: TextStyle(fontSize: 12),
@@ -303,14 +326,92 @@ class _WavePageState extends ConsumerState<WavePage> {
                   );
                 }
                 final hours = wrapped.totalMs ~/ BigInt.from(3600000);
+                final maxHour = wrapped.hourlyHeatmap.fold<int>(
+                  0,
+                  (max, value) => value > max ? value : max,
+                );
+                final maxDay = wrapped.dailyCounts.fold<int>(
+                  0,
+                  (max, value) => value > max ? value : max,
+                );
+                final heatmap = wrapped.hourlyHeatmap;
+                final daily = wrapped.dailyCounts;
                 return Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    periodChips,
+                    const SizedBox(height: 8),
                     Text(
                       'Прослушиваний: ${wrapped.playCount} · часов: $hours',
                       style: const TextStyle(fontSize: 13),
                     ),
                     const SizedBox(height: 6),
+                    const Text(
+                      'Часовая активность (UTC)',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 3,
+                      runSpacing: 3,
+                      children: [
+                        for (var h = 0; h < heatmap.length && h < 24; h++)
+                          Tooltip(
+                            message: '$h:00 — ${heatmap[h]}',
+                            child: Container(
+                              width: 16,
+                              height:
+                                  8 +
+                                  (maxHour > 0
+                                      ? 24 * (heatmap[h] / maxHour)
+                                      : 0),
+                              decoration: BoxDecoration(
+                                color: heatmap[h] == 0
+                                    ? Colors.white.withValues(alpha: 0.08)
+                                    : primary.withValues(alpha: 0.75),
+                                borderRadius: BorderRadius.circular(4),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (daily.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Активность по дням',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Wrap(
+                        spacing: 2,
+                        runSpacing: 2,
+                        children: [
+                          for (var d = 0; d < daily.length; d++)
+                            Tooltip(
+                              message: 'День ${d + 1}: ${daily[d]}',
+                              child: Container(
+                                width: 6,
+                                height:
+                                    4 +
+                                    (maxDay > 0 ? 22 * (daily[d] / maxDay) : 0),
+                                decoration: BoxDecoration(
+                                  color: daily[d] == 0
+                                      ? Colors.white.withValues(alpha: 0.08)
+                                      : primary.withValues(alpha: 0.6),
+                                  borderRadius: BorderRadius.circular(2),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                    const SizedBox(height: 8),
                     for (final item in wrapped.topArtists.take(5))
                       ListTile(
                         dense: true,
@@ -324,6 +425,18 @@ class _WavePageState extends ConsumerState<WavePage> {
                           style: const TextStyle(fontSize: 11.5),
                         ),
                       ),
+                    if (wrapped.topAlbums.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      const Text(
+                        'Топ-альбомы',
+                        style: TextStyle(fontWeight: FontWeight.w600),
+                      ),
+                      for (final item in wrapped.topAlbums.take(5))
+                        Text(
+                          '${item.label} — ${item.playCount}',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                    ],
                     if (wrapped.topTracks.isNotEmpty) ...[
                       const SizedBox(height: 4),
                       const Text(

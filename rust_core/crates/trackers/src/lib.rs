@@ -8,6 +8,7 @@ use std::time::Duration;
 use core_models::{CacheStatus, CanonicalTrack};
 use md5::{Digest, Md5};
 use network::NetworkClient;
+use regex::Regex;
 use serde_json::{json, Value};
 use url::form_urlencoded;
 
@@ -91,6 +92,129 @@ fn md5_hex(bytes: &[u8]) -> String {
     let mut hasher = Md5::new();
     hasher.update(bytes);
     format!("{:x}", hasher.finalize())
+}
+
+/// Metadata after applying user-configured regex cleanup rules.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CleanedMetadata {
+    pub artist: String,
+    pub title: String,
+}
+
+/// Applies scrobbling metadata rules.
+///
+/// `rules_json` is either an array of `{field?, pattern, replacement?}` objects or an object with
+/// `rules`, optional `strip_featuring` and `first_artist` flags. `field` is `title`, `artist` or
+/// `both` (default). Invalid regexes are reported instead of silently ignored.
+pub fn clean_scrobble_metadata(
+    artist: &str,
+    title: &str,
+    rules_json: &str,
+) -> Result<CleanedMetadata, TrackerError> {
+    let original_artist = artist.trim().to_string();
+    let original_title = title.trim().to_string();
+    if rules_json.trim().is_empty() {
+        return Ok(CleanedMetadata {
+            artist: original_artist,
+            title: original_title,
+        });
+    }
+    let root: Value = serde_json::from_str(rules_json)
+        .map_err(|err| TrackerError::Parse(format!("metadata rules JSON: {err}")))?;
+    let (rules_value, strip_featuring, first_artist) = if let Some(array) = root.as_array() {
+        (Some(array), false, false)
+    } else if let Some(object) = root.as_object() {
+        (
+            object.get("rules").and_then(Value::as_array),
+            object
+                .get("strip_featuring")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+            object
+                .get("first_artist")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
+        )
+    } else {
+        return Err(TrackerError::Parse(
+            "metadata rules must be a JSON array or object".into(),
+        ));
+    };
+
+    let mut cleaned_artist = original_artist.clone();
+    let mut cleaned_title = original_title.clone();
+    if let Some(rules) = rules_value {
+        for (index, rule) in rules.iter().enumerate() {
+            let pattern = rule
+                .get("pattern")
+                .and_then(Value::as_str)
+                .filter(|pattern| !pattern.is_empty())
+                .ok_or_else(|| {
+                    TrackerError::Config(format!("rule #{index}: pattern is required"))
+                })?;
+            let regex = Regex::new(pattern)
+                .map_err(|err| TrackerError::Config(format!("rule #{index}: {err}")))?;
+            let replacement = rule
+                .get("replacement")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let field = rule
+                .get("field")
+                .and_then(Value::as_str)
+                .unwrap_or("both")
+                .trim()
+                .to_ascii_lowercase();
+            match field.as_str() {
+                "title" => {
+                    cleaned_title = regex.replace_all(&cleaned_title, replacement).into_owned()
+                }
+                "artist" => {
+                    cleaned_artist = regex.replace_all(&cleaned_artist, replacement).into_owned()
+                }
+                "both" => {
+                    cleaned_title = regex.replace_all(&cleaned_title, replacement).into_owned();
+                    cleaned_artist = regex.replace_all(&cleaned_artist, replacement).into_owned();
+                }
+                other => {
+                    return Err(TrackerError::Config(format!(
+                        "rule #{index}: unknown field `{other}`"
+                    )))
+                }
+            }
+        }
+    }
+    if strip_featuring {
+        let feat = Regex::new(r"(?i)\s*[\(\[]?\s*(feat\.?|ft\.?|featuring)\s+[^\)\]]+[\)\]]?")
+            .ok()
+            .ok_or_else(|| TrackerError::Config("feature pattern failed".into()))?;
+        cleaned_title = feat.replace_all(&cleaned_title, "").trim().to_string();
+    }
+    if first_artist {
+        let primary = Regex::new(r"(?i)\s*(?:,|;|&|\sfeat\.?\s|\sft\.?\s)").ok();
+        if let Some(primary) = primary {
+            cleaned_artist = primary
+                .split(&cleaned_artist)
+                .next()
+                .unwrap_or(&cleaned_artist)
+                .trim()
+                .to_string();
+        }
+    }
+    let collapse = |value: &str| value.split_whitespace().collect::<Vec<_>>().join(" ");
+    let final_artist = collapse(&cleaned_artist);
+    let final_title = collapse(&cleaned_title);
+    Ok(CleanedMetadata {
+        artist: if final_artist.is_empty() {
+            original_artist
+        } else {
+            final_artist
+        },
+        title: if final_title.is_empty() {
+            original_title
+        } else {
+            final_title
+        },
+    })
 }
 
 #[derive(Clone)]
@@ -831,5 +955,55 @@ mod tests {
         assert!(requests[0].contains("\"listen_type\":\"import\""));
         assert!(requests[0].contains("\"listened_at\":100"));
         assert!(requests[0].contains("\"listened_at\":200"));
+    }
+
+    #[test]
+    fn metadata_rules_clean_title_artist_and_featuring() {
+        let rules = json!({
+            "rules": [
+                {"field": "title", "pattern": "(?i)\\s*\\((remastered|official audio)\\)", "replacement": ""},
+                {"field": "both", "pattern": "\\s+", "replacement": " "}
+            ],
+            "strip_featuring": true,
+            "first_artist": true
+        })
+        .to_string();
+        let cleaned = clean_scrobble_metadata(
+            "Daft Punk, Pharrell Williams & Nile Rodgers",
+            "Get Lucky (feat. Pharrell Williams) (Remastered)",
+            &rules,
+        )
+        .unwrap();
+        assert_eq!(cleaned.artist, "Daft Punk");
+        assert_eq!(cleaned.title, "Get Lucky");
+    }
+
+    #[test]
+    fn metadata_rules_accept_array_and_keep_original_on_empty() {
+        let rules = json!([
+            {"pattern": "\\s*-\\s*Single$", "field": "title", "replacement": ""}
+        ])
+        .to_string();
+        let cleaned = clean_scrobble_metadata("Artist", "Song - Single", &rules).unwrap();
+        assert_eq!(cleaned.title, "Song");
+        assert_eq!(cleaned.artist, "Artist");
+
+        let unchanged = clean_scrobble_metadata(" Artist ", " Title ", "").unwrap();
+        assert_eq!(unchanged.artist, "Artist");
+        assert_eq!(unchanged.title, "Title");
+    }
+
+    #[test]
+    fn metadata_rules_reject_invalid_regex_and_field() {
+        let invalid = json!([{"pattern": "(", "field": "title"}]).to_string();
+        assert!(matches!(
+            clean_scrobble_metadata("A", "B", &invalid),
+            Err(TrackerError::Config(_))
+        ));
+        let bad_field = json!([{"pattern": "a", "field": "album"}]).to_string();
+        assert!(matches!(
+            clean_scrobble_metadata("A", "B", &bad_field),
+            Err(TrackerError::Config(_))
+        ));
     }
 }

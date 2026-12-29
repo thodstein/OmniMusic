@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart' show Brightness, Color, ThemeMode;
@@ -32,13 +33,14 @@ Future<(AppDatabase, Directory)> _openDb() async {
     '0004_0_2_trackers_podcasts.sql': _readMigration(
       '0004_0_2_trackers_podcasts.sql',
     ),
+    '0005_0_3_podcast_state.sql': _readMigration('0005_0_3_podcast_state.sql'),
   });
   final (db, report) = await AppDatabase.open(
     p.join(dir.path, 'omnimusic.sqlite'),
     migrations,
     backupDir: p.join(dir.path, 'backups'),
   );
-  expect(report.toVersion, 4);
+  expect(report.toVersion, 5);
   return (db, dir);
 }
 
@@ -50,6 +52,9 @@ class _ReleaseBridge extends FakeCoreBridge {
   int listenbrainzValidateCalls = 0;
   int listenbrainzPlayingCalls = 0;
   int listenbrainzScrobbleCalls = 0;
+  int listenbrainzBatchCalls = 0;
+  int batchListens = 0;
+  bool failBatch = false;
   int podcastSearchCalls = 0;
   int podcastFeedCalls = 0;
   final List<String> scrobbledArtists = [];
@@ -160,6 +165,27 @@ class _ReleaseBridge extends FakeCoreBridge {
     if (failScrobble) throw StateError('offline');
     listenbrainzScrobbleCalls++;
   }
+
+  @override
+  Future<int> listenbrainzSubmitBatch({
+    required String token,
+    required String listensJson,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async {
+    if (failBatch) throw StateError('offline batch');
+    listenbrainzBatchCalls++;
+    final list = jsonDecode(listensJson) as List;
+    batchListens += list.length;
+    return list.length;
+  }
+
+  @override
+  Future<String> scrobbleCleanMetadata({
+    required String artist,
+    required String title,
+    required String rulesJson,
+  }) async => jsonEncode({'artist': artist, 'title': title});
 
   @override
   Future<List<rust.PodcastShow>> podcastSearch({
@@ -438,7 +464,10 @@ void main() {
       await tracker.flushQueue();
       expect(await ctx.db.offlineQueueCount(), 0);
       expect(ctx.bridge.lastfmScrobbleCalls, 2);
-      expect(ctx.bridge.listenbrainzScrobbleCalls, 2);
+      // ListenBrainz pending listens are flushed as one import batch.
+      expect(ctx.bridge.listenbrainzBatchCalls, 1);
+      expect(ctx.bridge.batchListens, 1);
+      expect(ctx.bridge.listenbrainzScrobbleCalls, 1);
       expect(ctx.container.read(trackerControllerProvider).pendingCount, 0);
 
       await tracker.disconnectLastfm();

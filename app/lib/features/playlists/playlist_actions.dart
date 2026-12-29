@@ -1,0 +1,119 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/database/app_database_repo.dart';
+import '../../core/providers.dart';
+import '../player/player_controller.dart';
+
+/// Shows a dialog to add [item] (music track) to an existing or a new playlist.
+Future<void> showAddToPlaylistDialog(
+  BuildContext context,
+  WidgetRef ref,
+  PlayerQueueItem item,
+) async {
+  final track = item.track;
+  if (track == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Этот тип воспроизведения нельзя добавить в плейлист'),
+      ),
+    );
+    return;
+  }
+  final db = ref.read(appDatabaseProvider);
+  await db.upsertTracks([track]);
+  final playlists = await db.playlists();
+  if (!context.mounted) return;
+  final nameController = TextEditingController();
+  await showDialog<void>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('Добавить в плейлист'),
+      content: SizedBox(
+        width: 380,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '${item.title}${item.artists.isEmpty ? '' : ' — ${item.artists.join(', ')}'}',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12.5),
+            ),
+            const SizedBox(height: 8),
+            if (playlists.isEmpty)
+              const Text('Плейлистов пока нет — создайте новый'),
+            for (final DbPlaylist playlist in playlists)
+              ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                key: ValueKey('add-to-playlist-${playlist.id}'),
+                leading: const Icon(Icons.playlist_play_rounded),
+                title: Text(playlist.name),
+                subtitle: playlist.isSmart
+                    ? const Text('Smart Playlist')
+                    : null,
+                onTap: playlist.isSmart
+                    ? null
+                    : () async {
+                        await db.addTrackToPlaylist(playlist.id, track.id);
+                        if (dialogContext.mounted) {
+                          Navigator.of(dialogContext).pop();
+                        }
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text('Добавлено в «${playlist.name}»'),
+                            ),
+                          );
+                        }
+                      },
+              ),
+            const Divider(height: 20),
+            Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('add-to-playlist-new-name'),
+                    controller: nameController,
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      hintText: 'Новый плейлист…',
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  key: const ValueKey('add-to-playlist-create'),
+                  onPressed: () async {
+                    final name = nameController.text.trim();
+                    if (name.isEmpty) return;
+                    final id = await db.createPlaylist(name: name);
+                    await db.addTrackToPlaylist(id, track.id);
+                    if (dialogContext.mounted) {
+                      Navigator.of(dialogContext).pop();
+                    }
+                    if (context.mounted) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(content: Text('Создан плейлист «$name»')),
+                      );
+                    }
+                  },
+                  child: const Text('Создать'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(dialogContext).pop(),
+          child: const Text('Закрыть'),
+        ),
+      ],
+    ),
+  );
+  nameController.dispose();
+}

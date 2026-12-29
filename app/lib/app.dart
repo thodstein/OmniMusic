@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/app_settings.dart';
+import 'core/artwork_palette.dart';
 import 'core/theme.dart';
 import 'features/clips/clips_page.dart';
 import 'features/diagnostics/diagnostics_page.dart';
@@ -10,6 +11,7 @@ import 'features/downloads/downloads_page.dart';
 import 'features/dsp/dsp_page.dart';
 import 'features/player/hud_page.dart';
 import 'features/player/player_page.dart';
+import 'features/playlists/playlists_page.dart';
 import 'features/podcasts/podcasts_page.dart';
 import 'features/radio/radio_tools_page.dart';
 import 'features/settings/settings_page.dart';
@@ -36,6 +38,10 @@ GoRouter createOmniRouter() {
       GoRoute(
         path: '/podcasts',
         builder: (context, state) => const PodcastsPage(),
+      ),
+      GoRoute(
+        path: '/playlists',
+        builder: (context, state) => const PlaylistsPage(),
       ),
       GoRoute(path: '/hud', builder: (context, state) => const HudPage()),
       GoRoute(path: '/qr', builder: (context, state) => const QrPage()),
@@ -76,11 +82,22 @@ class _OmniMusicAppState extends ConsumerState<OmniMusicApp> {
   @override
   Widget build(BuildContext context) {
     final settings = ref.watch(appSettingsProvider);
+    final artworkColor = settings.paletteFromArtwork
+        ? ref.watch(artworkPaletteProvider)
+        : null;
     final darkTheme = OmniTheme.dark(
       accentPreset: settings.accentPreset,
       amoled: settings.themeMode == 'amoled',
+      seedOverride: artworkColor,
+      compactDensity: settings.compactDensity,
+      animationsEnabled: settings.animationsEnabled,
     );
-    final lightTheme = OmniTheme.light(accentPreset: settings.accentPreset);
+    final lightTheme = OmniTheme.light(
+      accentPreset: settings.accentPreset,
+      seedOverride: artworkColor,
+      compactDensity: settings.compactDensity,
+      animationsEnabled: settings.animationsEnabled,
+    );
     final themeMode = switch (settings.themeMode) {
       'light' => ThemeMode.light,
       'system' => ThemeMode.system,

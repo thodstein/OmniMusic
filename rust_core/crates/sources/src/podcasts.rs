@@ -12,6 +12,7 @@ use plugin_traits::SourceError;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
 use serde_json::Value;
+use tokio::io::AsyncWriteExt;
 
 pub const ITUNES_DEFAULT_BASE_URL: &str = "https://itunes.apple.com";
 const USER_AGENT: &str = "OmniMusic/0.2 (Android/Windows; +https://github.com/thodstein/OmniMusic)";
@@ -83,6 +84,69 @@ impl PodcastClient {
             .await
             .map_err(|err| SourceError::Network(err.to_string()))?;
         parse_podcast_feed(&body, feed_url)
+    }
+
+    /// Downloads an episode enclosure to `dest_path` (atomic `.part` rename). Returns bytes written.
+    pub async fn download_episode(
+        &self,
+        audio_url: &str,
+        dest_path: &str,
+    ) -> Result<u64, SourceError> {
+        if !(audio_url.starts_with("http://") || audio_url.starts_with("https://")) {
+            return Err(SourceError::Unsupported(
+                "episode audio URL must start with http(s)://".into(),
+            ));
+        }
+        if dest_path.trim().is_empty() {
+            return Err(SourceError::Unsupported("empty destination path".into()));
+        }
+        let (client, _) = self
+            .network
+            .client_for_url(audio_url)
+            .map_err(|err| SourceError::Network(err.to_string()))?;
+        let mut response = client
+            .get(audio_url)
+            .header(reqwest::header::USER_AGENT, USER_AGENT)
+            .timeout(Duration::from_secs(60))
+            .send()
+            .await
+            .map_err(|err| SourceError::Network(err.to_string()))?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(SourceError::Network(format!(
+                "episode download HTTP {}",
+                status.as_u16()
+            )));
+        }
+        let target = std::path::Path::new(dest_path);
+        if let Some(parent) = target.parent() {
+            tokio::fs::create_dir_all(parent)
+                .await
+                .map_err(|err| SourceError::Parse(format!("create directory: {err}")))?;
+        }
+        let part_path = format!("{dest_path}.part");
+        let mut file = tokio::fs::File::create(&part_path)
+            .await
+            .map_err(|err| SourceError::Parse(format!("create episode file: {err}")))?;
+        let mut written = 0u64;
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|err| SourceError::Network(err.to_string()))?
+        {
+            file.write_all(&chunk)
+                .await
+                .map_err(|err| SourceError::Parse(format!("write episode: {err}")))?;
+            written += chunk.len() as u64;
+        }
+        file.flush()
+            .await
+            .map_err(|err| SourceError::Parse(format!("flush episode: {err}")))?;
+        drop(file);
+        tokio::fs::rename(&part_path, target)
+            .await
+            .map_err(|err| SourceError::Parse(format!("finalize episode: {err}")))?;
+        Ok(written)
     }
 }
 
@@ -169,6 +233,79 @@ pub fn parse_itunes_podcast_search(value: &Value) -> Vec<PodcastShow> {
         });
     }
     shows
+}
+
+/// Exports podcast subscriptions as OPML 2.0 (for other podcast clients).
+pub fn export_opml(shows: &[PodcastShow]) -> String {
+    let mut out = String::from(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<opml version=\"2.0\">\n  <head><title>OmniMusic Podcasts</title></head>\n  <body>\n",
+    );
+    for show in shows {
+        out.push_str(&format!(
+            "    <outline type=\"rss\" text=\"{}\" title=\"{}\" xmlUrl=\"{}\"",
+            xml_escape(&show.title),
+            xml_escape(&show.title),
+            xml_escape(&show.feed_url)
+        ));
+        if let Some(artwork) = &show.artwork_url {
+            out.push_str(&format!(" image=\"{}\"", xml_escape(artwork)));
+        }
+        out.push_str("/>\n");
+    }
+    out.push_str("  </body>\n</opml>\n");
+    out
+}
+
+/// Parses OPML 2.0 outlines with `xmlUrl` into podcast subscriptions (deduplicated by URL).
+pub fn parse_opml(xml: &str) -> Vec<PodcastShow> {
+    let mut reader = Reader::from_str(xml);
+    reader.config_mut().trim_text(true);
+    let mut shows = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    loop {
+        match reader.read_event() {
+            Ok(Event::Start(event)) | Ok(Event::Empty(event)) => {
+                if !name_is(&event, "outline") {
+                    continue;
+                }
+                let feed_url = attribute(&event, "xmlUrl")
+                    .or_else(|| attribute(&event, "xmlurl"))
+                    .or_else(|| attribute(&event, "url"))
+                    .unwrap_or_default();
+                if !(feed_url.starts_with("http://") || feed_url.starts_with("https://")) {
+                    continue;
+                }
+                if !seen.insert(feed_url.clone()) {
+                    continue;
+                }
+                let title = attribute(&event, "title")
+                    .or_else(|| attribute(&event, "text"))
+                    .unwrap_or_else(|| "Podcast".to_string());
+                let artwork_url = attribute(&event, "image").filter(|url| url.starts_with("http"));
+                shows.push(PodcastShow {
+                    id: format!("feed:{}", md5_hex(feed_url.as_bytes())),
+                    title: title.trim().to_string(),
+                    author: String::new(),
+                    feed_url,
+                    artwork_url,
+                    description: String::new(),
+                    episode_count: 0,
+                });
+            }
+            Ok(Event::Eof) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    shows
+}
+
+fn xml_escape(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&apos;")
 }
 
 #[derive(Default)]
@@ -733,5 +870,99 @@ mod tests {
             clean_text("<p>Hello &amp; <b>world</b> &#8212; ok&nbsp;now</p>"),
             "Hello & world — ok now"
         );
+    }
+
+    #[test]
+    fn opml_round_trip_preserves_subscriptions() {
+        let shows = vec![
+            PodcastShow {
+                id: "itunes:1".into(),
+                title: "Music & \"Talk\"".into(),
+                author: "Alice".into(),
+                feed_url: "https://feeds.example.com/a.xml?x=1&y=2".into(),
+                artwork_url: Some("https://img/a.jpg".into()),
+                description: String::new(),
+                episode_count: 3,
+            },
+            PodcastShow {
+                id: "itunes:2".into(),
+                title: "Second".into(),
+                author: String::new(),
+                feed_url: "https://feeds.example.com/b.xml".into(),
+                artwork_url: None,
+                description: String::new(),
+                episode_count: 0,
+            },
+        ];
+        let opml = export_opml(&shows);
+        assert!(opml.contains("<opml version=\"2.0\">"));
+        assert!(opml.contains("xmlUrl=\"https://feeds.example.com/a.xml?x=1&amp;y=2\""));
+        let parsed = parse_opml(&opml);
+        assert_eq!(parsed.len(), 2);
+        assert_eq!(parsed[0].title, "Music & \"Talk\"");
+        assert_eq!(
+            parsed[0].feed_url,
+            "https://feeds.example.com/a.xml?x=1&y=2"
+        );
+        assert_eq!(parsed[0].artwork_url.as_deref(), Some("https://img/a.jpg"));
+        assert_eq!(parsed[1].title, "Second");
+    }
+
+    #[test]
+    fn opml_parser_skips_non_feed_outlines_and_duplicates() {
+        let opml = r#"<opml version="2.0"><body>
+            <outline text="Folder">
+              <outline type="rss" text="Show" xmlUrl="https://feeds.example.com/x.xml"/>
+              <outline type="rss" text="Dup" xmlUrl="https://feeds.example.com/x.xml"/>
+              <outline text="No feed"/>
+            </outline>
+        </body></opml>"#;
+        let parsed = parse_opml(opml);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].title, "Show");
+    }
+
+    #[tokio::test]
+    async fn download_episode_writes_file_atomically() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = socket.read(&mut buf).await;
+            let body = b"ID3-fake-episode-bytes";
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            socket.write_all(response.as_bytes()).await.unwrap();
+            socket.write_all(body).await.unwrap();
+        });
+
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("podcasts").join("ep1.mp3");
+        let network = NetworkClient::new(
+            core_models::VpnMode::DirectOnly,
+            None,
+            network::SplitRouter::default(),
+            "OmniMusic/test",
+        )
+        .unwrap();
+        let client = PodcastClient::new(network);
+        let written = client
+            .download_episode(&format!("http://{addr}/ep1.mp3"), dest.to_str().unwrap())
+            .await
+            .unwrap();
+        server.await.unwrap();
+        assert_eq!(written, 22);
+        assert_eq!(std::fs::read(&dest).unwrap(), b"ID3-fake-episode-bytes");
+        assert!(!dir.path().join("podcasts").join("ep1.mp3.part").exists());
+        assert!(client
+            .download_episode("file:///etc/passwd", dest.to_str().unwrap())
+            .await
+            .is_err());
     }
 }

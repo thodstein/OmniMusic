@@ -1,6 +1,43 @@
-# OmniMusic 0.2.0 — релизные заметки
+# OmniMusic 0.3.0 — релизные заметки
 
-Дата подготовки: 2026-12-30. Версия: `0.2.0` (schema SQLite v4).
+Дата подготовки: 2026-12-30. Версия: `0.3.0` (schema SQLite v5).
+
+## 0.3.0 — продолжение /max: полировка трекеров, подкастов, плейлистов, Wrapped и тем
+
+Реализованы остававшиеся пункты плана `docs/MAX_PLAN.md` (раздел 0.3.0) с учётом идей Pano
+Scrobbler, Metrolist, Namida, SimpMusic, OuterTune и MusicPod:
+
+- **Last.fm / ListenBrainz:**
+  - пакетная отправка очереди ListenBrainz (`listen_type=import`) одним запросом, Last.fm — по
+    одному с экспоненциальным backoff; native-очередь также батчит ListenBrainz;
+  - regex-правила очистки метаданных (`clean_scrobble_metadata`: field title/artist/both,
+    replacement, `strip_featuring`, `first_artist`, валидация regex) применяются к now-playing,
+    scrobble и очереди (Flutter + native);
+  - экспорт/импорт очереди и несекретных настроек трекеров (JSON, кнопки в Settings);
+  - кнопки «Люблю» (Player и Tools), похожие треки Last.fm с воспроизведением в Tools;
+  - фоновый flush очереди при старте приложения/сервиса.
+- **Подкасты и аудиокниги:**
+  - OPML импорт/экспорт (Rust `export_opml`/`parse_opml`, кнопки в PodcastsPage);
+  - скачивание эпизодов через `NetworkClient` (учитывает VPN-маршрут) с атомарной записью;
+    скачанный файл играется локально;
+  - миграция `0005`: `podcast_episode_state` (позиция, прослушано, путь загрузки; без audio URL);
+  - кнопки «Скачать»/«Скачать (готово)» и «Отметить прослушанным» в UI; native — скачивание в
+    `filesDir/podcasts` и состояние эпизодов в `OmniDatabase`.
+- **Плейлисты:**
+  - новая страница `/playlists`: создание, удаление, play, reorder ↑/↓, удаление треков,
+    экспорт M3U8/JSON/CSV, «Сохранить очередь как плейлист», экспорт избранного и радиостанций
+    в M3U (radio stream URL — документированное исключение);
+  - кнопка «Добавить в плейлист» в плеере (существующий или новый плейлист);
+  - repo-методы `reorderPlaylistTracks`, `removeTrackFromPlaylist`; вход из меню/палитры/Tools.
+- **Wrapped 2.0:** `top_albums` в `WrappedStats`; выбор периода 7/30/365/всё, часовая heatmap,
+  активность по дням, топ-альбомы на экране «Волна».
+- **Оформление:** палитра из обложки (`ArtworkPaletteController` → `seedOverride` темы),
+  компактная плотность, переключатель анимаций, стиль фона плеера (градиент/простой); native
+  `NativeThemeState` + `ThemeSettingsSection` (AMOLED/Dark/Light/System, 5 акцентов) без GMS.
+- **Версия:** Flutter `0.3.0+5`, native Android versionCode 5, Rust workspace `0.3.0`,
+  миграция `0005_0_3_podcast_state.sql`.
+- **Тесты:** `trackers` 10, `sources` 50 (подкасты/OPML/скачивание/экспорт/радио), Flutter 48
+  (включая `release_0_3_test.dart` — 6 тестов), native JVM 24, все остальные гейты без регрессий.
 
 ## 0.2.0 — трекеры, подкасты, экспорт и темы (/max)
 

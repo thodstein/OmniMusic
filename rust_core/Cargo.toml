@@ -22,7 +22,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
@@ -40,6 +40,7 @@ md-5 = "0.10"
 percent-encoding = "2"
 qrcode = "0.15"
 quick-xml = "0.37"
+regex = "1"
 rqrr = "0.11"
 rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "socks", "gzip", "stream"] }

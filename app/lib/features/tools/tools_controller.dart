@@ -8,6 +8,7 @@ import '../../core/core_bridge.dart';
 import '../../core/database/app_database_repo.dart';
 import '../../core/providers.dart';
 import '../../src/rust/api.dart' as rust;
+import '../trackers/tracker_controller.dart';
 import '../vpn/vpn_controller.dart';
 
 class ToolsState {
@@ -24,6 +25,7 @@ class ToolsState {
     this.tagPath,
     this.tagSnapshot,
     this.playlists = const [],
+    this.similarTracks = const [],
     this.exportedText,
     this.exportedPath,
     this.busy = false,
@@ -43,6 +45,7 @@ class ToolsState {
   final String? tagPath;
   final Map<String, dynamic>? tagSnapshot;
   final List<DbPlaylist> playlists;
+  final List<rust.CanonicalTrack> similarTracks;
   final String? exportedText;
   final String? exportedPath;
   final bool busy;
@@ -64,6 +67,7 @@ class ToolsState {
     Map<String, dynamic>? tagSnapshot,
     bool clearTagSnapshot = false,
     List<DbPlaylist>? playlists,
+    List<rust.CanonicalTrack>? similarTracks,
     String? exportedText,
     String? exportedPath,
     bool clearExport = false,
@@ -86,6 +90,7 @@ class ToolsState {
     tagPath: tagPath ?? this.tagPath,
     tagSnapshot: clearTagSnapshot ? null : (tagSnapshot ?? this.tagSnapshot),
     playlists: playlists ?? this.playlists,
+    similarTracks: similarTracks ?? this.similarTracks,
     exportedText: clearExport ? null : (exportedText ?? this.exportedText),
     exportedPath: clearExport ? null : (exportedPath ?? this.exportedPath),
     busy: busy ?? this.busy,
@@ -273,6 +278,45 @@ class ToolsController extends Notifier<ToolsState> {
     } catch (error) {
       state = state.copyWith(error: 'Импорт: $error');
     }
+  }
+
+  Future<void> findSimilarTracks(String artist, String title) async {
+    if (artist.trim().isEmpty || title.trim().isEmpty) {
+      state = state.copyWith(error: 'Укажите исполнителя и трек для Last.fm');
+      return;
+    }
+    state = state.copyWith(
+      busy: true,
+      clearMessages: true,
+      similarTracks: const [],
+    );
+    try {
+      final tracks = await ref
+          .read(trackerControllerProvider.notifier)
+          .similarTracks(artist.trim(), title.trim(), limit: 15);
+      state = state.copyWith(
+        busy: false,
+        similarTracks: tracks,
+        info: 'Похожих треков: ${tracks.length}',
+      );
+    } catch (error) {
+      state = state.copyWith(busy: false, error: 'Last.fm similar: $error');
+    }
+  }
+
+  Future<void> loveTrack(String artist, String title) async {
+    if (artist.trim().isEmpty || title.trim().isEmpty) {
+      state = state.copyWith(error: 'Укажите исполнителя и трек для Last.fm');
+      return;
+    }
+    await ref
+        .read(trackerControllerProvider.notifier)
+        .love(artist.trim(), title.trim());
+    final tracker = ref.read(trackerControllerProvider);
+    state = state.copyWith(
+      info: tracker.info ?? state.info,
+      error: tracker.error ?? state.error,
+    );
   }
 
   Future<void> loadPlaylists() async {

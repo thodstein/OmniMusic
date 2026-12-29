@@ -1,19 +1,19 @@
 # OmniMusic — журнал верификации
 
-Обновлено: 2026-12-30 (0.2.0).
+Обновлено: 2026-12-30 (0.3.0).
 
 ## 1. Локальные гейты
 
-| Проверка         | Команда                                                                                                               | Результат                                                                                                         |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Полный гейт      | `cargo xtask check-all`                                                                                               | 19/19 PASS (42 Flutter-теста, все Rust-крейты; 0.2.0)                                                             |
-| Миграции         | `cargo xtask db-migration-test`                                                                                       | 4 миграции, 2 снапшота, 0 issues                                                                                  |
-| GMS-free         | `cargo xtask gms-audit`                                                                                               | PASS                                                                                                              |
-| Rust fmt/clippy  | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` (rust_core, xtask, sync_server) | PASS                                                                                                              |
-| Flutter analyze  | `flutter analyze --no-pub`                                                                                            | No issues found                                                                                                   |
-| Flutter tests    | `flutter test --no-pub`                                                                                               | 42 теста (`followup_test.dart` 11, `followup_ui_test.dart` 3, `release_0_2_test.dart` 6, включая bulk 10k треков) |
-| `sync_server`    | `cargo test --manifest-path sync_server/Cargo.toml`                                                                   | 6 unit + 16 integration PASS                                                                                      |
-| Нативный Android | `gradlew :app:testDebugUnitTest :app:assembleDebug`                                                                   | см. раздел 3                                                                                                      |
+| Проверка         | Команда                                                                                                               | Результат                                                                                 |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| Полный гейт      | `cargo xtask check-all`                                                                                               | 19/19 PASS (48 Flutter-тестов, все Rust-крейты; 0.3.0)                                    |
+| Миграции         | `cargo xtask db-migration-test`                                                                                       | 5 миграций, 2 снапшота, 0 issues                                                          |
+| GMS-free         | `cargo xtask gms-audit`                                                                                               | PASS                                                                                      |
+| Rust fmt/clippy  | `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings` (rust_core, xtask, sync_server) | PASS                                                                                      |
+| Flutter analyze  | `flutter analyze --no-pub`                                                                                            | No issues found                                                                           |
+| Flutter tests    | `flutter test --no-pub`                                                                                               | 48 тестов (включая `release_0_2_test.dart` 6, `release_0_3_test.dart` 6, bulk 10k треков) |
+| `sync_server`    | `cargo test --manifest-path sync_server/Cargo.toml`                                                                   | 6 unit + 16 integration PASS                                                              |
+| Нативный Android | `gradlew :app:testDebugUnitTest :app:assembleDebug`                                                                   | см. раздел 3                                                                              |
 
 Итоговый `cargo xtask check-all` (2026-12-29): **19/19 PASS**; `flutter test`: 36 тестов;
 `rust_core` workspace: все крейты/тесты PASS; `sync_server`: 6 unit + 16 integration PASS;
@@ -211,3 +211,27 @@ SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`).
 - **Health-smoke (живой, 2026-12-30):** Deezer, iTunes Search, LRCLIB, Radio Browser SRV/API и
   YouTube Music InnerTube — все **OK**; iTunes podcast search (`media=podcast`) возвращает
   `feedUrl` (проверено вручную, `anchor.fm`).
+
+## 9. Релиз 0.3.0 (/max, продолжение)
+
+- **Last.fm/ListenBrainz:** `trackers::clean_scrobble_metadata` (regex-правила, `strip_featuring`,
+  `first_artist`, 3 новых теста; всего 10 тестов `trackers`), batch-импорт очереди LB
+  (`listenbrainz_submit_batch` / `listenbrainz_submit_batch_json`), экспорт/импорт очереди и
+  настроек в `TrackerController`, «Люблю»/похожие треки в Tools/Player, фоновый flush при старте.
+- **Подкасты:** `export_opml`/`parse_opml` (Rust round-trip + дубли), `download_episode`
+  (атомарная загрузка, mock-сервер), миграция `0005` `podcast_episode_state` (без audio URL),
+  OPML/скачивание/«прослушано» в Flutter, native `podcastDownloadEpisode` + эпизод-состояние.
+  `sources` — 50 тестов PASS.
+- **Плейлисты:** `export_radio_m3u`, страница `/playlists` (создание/reorder/удаление/экспорт
+  M3U8/JSON/CSV, сохранение очереди, экспорт избранного/радио), «Добавить в плейлист» в плеере.
+- **Wrapped 2.0:** `WrappedStats.top_albums`, периоды 7/30/365/всё, heatmap и daily counts в UI.
+- **Оформление:** палитра из обложки (`ArtworkPaletteController`), плотность/анимации/фон плеера
+  в Settings, native `NativeThemeState` + `ThemeSettingsSection` (AMOLED/Dark/Light/System,
+  5 акцентов).
+- **Гейты (2026-12-30):** `cargo xtask check-all` — **19/19 PASS**; `flutter analyze --no-pub` —
+  No issues; `flutter test --no-pub` — **48 тестов PASS** (`release_0_3_test.dart` 6);
+  `db-migration-test` — 5 миграций, 0 issues; `gms-audit` — OK; `health-smoke` — все источники OK;
+  native `cargo ndk ... uniffi_bridge --release` + `gradlew :app:testDebugUnitTest
+:app:assembleDebug` — BUILD SUCCESSFUL, JVM-тестов 24 (5+3+11+5), 0 failures.
+- **Релиз:** версия `0.3.0` (Flutter `0.3.0+5`, native versionCode 5, Rust workspace `0.3.0`);
+  тег `v0.3.0`, CI и Release — см. финальные строки после публикации ниже.

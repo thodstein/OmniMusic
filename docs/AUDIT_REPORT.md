@@ -218,3 +218,12 @@
   native `PodcastsSection`), экспорт плейлистов M3U8/JSON/CSV, темы AMOLED/Dark/Light/System
   и 5 акцентов Material 3, маршрутизация Last.fm/ListenBrainz через in-app proxy.
 - План и честные ограничения — `docs/MAX_PLAN.md`, `docs/VERIFICATION.md` §8.
+
+### 0.3.0 (/max, продолжение, 2026-12-30)
+
+- Закрыты остатки плана 0.2.0: regex-правила и батч-отправка скробблов, экспорт/импорт очереди,
+  похожие треки/«Люблю» в UI, OPML и скачивание подкастов, состояние эпизодов (миграция 0005),
+  управление плейлистами (страница `/playlists`, reorder/удаление, экспорт избранного и радио),
+  Wrapped 2.0 (top_albums, периоды, heatmap/daily), палитра из обложки/плотность/анимации/фон
+  плеера, native-темы и паритет API.
+- Подробности — `docs/MAX_PLAN.md` §4, `docs/VERIFICATION.md` §9, `docs/RELEASE_NOTES.md` 0.3.0.

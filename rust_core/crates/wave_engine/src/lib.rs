@@ -263,6 +263,7 @@ pub fn wrapped_stats(
     let mut play_count = 0u32;
     let mut track_stats: HashMap<String, (u32, u64)> = HashMap::new();
     let mut artist_stats: HashMap<String, (u32, u64)> = HashMap::new();
+    let mut album_stats: HashMap<String, (u32, u64)> = HashMap::new();
     let mut hourly_heatmap = vec![0u32; 24];
     let days = (((period_end_ms - period_start_ms).max(0) as f64 / 86_400_000.0).ceil() as usize)
         .clamp(1, 366);
@@ -282,6 +283,15 @@ pub fn wrapped_stats(
                 let a = artist_stats.entry(artist.clone()).or_default();
                 a.0 += 1;
                 a.1 += event.ms_played;
+            }
+            if let Some(album) = track
+                .album
+                .as_deref()
+                .filter(|album| !album.trim().is_empty())
+            {
+                let entry = album_stats.entry(album.trim().to_string()).or_default();
+                entry.0 += 1;
+                entry.1 += event.ms_played;
             }
         }
         let hour = hour_utc_from_ms(event.started_at_ms);
@@ -303,6 +313,7 @@ pub fn wrapped_stats(
             .unwrap_or_else(|| id.to_string())
     });
     let top_artists = top_items(artist_stats, |a| a.to_string());
+    let top_albums = top_items(album_stats, |a| a.to_string());
     WrappedStats {
         period_start_ms,
         period_end_ms,
@@ -310,6 +321,7 @@ pub fn wrapped_stats(
         play_count,
         top_tracks,
         top_artists,
+        top_albums,
         hourly_heatmap,
         daily_counts,
     }
@@ -891,8 +903,10 @@ mod tests {
 
     #[test]
     fn wrapped_stats_aggregates_top_tracks_artists_and_heatmap() {
-        let a = track("a", "Song A", "Artist A");
-        let b = track("b", "Song B", "Artist B");
+        let mut a = track("a", "Song A", "Artist A");
+        a.album = Some("Album One".into());
+        let mut b = track("b", "Song B", "Artist B");
+        b.album = Some("Album Two".into());
         let events = vec![
             event("a", 3_600_000, 200_000, true, false),
             event("a", 3_700_000, 190_000, true, false),
@@ -904,6 +918,8 @@ mod tests {
         assert_eq!(stats.top_tracks[0].key, "a");
         assert_eq!(stats.top_tracks[0].play_count, 2);
         assert_eq!(stats.top_artists[0].key, "Artist A");
+        assert_eq!(stats.top_albums[0].key, "Album One");
+        assert_eq!(stats.top_albums[0].play_count, 2);
         assert_eq!(stats.hourly_heatmap[1], 2);
         assert_eq!(stats.daily_counts[1], 1);
     }

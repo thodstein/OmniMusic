@@ -46,12 +46,16 @@ class MigrationScriptTest {
         val m2 = splitSqlStatements(migration("0002_sprints_2_7.sql"))
         val m3 = splitSqlStatements(migration("0003_sprint_extensions.sql"))
         val m4 = splitSqlStatements(migration("0004_0_2_trackers_podcasts.sql"))
+        val m5 = splitSqlStatements(migration("0005_0_3_podcast_state.sql"))
         assertTrue(m1.size > 20)
         assertTrue(m2.size > 20)
         assertTrue(m3.isNotEmpty())
         assertTrue(m4.any { it.contains("CREATE TABLE IF NOT EXISTS podcast_subscriptions") })
         assertTrue(m4.any { it.contains("idx_offline_queue_action") })
         assertFalse(m4.any { it.contains("audio_url") || it.contains("stream_url") })
+        assertTrue(m5.any { it.contains("CREATE TABLE IF NOT EXISTS podcast_episode_state") })
+        assertTrue(m5.any { it.contains("downloaded_path") })
+        assertFalse(m5.any { it.contains("audio_url") || it.contains("stream_url") })
         assertTrue(m1.any { it.startsWith("CREATE TRIGGER IF NOT EXISTS tracks_ai") })
         assertTrue(m1.any { it.contains("CREATE VIRTUAL TABLE IF NOT EXISTS tracks_fts") })
         assertTrue(m2.any { it.contains("CREATE TABLE IF NOT EXISTS downloads") })
@@ -79,6 +83,7 @@ class MigrationScriptTest {
             "0002_sprints_2_7.sql",
             "0003_sprint_extensions.sql",
             "0004_0_2_trackers_podcasts.sql",
+            "0005_0_3_podcast_state.sql",
         )) {
             val repo = migration(name).replace("\r\n", "\n")
             val asset = File(assetDir, name).readText(Charsets.UTF_8).replace("\r\n", "\n")

@@ -20,10 +20,10 @@ pub use bandcamp::BandcampSource;
 pub use bridges::{parse_bridge_availability, OpenSubsonicSource};
 pub use local_fs::{is_audio_path, scan_directory};
 pub use playlist_import::{
-    export_csv, export_json, export_m3u, export_playlist, parse_deep_link, parse_import_input,
-    DeepLink,
+    export_csv, export_json, export_m3u, export_playlist, export_radio_m3u, parse_deep_link,
+    parse_import_input, DeepLink,
 };
-pub use podcasts::{parse_podcast_feed, PodcastClient};
+pub use podcasts::{export_opml, parse_opml, parse_podcast_feed, PodcastClient};
 pub use relay::{parse_relay_endpoints, LosslessRelaySource, RelayEndpoint};
 pub use soundcloud::SoundCloudSource;
 pub use sponsorblock::SponsorBlockClient;

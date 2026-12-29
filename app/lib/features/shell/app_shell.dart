@@ -20,6 +20,7 @@ import '../player/car_mode_page.dart';
 import '../player/player_controller.dart';
 import '../radio/radio_page.dart';
 import '../radio/radio_tools_controller.dart';
+import '../trackers/tracker_controller.dart';
 import '../search/search_page.dart';
 import '../sync/sync_controller.dart';
 import '../vpn/vpn_controller.dart';
@@ -116,6 +117,14 @@ class _AppShellState extends ConsumerState<AppShell> {
         await ref.read(radioToolsControllerProvider.notifier).refresh();
       } catch (error) {
         debugPrint('OmniMusic: startup refresh failed: $error');
+      }
+      if (!mounted) return;
+      try {
+        final trackers = ref.read(trackerControllerProvider.notifier);
+        await trackers.refreshStatus();
+        unawaited(trackers.flushQueue());
+      } catch (error) {
+        debugPrint('OmniMusic: tracker queue refresh failed: $error');
       }
       if (!mounted) return;
       _runStartupIntents();
@@ -318,6 +327,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                   if (value == 'downloads') context.push('/downloads');
                   if (value == 'clips') context.push('/clips');
                   if (value == 'podcasts') context.push('/podcasts');
+                  if (value == 'playlists') context.push('/playlists');
                   if (value == 'tools') context.push('/tools');
                   if (value == 'qr') context.push('/qr');
                   if (value == 'radio') context.push('/radio-tools');
@@ -368,6 +378,15 @@ class _AppShellState extends ConsumerState<AppShell> {
                       contentPadding: EdgeInsets.zero,
                       leading: Icon(Icons.podcasts_rounded),
                       title: Text('Подкасты и аудиокниги'),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'playlists',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.queue_music_rounded),
+                      title: Text('Плейлисты и экспорт'),
                     ),
                   ),
                   PopupMenuItem(
@@ -620,6 +639,12 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
       '/podcasts',
       'Подкасты и аудиокниги',
       Icons.podcasts_rounded,
+    ),
+    _PaletteAction(
+      _PaletteKind.route,
+      '/playlists',
+      'Плейлисты и экспорт',
+      Icons.queue_music_rounded,
     ),
     _PaletteAction(
       _PaletteKind.route,

@@ -592,6 +592,50 @@ abstract class CoreBridge {
     required String format,
   }) => rust.playlistExport(name: name, tracks: tracks, format: format);
 
+  // ---- 0.3.0: scrobble rules/batch, podcast cache/OPML, radio M3U -------------------------
+  Future<String> scrobbleCleanMetadata({
+    required String artist,
+    required String title,
+    required String rulesJson,
+  }) => rust.scrobbleCleanMetadata(
+    artist: artist,
+    title: title,
+    rulesJson: rulesJson,
+  );
+
+  Future<int> listenbrainzSubmitBatch({
+    required String token,
+    required String listensJson,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.listenbrainzSubmitBatch(
+    token: token,
+    listensJson: listensJson,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  Future<BigInt> podcastDownloadEpisode({
+    required String audioUrl,
+    required String destPath,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.podcastDownloadEpisode(
+    audioUrl: audioUrl,
+    destPath: destPath,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  String podcastExportOpml({required List<rust.PodcastShow> shows}) =>
+      rust.podcastExportOpml(shows: shows);
+
+  List<rust.PodcastShow> podcastParseOpml({required String xml}) =>
+      rust.podcastParseOpml(xml: xml);
+
+  String radioExportM3U({required List<rust.RadioStation> stations}) =>
+      rust.radioExportM3U(stations: stations);
+
   // ---- Sprint 6: chords / health / sync / backup / LAN ---------------------------------------
   rust.ChordSheet chordsParse({
     required String input,

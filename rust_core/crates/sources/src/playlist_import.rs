@@ -1,7 +1,7 @@
 //! All-service playlist importer: M3U/M3U8, CSV, JSON, plain "Artist - Title" text and deep-link
 //! parsers for Spotify, Yandex Music, VK, Zvuk, Apple Music, YouTube Music, SoundCloud, Deezer.
 
-use core_models::{CanonicalTrack, ImportEntry, ImportParseResult};
+use core_models::{CanonicalTrack, ImportEntry, ImportParseResult, RadioStation};
 use serde_json::Value;
 
 /// Exports a playlist to M3U8, JSON or CSV (safe for re-import; never embeds stream URLs).
@@ -106,6 +106,25 @@ fn csv_cell(value: &str) -> String {
 
 fn single_line(value: &str) -> String {
     value.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Exports saved radio stations as M3U (radio stream URLs are the documented exception).
+pub fn export_radio_m3u(stations: &[RadioStation]) -> String {
+    let mut out = String::from("#EXTM3U\n");
+    for station in stations {
+        let name = single_line(&station.name);
+        out.push_str(&format!(
+            "#EXTINF:-1,{}{}\n{}\n",
+            name,
+            if station.country_code.is_empty() || station.country_code == "XX" {
+                String::new()
+            } else {
+                format!(" [{}]", single_line(&station.country_code))
+            },
+            station.stream_url.trim()
+        ));
+    }
+    out
 }
 
 /// Auto-detects the playlist format and parses entries.
@@ -771,5 +790,25 @@ mod tests {
     fn unknown_export_format_is_rejected() {
         let err = export_playlist("x", &export_fixture(), "xspf").unwrap_err();
         assert!(err.contains("unsupported"));
+    }
+
+    #[test]
+    fn exports_radio_stations_m3u() {
+        let stations = vec![RadioStation {
+            id: "s1".into(),
+            name: "Radio  One".into(),
+            stream_url: "https://radio.example.org/stream.mp3".into(),
+            homepage: None,
+            favicon_url: None,
+            country_code: "RU".into(),
+            tags: vec![],
+            codec: "MP3".into(),
+            bitrate_kbps: 128,
+            region_route: core_models::RegionRoute::Auto,
+            is_custom: false,
+        }];
+        let m3u = export_radio_m3u(&stations);
+        assert!(m3u.starts_with("#EXTM3U\n"));
+        assert!(m3u.contains("#EXTINF:-1,Radio One [RU]\nhttps://radio.example.org/stream.mp3\n"));
     }
 }

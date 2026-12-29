@@ -323,6 +323,26 @@ class TrackerController extends Notifier<TrackerState> {
     }
   }
 
+  Future<(String, String)> _cleanMetadata(String artist, String title) async {
+    final rules = ref.read(appSettingsProvider).scrobbleRulesJson.trim();
+    if (rules.isEmpty) return (artist, title);
+    try {
+      final raw = await _bridge.scrobbleCleanMetadata(
+        artist: artist,
+        title: title,
+        rulesJson: rules,
+      );
+      final decoded = (jsonDecode(raw) as Map).cast<String, dynamic>();
+      return (
+        (decoded['artist'] as String?) ?? artist,
+        (decoded['title'] as String?) ?? title,
+      );
+    } catch (_) {
+      // Invalid rules must never block scrobbling; fall back to raw metadata.
+      return (artist, title);
+    }
+  }
+
   /// Sends `now playing` to configured providers (best-effort, never queued).
   Future<void> onTrackStarted({
     required String kind,
@@ -335,7 +355,9 @@ class TrackerController extends Notifier<TrackerState> {
     if (!settings.scrobbleEnabled || !isScrobbleableKind(kind)) return;
     if (title.trim().isEmpty || artists.isEmpty) return;
     if (durationMs > 0 && durationMs <= 30000) return;
-    final artist = artists.join(', ');
+    final cleaned = await _cleanMetadata(artists.join(', '), title);
+    final artist = cleaned.$1;
+    final cleanTitle = cleaned.$2;
     final store = ref.read(secretStoreProvider);
     final (mode, proxyPort) = _route();
     if (settings.lastfmEnabled) {
@@ -349,7 +371,7 @@ class TrackerController extends Notifier<TrackerState> {
             apiSecret: secret,
             sessionKey: session,
             artist: artist,
-            title: title,
+            title: cleanTitle,
             album: album,
             durationMs: BigInt.from(durationMs),
             mode: mode,
@@ -367,7 +389,7 @@ class TrackerController extends Notifier<TrackerState> {
           await _bridge.listenbrainzPlayingNow(
             token: token,
             artist: artist,
-            title: title,
+            title: cleanTitle,
             album: album,
             durationMs: BigInt.from(durationMs),
             mode: mode,
@@ -401,7 +423,9 @@ class TrackerController extends Notifier<TrackerState> {
     )) {
       return;
     }
-    final artist = artists.join(', ');
+    final cleaned = await _cleanMetadata(artists.join(', '), title);
+    final artist = cleaned.$1;
+    final cleanTitle = cleaned.$2;
     final timestamp = (startedAtMs ~/ 1000).clamp(0, 4000000000);
     final store = ref.read(secretStoreProvider);
     final (mode, proxyPort) = _route();
@@ -418,7 +442,7 @@ class TrackerController extends Notifier<TrackerState> {
             apiSecret: secret,
             sessionKey: session,
             artist: artist,
-            title: title,
+            title: cleanTitle,
             album: album,
             timestamp: timestamp,
             durationMs: BigInt.from(durationMs),
@@ -428,7 +452,7 @@ class TrackerController extends Notifier<TrackerState> {
         } catch (_) {
           await _enqueue(kScrobbleLastfmAction, {
             'artist': artist,
-            'title': title,
+            'title': cleanTitle,
             'album': album,
             'timestamp': timestamp,
             'duration_ms': durationMs,
@@ -444,7 +468,7 @@ class TrackerController extends Notifier<TrackerState> {
           await _bridge.listenbrainzScrobble(
             token: token,
             artist: artist,
-            title: title,
+            title: cleanTitle,
             album: album,
             timestamp: timestamp,
             durationMs: BigInt.from(durationMs),
@@ -454,7 +478,7 @@ class TrackerController extends Notifier<TrackerState> {
         } catch (_) {
           await _enqueue(kScrobbleListenbrainzAction, {
             'artist': artist,
-            'title': title,
+            'title': cleanTitle,
             'album': album,
             'timestamp': timestamp,
             'duration_ms': durationMs,
@@ -472,10 +496,19 @@ class TrackerController extends Notifier<TrackerState> {
     }
   }
 
-  /// Flushes pending offline scrobble actions with exponential backoff on failure.
+  static int _retryDelayMs(int attempts) =>
+      ((60 * (1 << attempts.clamp(0, 5))).clamp(30, 1800)) * 1000;
+
+  static String _shortError(Object error) {
+    final text = '$error';
+    return text.length <= 300 ? text : text.substring(0, 300);
+  }
+
+  /// Flushes pending offline scrobble actions; ListenBrainz listens are sent as one `import`
+  /// batch, Last.fm entries individually, with exponential backoff on failure.
   Future<void> flushQueue() async {
     final db = ref.read(appDatabaseProvider);
-    final rows = await db.pendingOfflineActions(limit: 50);
+    final rows = await db.pendingOfflineActions(limit: 100);
     if (rows.isEmpty) {
       state = state.copyWith(
         pendingCount: 0,
@@ -488,6 +521,8 @@ class TrackerController extends Notifier<TrackerState> {
     final (mode, proxyPort) = _route();
     var sent = 0;
     var failed = 0;
+    final lbRows = <({int id, Map<String, dynamic> payload, int attempts})>[];
+
     for (final row in rows) {
       final id = row['id'] as int;
       final action = row['action_type'] as String;
@@ -501,61 +536,88 @@ class TrackerController extends Notifier<TrackerState> {
         failed++;
         continue;
       }
+      if (action == kScrobbleListenbrainzAction) {
+        lbRows.add((id: id, payload: payload, attempts: attempts));
+        continue;
+      }
+      if (action != kScrobbleLastfmAction) {
+        // Not a scrobble action: leave it for a future worker.
+        continue;
+      }
       final artist = payload['artist'] as String? ?? '';
       final title = payload['title'] as String? ?? '';
       final album = payload['album'] as String?;
       final timestamp = (payload['timestamp'] as num?)?.toInt() ?? 0;
       final durationMs = (payload['duration_ms'] as num?)?.toInt() ?? 0;
       try {
-        if (action == kScrobbleLastfmAction) {
-          final apiKey = await store.read(TrackerSecretKeys.lastfmApiKey);
-          final secret = await store.read(TrackerSecretKeys.lastfmApiSecret);
-          final session = await store.read(TrackerSecretKeys.lastfmSessionKey);
-          if (apiKey == null || secret == null || session == null) {
-            throw StateError('Last.fm не настроен');
-          }
-          await _bridge.lastfmScrobble(
-            apiKey: apiKey,
-            apiSecret: secret,
-            sessionKey: session,
-            artist: artist,
-            title: title,
-            album: album,
-            timestamp: timestamp,
-            durationMs: BigInt.from(durationMs),
-            mode: mode,
-            socksPort: proxyPort,
-          );
-        } else if (action == kScrobbleListenbrainzAction) {
-          final token = await store.read(TrackerSecretKeys.listenbrainzToken);
-          if (token == null) throw StateError('ListenBrainz не настроен');
-          await _bridge.listenbrainzScrobble(
-            token: token,
-            artist: artist,
-            title: title,
-            album: album,
-            timestamp: timestamp,
-            durationMs: BigInt.from(durationMs),
-            mode: mode,
-            socksPort: proxyPort,
-          );
-        } else {
-          // Not a scrobble action: leave it for a future worker.
-          continue;
+        final apiKey = await store.read(TrackerSecretKeys.lastfmApiKey);
+        final secret = await store.read(TrackerSecretKeys.lastfmApiSecret);
+        final session = await store.read(TrackerSecretKeys.lastfmSessionKey);
+        if (apiKey == null || secret == null || session == null) {
+          throw StateError('Last.fm не настроен');
         }
+        await _bridge.lastfmScrobble(
+          apiKey: apiKey,
+          apiSecret: secret,
+          sessionKey: session,
+          artist: artist,
+          title: title,
+          album: album,
+          timestamp: timestamp,
+          durationMs: BigInt.from(durationMs),
+          mode: mode,
+          socksPort: proxyPort,
+        );
         await db.markOfflineAction(id, status: 'done');
         sent++;
       } catch (error) {
-        final delaySec = (60 * (1 << attempts.clamp(0, 5))).clamp(30, 1800);
         await db.markOfflineAction(
           id,
           status: 'pending',
-          error: '$error'.substring(0, '$error'.length.clamp(0, 300)),
-          retryDelayMs: delaySec * 1000,
+          error: _shortError(error),
+          retryDelayMs: _retryDelayMs(attempts),
         );
         failed++;
       }
     }
+
+    if (lbRows.isNotEmpty) {
+      final token = await store.read(TrackerSecretKeys.listenbrainzToken);
+      try {
+        if (token == null) throw StateError('ListenBrainz не настроен');
+        final listensJson = jsonEncode([
+          for (final row in lbRows)
+            {
+              'artist': row.payload['artist'] as String? ?? '',
+              'title': row.payload['title'] as String? ?? '',
+              'album': row.payload['album'] as String?,
+              'timestamp': (row.payload['timestamp'] as num?)?.toInt() ?? 0,
+              'duration_ms': (row.payload['duration_ms'] as num?)?.toInt() ?? 0,
+            },
+        ]);
+        final count = await _bridge.listenbrainzSubmitBatch(
+          token: token,
+          listensJson: listensJson,
+          mode: mode,
+          socksPort: proxyPort,
+        );
+        for (final row in lbRows) {
+          await db.markOfflineAction(row.id, status: 'done');
+        }
+        sent += count;
+      } catch (error) {
+        for (final row in lbRows) {
+          await db.markOfflineAction(
+            row.id,
+            status: 'pending',
+            error: _shortError(error),
+            retryDelayMs: _retryDelayMs(row.attempts),
+          );
+        }
+        failed += lbRows.length;
+      }
+    }
+
     final pending = await db.offlineQueueCount();
     state = state.copyWith(
       busy: false,
@@ -564,6 +626,79 @@ class TrackerController extends Notifier<TrackerState> {
           ? 'Отправлено: $sent${failed > 0 ? ', ошибок: $failed' : ''}'
           : 'Не удалось отправить: $failed',
       error: sent == 0 && failed > 0 ? 'Офлайн-очередь: $failed ошибок' : null,
+    );
+  }
+
+  /// Exports pending scrobble queue entries as JSON (no secrets).
+  Future<String> exportQueueJson() async {
+    final rows = await ref
+        .read(appDatabaseProvider)
+        .pendingOfflineActions(limit: 500);
+    return jsonEncode([
+      for (final row in rows)
+        {
+          'action_type': row['action_type'],
+          'payload_json': row['payload_json'],
+          'attempts': row['attempts'],
+        },
+    ]);
+  }
+
+  /// Imports pending scrobble queue entries produced by [exportQueueJson].
+  Future<int> importQueueJson(String jsonText) async {
+    final decoded = jsonDecode(jsonText);
+    if (decoded is! List) throw const FormatException('ожидается JSON-массив');
+    final db = ref.read(appDatabaseProvider);
+    var imported = 0;
+    for (final item in decoded) {
+      if (item is! Map) continue;
+      final action = item['action_type'] as String? ?? '';
+      if (action != kScrobbleLastfmAction &&
+          action != kScrobbleListenbrainzAction) {
+        continue;
+      }
+      final payload = item['payload_json'];
+      final payloadText = payload is String ? payload : jsonEncode(payload);
+      final parsed = jsonDecode(payloadText);
+      if (parsed is! Map) continue;
+      await db.enqueueUniqueOfflineAction(action, payloadText);
+      imported++;
+    }
+    await refreshStatus();
+    state = state.copyWith(info: 'Импортировано в очередь: $imported');
+    return imported;
+  }
+
+  /// Exports non-secret tracker switches and metadata rules.
+  String exportConfigJson() {
+    final settings = ref.read(appSettingsProvider);
+    return jsonEncode({
+      'schema_version': 1,
+      'scrobble_enabled': settings.scrobbleEnabled,
+      'lastfm_enabled': settings.lastfmEnabled,
+      'listenbrainz_enabled': settings.listenbrainzEnabled,
+      'rules_json': settings.scrobbleRulesJson,
+    });
+  }
+
+  /// Imports non-secret tracker switches and metadata rules (credentials stay in secure storage).
+  Future<void> importConfigJson(String jsonText) async {
+    final decoded = jsonDecode(jsonText);
+    if (decoded is! Map) throw const FormatException('ожидается JSON-объект');
+    final current = ref.read(appSettingsProvider);
+    final next = current.copyWith(
+      scrobbleEnabled: decoded['scrobble_enabled'] != false,
+      lastfmEnabled: decoded['lastfm_enabled'] == true,
+      listenbrainzEnabled: decoded['listenbrainz_enabled'] == true,
+      scrobbleRulesJson:
+          decoded['rules_json'] as String? ?? current.scrobbleRulesJson,
+    );
+    await ref.read(appSettingsProvider.notifier).update(next);
+    state = state.copyWith(
+      scrobbleEnabled: next.scrobbleEnabled,
+      lastfmEnabled: next.lastfmEnabled,
+      listenbrainzEnabled: next.listenbrainzEnabled,
+      info: 'Настройки трекеров импортированы',
     );
   }
 

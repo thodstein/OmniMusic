@@ -1,4 +1,7 @@
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
 
 import '../../core/core_bridge.dart';
 import '../../core/database/app_database_repo.dart';
@@ -12,6 +15,7 @@ class PodcastsState {
     this.results = const [],
     this.subscriptions = const [],
     this.feed,
+    this.episodeStates = const {},
     this.busy = false,
     this.error,
     this.info,
@@ -20,6 +24,7 @@ class PodcastsState {
   final List<rust.PodcastShow> results;
   final List<Map<String, Object?>> subscriptions;
   final rust.PodcastFeed? feed;
+  final Map<String, Map<String, Object?>> episodeStates;
   final bool busy;
   final String? error;
   final String? info;
@@ -29,6 +34,7 @@ class PodcastsState {
     List<Map<String, Object?>>? subscriptions,
     rust.PodcastFeed? feed,
     bool clearFeed = false,
+    Map<String, Map<String, Object?>>? episodeStates,
     bool? busy,
     String? error,
     String? info,
@@ -37,6 +43,7 @@ class PodcastsState {
     results: results ?? this.results,
     subscriptions: subscriptions ?? this.subscriptions,
     feed: clearFeed ? null : (feed ?? this.feed),
+    episodeStates: episodeStates ?? this.episodeStates,
     busy: busy ?? this.busy,
     error: clearMessages ? null : (error ?? this.error),
     info: clearMessages ? null : (info ?? this.info),
@@ -105,9 +112,11 @@ class PodcastsController extends Notifier<PodcastsState> {
       );
       final db = ref.read(appDatabaseProvider);
       await db.touchPodcastSubscription(feedUrl);
+      final episodeStates = await db.podcastEpisodeStates(feedUrl);
       state = state.copyWith(
         busy: false,
         feed: showFeed ? feed : state.feed,
+        episodeStates: episodeStates,
         info: 'Эпизодов: ${feed.episodes.length}',
       );
     } catch (error) {
@@ -157,17 +166,114 @@ class PodcastsController extends Notifier<PodcastsState> {
       state.subscriptions.any((row) => row['feed_url'] == feedUrl);
 
   Future<void> playEpisode(rust.PodcastEpisode episode) async {
+    final downloaded =
+        state.episodeStates[episode.id]?['downloaded_path'] as String?;
+    final audioUrl =
+        downloaded != null &&
+            downloaded.isNotEmpty &&
+            File(downloaded).existsSync()
+        ? Uri.file(downloaded).toString()
+        : episode.audioUrl;
     await ref
         .read(playerControllerProvider.notifier)
         .playPodcastEpisode(
           id: episode.id,
           title: episode.title,
           showTitle: episode.showTitle,
-          audioUrl: episode.audioUrl,
+          audioUrl: audioUrl,
           artworkUrl: episode.artworkUrl,
           durationMs: episode.durationMs.toInt(),
         );
     state = state.copyWith(info: 'Воспроизведение: ${episode.title}');
+  }
+
+  /// Exports current subscriptions as OPML 2.0.
+  String exportOpml() {
+    final shows = <rust.PodcastShow>[
+      for (final row in state.subscriptions)
+        rust.PodcastShow(
+          id: 'feed:${row['feed_url']}',
+          title: '${row['title'] ?? 'Podcast'}',
+          author: '${row['author'] ?? ''}',
+          feedUrl: '${row['feed_url']}',
+          artworkUrl: row['artwork_url'] as String?,
+          description: '${row['description'] ?? ''}',
+          episodeCount: 0,
+        ),
+    ];
+    return _bridge.podcastExportOpml(shows: shows);
+  }
+
+  /// Parses OPML and saves outlines as subscriptions; returns imported count.
+  Future<int> importOpml(String xml) async {
+    final shows = _bridge.podcastParseOpml(xml: xml);
+    final db = ref.read(appDatabaseProvider);
+    for (final show in shows) {
+      await db.savePodcastSubscription(
+        feedUrl: show.feedUrl,
+        title: show.title,
+        author: show.author,
+        artworkUrl: show.artworkUrl,
+        description: show.description,
+      );
+    }
+    await loadSubscriptions();
+    state = state.copyWith(info: 'Импортировано подписок: ${shows.length}');
+    return shows.length;
+  }
+
+  /// Downloads an episode enclosure into app storage and remembers its local path.
+  Future<String?> downloadEpisode(
+    String feedUrl,
+    rust.PodcastEpisode episode,
+  ) async {
+    state = state.copyWith(busy: true, clearMessages: true);
+    try {
+      final root = ref.read(storageRootProvider);
+      final safeId = episode.id.replaceAll(RegExp(r'[^\w.-]'), '_');
+      final path = p.join(root, 'podcasts', '$safeId.mp3');
+      final (mode, proxyPort) = _route();
+      final written = await _bridge.podcastDownloadEpisode(
+        audioUrl: episode.audioUrl,
+        destPath: path,
+        mode: mode,
+        socksPort: proxyPort,
+      );
+      final db = ref.read(appDatabaseProvider);
+      await db.savePodcastEpisodeState(
+        feedUrl: feedUrl,
+        episodeId: episode.id,
+        downloadedPath: path,
+      );
+      final states = await db.podcastEpisodeStates(feedUrl);
+      state = state.copyWith(
+        busy: false,
+        episodeStates: states,
+        info:
+            'Скачано: ${episode.title} (${(written.toInt() / 1024).round()} КБ)',
+      );
+      return path;
+    } catch (error) {
+      state = state.copyWith(busy: false, error: 'Скачивание эпизода: $error');
+      return null;
+    }
+  }
+
+  /// Marks an episode as listened/unlistened.
+  Future<void> setEpisodePlayed(
+    String feedUrl,
+    String episodeId,
+    bool played,
+  ) async {
+    final db = ref.read(appDatabaseProvider);
+    await db.savePodcastEpisodeState(
+      feedUrl: feedUrl,
+      episodeId: episodeId,
+      played: played,
+      positionMs: played ? 0 : null,
+    );
+    final states = await db.podcastEpisodeStates(feedUrl);
+    state = state.copyWith(episodeStates: states);
   }
 }
 

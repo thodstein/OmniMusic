@@ -18,7 +18,7 @@ part 'app_database.g.dart';
 
 /// Latest shared migration version understood by this build.
 /// Keep in sync with `shared/db_migrations/NNNN_*.sql` (verified by `cargo xtask db-migration-test`).
-const int kLatestSchemaVersion = 4;
+const int kLatestSchemaVersion = 5;
 
 /// A migration loaded from bundled assets or from disk in tests.
 class SqlMigration {

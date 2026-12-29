@@ -22,46 +22,65 @@ class OmniTheme {
   static Color accentAltFor(String preset) => _presets[preset]?.$2 ?? accentAlt;
 
   /// Dark theme; [amoled] uses pure `#000000` background (default) or Material dark surfaces.
-  static ThemeData dark({String accentPreset = 'violet', bool amoled = true}) {
-    final primary = accentFor(accentPreset);
-    final secondary = accentAltFor(accentPreset);
-    final scheme =
-        ColorScheme.fromSeed(
-          seedColor: primary,
-          brightness: Brightness.dark,
-        ).copyWith(
-          surface: panel,
-          surfaceContainerLowest: amoled
-              ? amoledBlack
-              : const Color(0xFF0B0F17),
-          surfaceContainerLow: const Color(0xFF0F1522),
-          surfaceContainer: const Color(0xFF121A2A),
-          surfaceContainerHigh: const Color(0xFF172033),
-          primary: primary,
-          secondary: secondary,
-        );
+  /// [seedOverride] (artwork palette) replaces the preset seed color when provided.
+  static ThemeData dark({
+    String accentPreset = 'violet',
+    bool amoled = true,
+    Color? seedOverride,
+    bool compactDensity = false,
+    bool animationsEnabled = true,
+  }) {
+    final primary = seedOverride ?? accentFor(accentPreset);
+    final seeded = ColorScheme.fromSeed(
+      seedColor: primary,
+      brightness: Brightness.dark,
+    );
+    final secondary = seedOverride != null
+        ? seeded.tertiary
+        : accentAltFor(accentPreset);
+    final scheme = seeded.copyWith(
+      surface: panel,
+      surfaceContainerLowest: amoled ? amoledBlack : const Color(0xFF0B0F17),
+      surfaceContainerLow: const Color(0xFF0F1522),
+      surfaceContainer: const Color(0xFF121A2A),
+      surfaceContainerHigh: const Color(0xFF172033),
+      primary: primary,
+      secondary: secondary,
+    );
     final background = amoled ? amoledBlack : const Color(0xFF0B0F17);
     return _baseTheme(
       scheme: scheme,
       background: background,
       primary: primary,
       isDark: true,
+      compactDensity: compactDensity,
+      animationsEnabled: animationsEnabled,
     );
   }
 
   /// Light Material 3 theme using the same accent preset.
-  static ThemeData light({String accentPreset = 'violet'}) {
-    final primary = accentFor(accentPreset);
-    final secondary = accentAltFor(accentPreset);
-    final scheme = ColorScheme.fromSeed(
+  static ThemeData light({
+    String accentPreset = 'violet',
+    Color? seedOverride,
+    bool compactDensity = false,
+    bool animationsEnabled = true,
+  }) {
+    final primary = seedOverride ?? accentFor(accentPreset);
+    final seeded = ColorScheme.fromSeed(
       seedColor: primary,
       brightness: Brightness.light,
-    ).copyWith(primary: primary, secondary: secondary);
+    );
+    final secondary = seedOverride != null
+        ? seeded.tertiary
+        : accentAltFor(accentPreset);
+    final scheme = seeded.copyWith(primary: primary, secondary: secondary);
     return _baseTheme(
       scheme: scheme,
       background: scheme.surface,
       primary: primary,
       isDark: false,
+      compactDensity: compactDensity,
+      animationsEnabled: animationsEnabled,
     );
   }
 
@@ -70,6 +89,8 @@ class OmniTheme {
     required Color background,
     required Color primary,
     required bool isDark,
+    required bool compactDensity,
+    required bool animationsEnabled,
   }) {
     final borderColor = isDark
         ? Colors.white.withValues(alpha: 0.06)
@@ -80,6 +101,12 @@ class OmniTheme {
       colorScheme: scheme,
       scaffoldBackgroundColor: background,
       canvasColor: background,
+      visualDensity: compactDensity
+          ? VisualDensity.compact
+          : VisualDensity.standard,
+      splashFactory: animationsEnabled
+          ? InkSparkle.splashFactory
+          : NoSplash.splashFactory,
       appBarTheme: AppBarTheme(
         backgroundColor: background,
         surfaceTintColor: Colors.transparent,

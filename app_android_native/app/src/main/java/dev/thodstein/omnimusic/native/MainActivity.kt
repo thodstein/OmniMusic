@@ -4,6 +4,7 @@ package dev.thodstein.omnimusic.native
 
 import android.Manifest
 import android.content.ComponentName
+import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -17,6 +18,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,6 +56,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -115,30 +118,89 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private val OmniAmoledColors =
-    darkColorScheme(
-        primary = Color(0xFF5EEAD4),
-        onPrimary = Color(0xFF00201B),
-        primaryContainer = Color(0xFF0F3D36),
-        onPrimaryContainer = Color(0xFFB8F5EA),
-        secondary = Color(0xFFA5B4FC),
-        onSecondary = Color(0xFF141B4D),
-        tertiary = Color(0xFFF0ABFC),
-        background = Color.Black,
-        onBackground = Color(0xFFE6EDF3),
-        surface = Color(0xFF0B0F17),
-        onSurface = Color(0xFFE6EDF3),
-        surfaceVariant = Color(0xFF131A26),
-        onSurfaceVariant = Color(0xFFAAB4C3),
-        outline = Color(0xFF2A3342),
-        error = Color(0xFFF87171),
-        onError = Color(0xFF2A0505),
-    )
+internal data class NativeThemePrefs(
+    val mode: String = "amoled",
+    val accent: String = "cyan",
+)
+
+internal object NativeThemeState {
+    private const val PREFS = "omnimusic_native_theme"
+    private var initialized = false
+    var current by mutableStateOf(NativeThemePrefs())
+
+    fun ensure(context: Context) {
+        if (initialized) return
+        initialized = true
+        val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        current =
+            NativeThemePrefs(
+                mode = prefs.getString("mode", "amoled") ?: "amoled",
+                accent = prefs.getString("accent", "cyan") ?: "cyan",
+            )
+    }
+
+    fun update(
+        context: Context,
+        value: NativeThemePrefs,
+    ) {
+        current = value
+        context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putString("mode", value.mode)
+            .putString("accent", value.accent)
+            .apply()
+    }
+}
+
+internal fun nativeAccentColor(name: String): Color =
+    when (name) {
+        "violet" -> Color(0xFF7C5CFF)
+        "amber" -> Color(0xFFFFB020)
+        "rose" -> Color(0xFFFF5C8A)
+        "emerald" -> Color(0xFF10B981)
+        "cyan" -> Color(0xFF5EEAD4)
+        else -> Color(0xFF5EEAD4)
+    }
 
 @Composable
 private fun OmniMusicTheme(content: @Composable () -> Unit) {
+    val context = LocalContext.current
+    NativeThemeState.ensure(context)
+    val prefs = NativeThemeState.current
+    val systemDark = isSystemInDarkTheme()
+    val dark =
+        when (prefs.mode) {
+            "light" -> false
+            "system" -> systemDark
+            else -> true
+        }
+    val accent = nativeAccentColor(prefs.accent)
+    val scheme =
+        if (dark) {
+            darkColorScheme(
+                primary = accent,
+                onPrimary = Color(0xFF00201B),
+                primaryContainer = Color(0xFF0F3D36),
+                onPrimaryContainer = Color(0xFFB8F5EA),
+                secondary = Color(0xFFA5B4FC),
+                onSecondary = Color(0xFF141B4D),
+                tertiary = Color(0xFFF0ABFC),
+                background = if (prefs.mode == "amoled") Color.Black else Color(0xFF0B0F17),
+                onBackground = Color(0xFFE6EDF3),
+                surface = Color(0xFF0B0F17),
+                onSurface = Color(0xFFE6EDF3),
+                surfaceVariant = Color(0xFF131A26),
+                onSurfaceVariant = Color(0xFFAAB4C3),
+                outline = Color(0xFF2A3342),
+                error = Color(0xFFF87171),
+                onError = Color(0xFF2A0505),
+            )
+        } else {
+            lightColorScheme(primary = accent, secondary = Color(0xFF4F46E5))
+        }
     MaterialTheme(
-        colorScheme = OmniAmoledColors,
+        colorScheme = scheme,
         content = content,
     )
 }
@@ -1570,6 +1632,9 @@ private fun ToolsTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item(key = "tools-theme") {
+            ThemeSettingsSection()
+        }
         item(key = "tools-trackers") {
             TrackerSettingsSection(core = core, onMessage = onMessage)
         }

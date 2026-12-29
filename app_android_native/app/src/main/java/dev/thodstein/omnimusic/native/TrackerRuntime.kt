@@ -43,12 +43,14 @@ internal data class TrackerPrefs(
     val scrobbleEnabled: Boolean = true,
     val lastfmEnabled: Boolean = false,
     val listenbrainzEnabled: Boolean = false,
+    val rulesJson: String = "",
 ) {
     companion object {
         private const val PREFS = "omnimusic_tracker_prefs"
         private const val KEY_SCROBBLE = "scrobble_enabled"
         private const val KEY_LASTFM = "lastfm_enabled"
         private const val KEY_LISTENBRAINZ = "listenbrainz_enabled"
+        private const val KEY_RULES = "scrobble_rules_json"
 
         fun prefs(context: Context): SharedPreferences =
             context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -59,6 +61,7 @@ internal data class TrackerPrefs(
                 scrobbleEnabled = p.getBoolean(KEY_SCROBBLE, true),
                 lastfmEnabled = p.getBoolean(KEY_LASTFM, false),
                 listenbrainzEnabled = p.getBoolean(KEY_LISTENBRAINZ, false),
+                rulesJson = p.getString(KEY_RULES, "") ?: "",
             )
         }
 
@@ -71,6 +74,7 @@ internal data class TrackerPrefs(
                 .putBoolean(KEY_SCROBBLE, value.scrobbleEnabled)
                 .putBoolean(KEY_LASTFM, value.lastfmEnabled)
                 .putBoolean(KEY_LISTENBRAINZ, value.listenbrainzEnabled)
+                .putString(KEY_RULES, value.rulesJson)
                 .apply()
         }
     }
@@ -143,11 +147,25 @@ internal class NativeScrobbleTracker(
         }
     }
 
+    private suspend fun cleanMetadata(
+        prefs: TrackerPrefs,
+        artist: String,
+        title: String,
+    ): Pair<String, String> {
+        if (prefs.rulesJson.isBlank()) return artist to title
+        return runCatching {
+            val raw = core.scrobbleCleanMetadata(artist, title, prefs.rulesJson).getOrThrow()
+            val obj = JSONObject(raw)
+            obj.optString("artist", artist) to obj.optString("title", title)
+        }.getOrDefault(artist to title)
+    }
+
     fun flushQueue() {
         if (!flushing.compareAndSet(false, true)) return
         scope.launch(Dispatchers.IO) {
             try {
-                val rows = db.pendingOfflineActions(50)
+                val rows = db.pendingOfflineActions(100)
+                val listenbrainzRows = ArrayList<JSONObject>()
                 for (row in rows) {
                     val id = row.optLong("id")
                     val action = row.optString("action_type")
@@ -157,41 +175,26 @@ internal class NativeScrobbleTracker(
                         db.markOfflineAction(id, "failed", "bad payload", 0L)
                         continue
                     }
+                    if (action == "scrobble.listenbrainz") {
+                        listenbrainzRows.add(
+                            JSONObject(payload.toString()).put("__id", id).put("__attempts", attempts),
+                        )
+                        continue
+                    }
+                    if (action != "scrobble.lastfm") continue
                     val artist = payload.optString("artist")
                     val title = payload.optString("title")
                     val album = payload.optString("album").ifBlank { null }
                     val timestamp = payload.optLong("timestamp")
                     val durationMs = payload.optLong("duration_ms").coerceAtLeast(0L).toULong()
+                    val apiKey = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_API_KEY)
+                    val secret = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_API_SECRET)
+                    val session = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_SESSION_KEY)
                     val result =
-                        when (action) {
-                            "scrobble.lastfm" -> {
-                                val apiKey = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_API_KEY)
-                                val secret = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_API_SECRET)
-                                val session = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_SESSION_KEY)
-                                if (apiKey.isNullOrBlank() || secret.isNullOrBlank() || session.isNullOrBlank()) {
-                                    Result.failure(OmniCoreException("Last.fm не настроен"))
-                                } else {
-                                    core.lastfmScrobble(
-                                        apiKey,
-                                        secret,
-                                        session,
-                                        artist,
-                                        title,
-                                        album,
-                                        timestamp,
-                                        durationMs,
-                                    )
-                                }
-                            }
-                            "scrobble.listenbrainz" -> {
-                                val token = SecureSecretStore.get(appContext, TrackerSecrets.LISTENBRAINZ_TOKEN)
-                                if (token.isNullOrBlank()) {
-                                    Result.failure(OmniCoreException("ListenBrainz не настроен"))
-                                } else {
-                                    core.listenbrainzScrobble(token, artist, title, album, timestamp, durationMs)
-                                }
-                            }
-                            else -> continue
+                        if (apiKey.isNullOrBlank() || secret.isNullOrBlank() || session.isNullOrBlank()) {
+                            Result.failure(OmniCoreException("Last.fm не настроен"))
+                        } else {
+                            core.lastfmScrobble(apiKey, secret, session, artist, title, album, timestamp, durationMs)
                         }
                     if (result.isSuccess) {
                         db.markOfflineAction(id, "done", null, 0L)
@@ -202,6 +205,40 @@ internal class NativeScrobbleTracker(
                             result.exceptionOrNull()?.message?.take(300),
                             System.currentTimeMillis() + ScrobblePolicy.retryDelayMs(attempts),
                         )
+                    }
+                }
+                if (listenbrainzRows.isNotEmpty()) {
+                    val token = SecureSecretStore.get(appContext, TrackerSecrets.LISTENBRAINZ_TOKEN)
+                    val payloadArray = org.json.JSONArray()
+                    for (entry in listenbrainzRows) {
+                        payloadArray.put(
+                            JSONObject()
+                                .put("artist", entry.optString("artist"))
+                                .put("title", entry.optString("title"))
+                                .put("album", entry.optString("album").ifBlank { null })
+                                .put("timestamp", entry.optLong("timestamp"))
+                                .put("duration_ms", entry.optLong("duration_ms")),
+                        )
+                    }
+                    val batch =
+                        if (token.isNullOrBlank()) {
+                            Result.failure(OmniCoreException("ListenBrainz не настроен"))
+                        } else {
+                            core.listenbrainzSubmitBatchJson(token, payloadArray.toString())
+                        }
+                    for (entry in listenbrainzRows) {
+                        val id = entry.optLong("__id")
+                        val attempts = entry.optInt("__attempts", 0)
+                        if (batch.isSuccess) {
+                            db.markOfflineAction(id, "done", null, 0L)
+                        } else {
+                            db.markOfflineAction(
+                                id,
+                                "pending",
+                                batch.exceptionOrNull()?.message?.take(300),
+                                System.currentTimeMillis() + ScrobblePolicy.retryDelayMs(attempts),
+                            )
+                        }
                     }
                 }
             } finally {
@@ -245,18 +282,31 @@ internal class NativeScrobbleTracker(
         lastAlbum = album
         lastDurationMs = durationMs
         scope.launch(Dispatchers.IO) {
+            val (cleanArtist, cleanTitle) = cleanMetadata(prefs, artist, title)
             if (prefs.lastfmEnabled) {
-                val apiKey = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_API_KEY) ?: return@launch
-                val secret = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_API_SECRET) ?: return@launch
-                val session = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_SESSION_KEY) ?: return@launch
-                runCatching {
-                    core.lastfmNowPlaying(apiKey, secret, session, artist, title, album, durationMs.toULong())
+                val apiKey = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_API_KEY)
+                val secret = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_API_SECRET)
+                val session = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_SESSION_KEY)
+                if (!apiKey.isNullOrBlank() && !secret.isNullOrBlank() && !session.isNullOrBlank()) {
+                    runCatching {
+                        core.lastfmNowPlaying(
+                            apiKey,
+                            secret,
+                            session,
+                            cleanArtist,
+                            cleanTitle,
+                            album,
+                            durationMs.toULong(),
+                        )
+                    }
                 }
             }
             if (prefs.listenbrainzEnabled) {
-                val token = SecureSecretStore.get(appContext, TrackerSecrets.LISTENBRAINZ_TOKEN) ?: return@launch
-                runCatching {
-                    core.listenbrainzPlayingNow(token, artist, title, album, durationMs.toULong())
+                val token = SecureSecretStore.get(appContext, TrackerSecrets.LISTENBRAINZ_TOKEN)
+                if (!token.isNullOrBlank()) {
+                    runCatching {
+                        core.listenbrainzPlayingNow(token, cleanArtist, cleanTitle, album, durationMs.toULong())
+                    }
                 }
             }
         }
@@ -292,6 +342,7 @@ internal class NativeScrobbleTracker(
         val timestamp = (startedAtMs / 1000L).coerceAtLeast(0L)
         val playedSnapshot = playedMs
         scope.launch(Dispatchers.IO) {
+            val (cleanArtist, cleanTitle) = cleanMetadata(prefs, artist, title)
             if (prefs.lastfmEnabled) {
                 val apiKey = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_API_KEY)
                 val secret = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_API_SECRET)
@@ -302,8 +353,8 @@ internal class NativeScrobbleTracker(
                             apiKey,
                             secret,
                             session,
-                            artist,
-                            title,
+                            cleanArtist,
+                            cleanTitle,
                             album,
                             timestamp,
                             durationMs.toULong(),
@@ -312,8 +363,8 @@ internal class NativeScrobbleTracker(
                         db.enqueueOfflineAction(
                             "scrobble.lastfm",
                             JSONObject()
-                                .put("artist", artist)
-                                .put("title", title)
+                                .put("artist", cleanArtist)
+                                .put("title", cleanTitle)
                                 .put("album", album ?: JSONObject.NULL)
                                 .put("timestamp", timestamp)
                                 .put("duration_ms", durationMs)
@@ -326,13 +377,21 @@ internal class NativeScrobbleTracker(
             if (prefs.listenbrainzEnabled) {
                 val token = SecureSecretStore.get(appContext, TrackerSecrets.LISTENBRAINZ_TOKEN)
                 if (!token.isNullOrBlank()) {
-                    val result = core.listenbrainzScrobble(token, artist, title, album, timestamp, durationMs.toULong())
+                    val result =
+                        core.listenbrainzScrobble(
+                            token,
+                            cleanArtist,
+                            cleanTitle,
+                            album,
+                            timestamp,
+                            durationMs.toULong(),
+                        )
                     if (result.isFailure) {
                         db.enqueueOfflineAction(
                             "scrobble.listenbrainz",
                             JSONObject()
-                                .put("artist", artist)
-                                .put("title", title)
+                                .put("artist", cleanArtist)
+                                .put("title", cleanTitle)
                                 .put("album", album ?: JSONObject.NULL)
                                 .put("timestamp", timestamp)
                                 .put("duration_ms", durationMs)

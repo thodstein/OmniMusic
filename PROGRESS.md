@@ -53,3 +53,23 @@ round-trip и сохранением в `<storage>/exports`, темы AMOLED/Dar
 Material 3, маршрутизация `last.fm`/`audioscrobbler.com`/`listenbrainz.org` через in-app proxy.
 Тесты: Rust `sources` 46 + `trackers` 7, Flutter 42 (`release_0_2_test.dart` 6), native JVM 24
 (`ScrobblePolicyTest` 5), `cargo xtask check-all` 19/19 PASS. Релиз `0.2.0` (tag `v0.2.0`).
+
+## 0.3.0 — /max, продолжение (2026-12-30)
+
+Повторный проход /max по плану `docs/MAX_PLAN.md` §4 + новые открытые аналоги (Pano Scrobbler,
+Metrolist, Namida, SimpMusic, OuterTune, MusicPod):
+
+- Last.fm/ListenBrainz: batch-импорт очереди LB, regex-правила очистки метаданных (Flutter +
+  native), экспорт/импорт очереди и настроек, «Люблю» и похожие треки в UI, фоновый flush.
+- Подкасты: OPML импорт/экспорт, скачивание эпизодов через NetworkClient, миграция `0005`
+  (`podcast_episode_state`), отметка «прослушано», локальное воспроизведение скачанного.
+- Плейлисты: страница `/playlists` с созданием/удалением/reorder/удалением треков, экспорт
+  M3U8/JSON/CSV, сохранение очереди, экспорт избранного и радио в M3U, «Добавить в плейлист»
+  из плеера.
+- Wrapped 2.0: `top_albums`, периоды 7/30/365/всё, часовая heatmap и активность по дням.
+- Оформление: палитра из обложки, плотность, анимации, фон плеера; native темы
+  (AMOLED/Dark/Light/System + 5 акцентов) без GMS.
+- Тесты: `trackers` 10, `sources` 50, Flutter 48 (`release_0_3_test.dart` 6), native JVM 24;
+  `cargo xtask check-all` 19/19 PASS, `db-migration-test` 5 миграций/0 issues. Релиз `0.3.0`
+  (tag `v0.3.0`). Внешние ограничения: устройство/DHU/AVRCP, `ffmpeg`/`fpcalc`/AcoustID key,
+  бенчмарки 10k, пользовательские ключи Last.fm, упрощённый native OPML/плейлисты.

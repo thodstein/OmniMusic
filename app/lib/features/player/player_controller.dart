@@ -7,6 +7,7 @@ import 'package:audio_service/audio_service.dart' show MediaItem;
 
 import '../../audio/audio_engine.dart';
 import '../../core/app_settings.dart';
+import '../../core/artwork_palette.dart';
 import '../../core/core_bridge.dart';
 import '../../core/database/app_database_repo.dart';
 import '../../core/platform_services.dart';
@@ -620,6 +621,10 @@ class PlayerController extends Notifier<PlayerState> {
         }
       }
       if (bytes == null || bytes.isEmpty) return url;
+      if (ref.read(appSettingsProvider).paletteFromArtwork) {
+        final palette = ref.read(artworkPaletteProvider.notifier);
+        unawaited(palette.setFromBytes(bytes));
+      }
       final ext = bytes.length > 4 && bytes[0] == 0x89 ? 'png' : 'jpg';
       final id = '${url.hashCode.abs()}.$ext';
       final cached = await _platform.cacheArtwork(bytes: bytes, id: id);
@@ -746,6 +751,32 @@ class PlayerController extends Notifier<PlayerState> {
           duration: item.duration,
         );
     }
+  }
+
+  /// Persists the current queue tracks and creates a playlist from them (returns playlist id).
+  Future<String?> saveQueueAsPlaylist(String name) async {
+    final tracks = <rust.CanonicalTrack>[];
+    final ids = <String>[];
+    final seen = <String>{};
+    for (final item in state.queue) {
+      final track = item.track;
+      if (track == null) continue;
+      if (!seen.add(track.id)) continue;
+      tracks.add(track);
+      ids.add(track.id);
+    }
+    if (tracks.isEmpty) return null;
+    final db = ref.read(appDatabaseProvider);
+    await db.upsertTracks(tracks);
+    final playlistName = name.trim().isEmpty ? 'Очередь' : name.trim();
+    final id = await db.createPlaylist(
+      name: playlistName,
+      description: 'Сохранено из очереди: ${tracks.length} трек(ов)',
+    );
+    for (final trackId in ids) {
+      await db.addTrackToPlaylist(id, trackId);
+    }
+    return id;
   }
 
   /// Plays a transient podcast episode enclosure (URL is never persisted to SQLite).

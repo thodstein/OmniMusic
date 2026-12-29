@@ -229,6 +229,55 @@ Future<List<PodcastShow>> podcastSearch({
   socksPort: socksPort,
 );
 
+/// Applies user regex rules to scrobbling metadata and returns `{"artist","title"}` JSON.
+Future<String> scrobbleCleanMetadata({
+  required String artist,
+  required String title,
+  required String rulesJson,
+}) => RustLib.instance.api.crateApiScrobbleCleanMetadata(
+  artist: artist,
+  title: title,
+  rulesJson: rulesJson,
+);
+
+/// Submits a batch of listens to ListenBrainz (`listen_type=import`); returns count.
+Future<int> listenbrainzSubmitBatch({
+  required String token,
+  required String listensJson,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiListenbrainzSubmitBatch(
+  token: token,
+  listensJson: listensJson,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Downloads a podcast episode enclosure to `dest_path` using the active route.
+Future<BigInt> podcastDownloadEpisode({
+  required String audioUrl,
+  required String destPath,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiPodcastDownloadEpisode(
+  audioUrl: audioUrl,
+  destPath: destPath,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Exports podcasts as OPML 2.0.
+String podcastExportOpml({required List<PodcastShow> shows}) =>
+    RustLib.instance.api.crateApiPodcastExportOpml(shows: shows);
+
+/// Parses OPML outlines into podcast subscriptions.
+List<PodcastShow> podcastParseOpml({required String xml}) =>
+    RustLib.instance.api.crateApiPodcastParseOpml(xml: xml);
+
+/// Exports radio stations as M3U (radio stream URLs are the documented exception).
+String radioExportM3U({required List<RadioStation> stations}) =>
+    RustLib.instance.api.crateApiRadioExportM3U(stations: stations);
+
 /// Fetches and parses an RSS/Atom podcast feed (episode enclosure URLs are transient).
 Future<PodcastFeed> podcastFetchFeed({
   required String feedUrl,
@@ -3125,6 +3174,7 @@ class WrappedStats {
   final int playCount;
   final List<WrappedItem> topTracks;
   final List<WrappedItem> topArtists;
+  final List<WrappedItem> topAlbums;
   final Uint32List hourlyHeatmap;
   final Uint32List dailyCounts;
 
@@ -3135,6 +3185,7 @@ class WrappedStats {
     required this.playCount,
     required this.topTracks,
     required this.topArtists,
+    required this.topAlbums,
     required this.hourlyHeatmap,
     required this.dailyCounts,
   });
@@ -3147,6 +3198,7 @@ class WrappedStats {
       playCount.hashCode ^
       topTracks.hashCode ^
       topArtists.hashCode ^
+      topAlbums.hashCode ^
       hourlyHeatmap.hashCode ^
       dailyCounts.hashCode;
 
@@ -3161,6 +3213,7 @@ class WrappedStats {
           playCount == other.playCount &&
           topTracks == other.topTracks &&
           topArtists == other.topArtists &&
+          topAlbums == other.topAlbums &&
           hourlyHeatmap == other.hourlyHeatmap &&
           dailyCounts == other.dailyCounts;
 }

@@ -758,6 +758,7 @@ pub struct WrappedStats {
     pub play_count: u32,
     pub top_tracks: Vec<WrappedItem>,
     pub top_artists: Vec<WrappedItem>,
+    pub top_albums: Vec<WrappedItem>,
     pub hourly_heatmap: Vec<u32>,
     pub daily_counts: Vec<u32>,
 }

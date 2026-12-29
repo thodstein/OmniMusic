@@ -791,6 +791,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_listenbrainz_scrobble(
     ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_listenbrainz_submit_batch_json(
+    ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_listenbrainz_validate_token(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lyrics_parse_lrc_json(
@@ -803,13 +805,21 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_playlist_export(
     ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_podcast_download_episode(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_podcast_export_opml(
+    ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_podcast_fetch_feed_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_podcast_parse_opml_json(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_podcast_search_json(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_qr_decode_gray(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_qr_encode_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_radio_export_m3u(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_radio_fpcalc_json(
     ): Int
@@ -834,6 +844,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_ringtone_waveform(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_scan_local_library(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_scrobble_clean_metadata(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_search_catalog(
     ): Int
@@ -984,6 +996,8 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_listenbrainz_scrobble(`ptr`: Long,`token`: RustBuffer.ByValue,`artist`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`album`: RustBuffer.ByValue,`timestamp`: Long,`durationMs`: Long,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_listenbrainz_submit_batch_json(`ptr`: Long,`token`: RustBuffer.ByValue,`listensJson`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Int
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_listenbrainz_validate_token(`ptr`: Long,`token`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lyrics_parse_lrc_json(`ptr`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -996,13 +1010,21 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_playlist_export(`ptr`: Long,`name`: RustBuffer.ByValue,`tracksJson`: RustBuffer.ByValue,`format`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_podcast_download_episode(`ptr`: Long,`audioUrl`: RustBuffer.ByValue,`destPath`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Long
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_podcast_export_opml(`ptr`: Long,`showsJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_podcast_fetch_feed_json(`ptr`: Long,`feedUrl`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_podcast_parse_opml_json(`ptr`: Long,`xml`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_podcast_search_json(`ptr`: Long,`query`: RustBuffer.ByValue,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_qr_decode_gray(`ptr`: Long,`gray`: RustBuffer.ByValue,`width`: Int,`height`: Int,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_qr_encode_json(`ptr`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_radio_export_m3u(`ptr`: Long,`stationsJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_radio_fpcalc_json(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1027,6 +1049,8 @@ internal object UniffiLib {
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_ringtone_waveform(`ptr`: Long,`path`: RustBuffer.ByValue,`points`: Int,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_scan_local_library(`ptr`: Long,`root`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_scrobble_clean_metadata(`ptr`: Long,`artist`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`rulesJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_search_catalog(`ptr`: Long,`query`: RustBuffer.ByValue,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1296,6 +1320,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_listenbrainz_scrobble() and 0xFFFF) != 60650) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_listenbrainz_submit_batch_json() and 0xFFFF) != 5465) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_listenbrainz_validate_token() and 0xFFFF) != 49871) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1314,7 +1341,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_playlist_export() and 0xFFFF) != 6238) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_podcast_download_episode() and 0xFFFF) != 36930) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_podcast_export_opml() and 0xFFFF) != 31641) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_podcast_fetch_feed_json() and 0xFFFF) != 64649) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_podcast_parse_opml_json() and 0xFFFF) != 65065) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_podcast_search_json() and 0xFFFF) != 50254) {
@@ -1324,6 +1360,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_qr_encode_json() and 0xFFFF) != 26415) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_radio_export_m3u() and 0xFFFF) != 8628) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_radio_fpcalc_json() and 0xFFFF) != 23095) {
@@ -1360,6 +1399,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_scan_local_library() and 0xFFFF) != 55372) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_scrobble_clean_metadata() and 0xFFFF) != 43184) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_search_catalog() and 0xFFFF) != 51153) {
@@ -2063,6 +2105,11 @@ public interface NativeCoreInterface {
     
     fun `listenbrainzScrobble`(`token`: kotlin.String, `artist`: kotlin.String, `title`: kotlin.String, `album`: kotlin.String?, `timestamp`: kotlin.Long, `durationMs`: kotlin.ULong, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
     
+    /**
+     * Submits pending ListenBrainz listens (`listen_type=import`), returns count.
+     */
+    fun `listenbrainzSubmitBatchJson`(`token`: kotlin.String, `listensJson`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.UInt
+    
     fun `listenbrainzValidateToken`(`token`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
     
     /**
@@ -2085,9 +2132,24 @@ public interface NativeCoreInterface {
     fun `playlistExport`(`name`: kotlin.String, `tracksJson`: kotlin.String, `format`: kotlin.String): kotlin.String
     
     /**
+     * Downloads a podcast episode enclosure to `dest_path`, returns bytes written.
+     */
+    fun `podcastDownloadEpisode`(`audioUrl`: kotlin.String, `destPath`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.ULong
+    
+    /**
+     * Exports podcast shows JSON (`Vec<PodcastShow>`) as OPML.
+     */
+    fun `podcastExportOpml`(`showsJson`: kotlin.String): kotlin.String
+    
+    /**
      * Podcast feed JSON (`PodcastFeed`; episode enclosure URLs are transient).
      */
     fun `podcastFetchFeedJson`(`feedUrl`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Parses OPML into `Vec<PodcastShow>` JSON.
+     */
+    fun `podcastParseOpmlJson`(`xml`: kotlin.String): kotlin.String
     
     /**
      * Podcast search JSON (`Vec<PodcastShow>`).
@@ -2097,6 +2159,11 @@ public interface NativeCoreInterface {
     fun `qrDecodeGray`(`gray`: kotlin.ByteArray, `width`: kotlin.UInt, `height`: kotlin.UInt): kotlin.String
     
     fun `qrEncodeJson`(`text`: kotlin.String): kotlin.String
+    
+    /**
+     * Exports radio stations JSON (`Vec<RadioStation>`) as M3U.
+     */
+    fun `radioExportM3u`(`stationsJson`: kotlin.String): kotlin.String
     
     fun `radioFpcalcJson`(`path`: kotlin.String): kotlin.String
     
@@ -2143,6 +2210,11 @@ public interface NativeCoreInterface {
     fun `ringtoneWaveform`(`path`: kotlin.String, `points`: kotlin.UInt): List<kotlin.Float>
     
     fun `scanLocalLibrary`(`root`: kotlin.String): NativeScanReport
+    
+    /**
+     * Applies scrobbling metadata regex rules, returning `{"artist","title"}` JSON.
+     */
+    fun `scrobbleCleanMetadata`(`artist`: kotlin.String, `title`: kotlin.String, `rulesJson`: kotlin.String): kotlin.String
     
     /**
      * Aggregated keyless catalog search (Deezer + iTunes + MusicBrainz + YTM).
@@ -2900,6 +2972,27 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
     
 
     
+    /**
+     * Submits pending ListenBrainz listens (`listen_type=import`), returns count.
+     */
+    @Throws(BridgeException::class)override fun `listenbrainzSubmitBatchJson`(`token`: kotlin.String, `listensJson`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.UInt {
+            return FfiConverterUInt.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_listenbrainz_submit_batch_json(
+        it,
+        
+        FfiConverterString.lower(`token`),
+        FfiConverterString.lower(`listensJson`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(BridgeException::class)override fun `listenbrainzValidateToken`(`token`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
             return FfiConverterString.lift(
     callWithHandle {
@@ -3017,6 +3110,45 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
 
     
     /**
+     * Downloads a podcast episode enclosure to `dest_path`, returns bytes written.
+     */
+    @Throws(BridgeException::class)override fun `podcastDownloadEpisode`(`audioUrl`: kotlin.String, `destPath`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.ULong {
+            return FfiConverterULong.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_podcast_download_episode(
+        it,
+        
+        FfiConverterString.lower(`audioUrl`),
+        FfiConverterString.lower(`destPath`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Exports podcast shows JSON (`Vec<PodcastShow>`) as OPML.
+     */
+    @Throws(BridgeException::class)override fun `podcastExportOpml`(`showsJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_podcast_export_opml(
+        it,
+        
+        FfiConverterString.lower(`showsJson`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Podcast feed JSON (`PodcastFeed`; episode enclosure URLs are transient).
      */
     @Throws(BridgeException::class)override fun `podcastFetchFeedJson`(`feedUrl`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
@@ -3029,6 +3161,24 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
         FfiConverterString.lower(`feedUrl`),
         FfiConverterString.lower(`mode`),
         FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Parses OPML into `Vec<PodcastShow>` JSON.
+     */
+    @Throws(BridgeException::class)override fun `podcastParseOpmlJson`(`xml`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_podcast_parse_opml_json(
+        it,
+        
+        FfiConverterString.lower(`xml`),_status)
 }
     }
     )
@@ -3082,6 +3232,24 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
         it,
         
         FfiConverterString.lower(`text`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Exports radio stations JSON (`Vec<RadioStation>`) as M3U.
+     */
+    @Throws(BridgeException::class)override fun `radioExportM3u`(`stationsJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_radio_export_m3u(
+        it,
+        
+        FfiConverterString.lower(`stationsJson`),_status)
 }
     }
     )
@@ -3310,6 +3478,26 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
         it,
         
         FfiConverterString.lower(`root`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Applies scrobbling metadata regex rules, returning `{"artist","title"}` JSON.
+     */
+    @Throws(BridgeException::class)override fun `scrobbleCleanMetadata`(`artist`: kotlin.String, `title`: kotlin.String, `rulesJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_scrobble_clean_metadata(
+        it,
+        
+        FfiConverterString.lower(`artist`),
+        FfiConverterString.lower(`title`),
+        FfiConverterString.lower(`rulesJson`),_status)
 }
     }
     )

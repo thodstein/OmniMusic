@@ -719,6 +719,7 @@ class FakeCoreBridge extends CoreBridge {
               totalMs: BigInt.from(240000),
             ),
           ],
+          topAlbums: const [],
           hourlyHeatmap: Uint32List(24),
           dailyCounts: Uint32List(7),
         );

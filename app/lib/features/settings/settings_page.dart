@@ -32,6 +32,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   final _lastfmUser = TextEditingController();
   final _lastfmPassword = TextEditingController();
   final _listenbrainzToken = TextEditingController();
+  final _trackerRules = TextEditingController();
 
   rust.UpdateCheck? _check;
   rust.UpdateDownload? _download;
@@ -53,6 +54,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         if (key != null) _acoustidKey.text = key;
         final settings = ref.read(appSettingsProvider);
         _sleepFade.text = '${settings.sleepFadeSeconds}';
+        _trackerRules.text = settings.scrobbleRulesJson;
         final store = ref.read(secretStoreProvider);
         final lastfmKey = await store.read(TrackerSecretKeys.lastfmApiKey);
         final lastfmSecret = await store.read(
@@ -83,6 +85,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _lastfmUser.dispose();
     _lastfmPassword.dispose();
     _listenbrainzToken.dispose();
+    _trackerRules.dispose();
     super.dispose();
   }
 
@@ -111,6 +114,74 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _showQueueExport(TrackerController controller) async {
+    final text = await controller.exportQueueJson();
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Очередь скробблинга (JSON)'),
+        content: SizedBox(
+          width: 520,
+          child: SingleChildScrollView(
+            child: SelectableText(
+              text.isEmpty ? '[]' : text,
+              style: const TextStyle(fontSize: 11.5, fontFamily: 'monospace'),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Закрыть'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _showQueueImport(TrackerController controller) async {
+    final input = TextEditingController();
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Импорт очереди скробблинга'),
+        content: SizedBox(
+          width: 520,
+          child: TextField(
+            key: const ValueKey('settings-queue-import-field'),
+            controller: input,
+            maxLines: 6,
+            decoration: const InputDecoration(
+              hintText:
+                  '[{"action_type":"scrobble.lastfm","payload_json":"{...}"}]',
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            key: const ValueKey('settings-queue-import-confirm'),
+            onPressed: () async {
+              try {
+                await controller.importQueueJson(input.text.trim());
+                if (dialogContext.mounted) Navigator.of(dialogContext).pop();
+              } catch (error) {
+                if (!mounted) return;
+                setState(() => _error = 'Импорт очереди: $error');
+              }
+            },
+            child: const Text('Импортировать'),
+          ),
+        ],
+      ),
+    );
+    input.dispose();
   }
 
   Future<void> _checkUpdate() async {
@@ -658,6 +729,52 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           ),
                       ],
                     ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        FilterChip(
+                          key: const ValueKey('settings-palette-artwork'),
+                          label: const Text('Палитра из обложки'),
+                          selected: settings.paletteFromArtwork,
+                          onSelected: (value) =>
+                              controller.setPaletteFromArtwork(value),
+                        ),
+                        FilterChip(
+                          key: const ValueKey('settings-compact-density'),
+                          label: const Text('Компактная плотность'),
+                          selected: settings.compactDensity,
+                          onSelected: (value) =>
+                              controller.setCompactDensity(value),
+                        ),
+                        FilterChip(
+                          key: const ValueKey('settings-animations'),
+                          label: const Text('Анимации'),
+                          selected: settings.animationsEnabled,
+                          onSelected: (value) =>
+                              controller.setAnimationsEnabled(value),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        for (final style in const [
+                          ('gradient', 'Фон плеера: градиент'),
+                          ('plain', 'Фон плеера: простой'),
+                        ])
+                          ChoiceChip(
+                            key: ValueKey('settings-player-bg-${style.$1}'),
+                            label: Text(style.$2),
+                            selected: settings.playerBackground == style.$1,
+                            onSelected: (_) =>
+                                controller.setPlayerBackground(style.$1),
+                          ),
+                      ],
+                    ),
                   ],
                 ),
               );
@@ -812,6 +929,41 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               ? controller.disconnectListenbrainz
                               : null,
                           child: const Text('Отключить'),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 24),
+                    TextField(
+                      key: const ValueKey('settings-scrobble-rules'),
+                      controller: _trackerRules,
+                      maxLines: 2,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        labelText: 'Правила метаданных (JSON regex)',
+                        hintText: '[{"field":"title","pattern":"\\\\s*\\\\(Remastered\\\\)","replacement":""}]',
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        OutlinedButton(
+                          key: const ValueKey('settings-scrobble-rules-save'),
+                          onPressed: () => ref
+                              .read(appSettingsProvider.notifier)
+                              .setScrobbleRules(_trackerRules.text),
+                          child: const Text('Сохранить правила'),
+                        ),
+                        OutlinedButton(
+                          key: const ValueKey('settings-tracker-export'),
+                          onPressed: () => _showQueueExport(controller),
+                          child: const Text('Экспорт очереди'),
+                        ),
+                        OutlinedButton(
+                          key: const ValueKey('settings-tracker-import'),
+                          onPressed: () => _showQueueImport(controller),
+                          child: const Text('Импорт очереди'),
                         ),
                       ],
                     ),

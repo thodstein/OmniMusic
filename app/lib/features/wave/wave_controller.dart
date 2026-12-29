@@ -25,6 +25,7 @@ class WaveState {
     this.bans = const [],
     this.history = const [],
     this.wrapped,
+    this.wrappedDays = 30,
     this.radar = const [],
     this.trackedArtists = const [],
     this.playlists = const [],
@@ -42,6 +43,7 @@ class WaveState {
   final List<String> bans;
   final List<rust.PlaybackHistoryEvent> history;
   final rust.WrappedStats? wrapped;
+  final int wrappedDays;
   final List<Map<String, Object?>> radar;
   final List<String> trackedArtists;
   final List<DbPlaylist> playlists;
@@ -60,6 +62,7 @@ class WaveState {
     List<String>? bans,
     List<rust.PlaybackHistoryEvent>? history,
     rust.WrappedStats? wrapped,
+    int? wrappedDays,
     List<Map<String, Object?>>? radar,
     List<String>? trackedArtists,
     List<DbPlaylist>? playlists,
@@ -76,6 +79,7 @@ class WaveState {
     bans: bans ?? this.bans,
     history: history ?? this.history,
     wrapped: wrapped ?? this.wrapped,
+    wrappedDays: wrappedDays ?? this.wrappedDays,
     radar: radar ?? this.radar,
     trackedArtists: trackedArtists ?? this.trackedArtists,
     playlists: playlists ?? this.playlists,
@@ -227,14 +231,14 @@ class WaveController extends Notifier<WaveState> {
     try {
       await refresh();
       final now = DateTime.now().millisecondsSinceEpoch;
-      final start = now - days * 86400000;
+      final start = days <= 0 ? 0 : now - days * 86400000;
       final stats = _bridge.wrappedStats(
         events: state.history,
         tracks: state.candidates,
         periodStartMs: start,
         periodEndMs: now,
       );
-      state = state.copyWith(wrapped: stats, error: null);
+      state = state.copyWith(wrapped: stats, wrappedDays: days, error: null);
     } catch (error) {
       state = state.copyWith(error: 'Wrapped: $error');
     }

@@ -1113,6 +1113,70 @@ internal class OmniDatabase private constructor(
         }
     }
 
+    fun podcastEpisodeStates(feedUrl: String): Map<String, JSONObject> =
+        synchronized(lock) {
+            val out = LinkedHashMap<String, JSONObject>()
+            helper.readableDatabase
+                .rawQuery(
+                    "SELECT episode_id, position_ms, played, downloaded_path FROM podcast_episode_state " +
+                        "WHERE feed_url = ?",
+                    arrayOf(feedUrl),
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val id = cursor.getString(0)
+                        out[id] =
+                            JSONObject().apply {
+                                put("episode_id", id)
+                                put("position_ms", cursor.getLong(1))
+                                put("played", cursor.getInt(2) == 1)
+                                put("downloaded_path", if (cursor.isNull(3)) null else cursor.getString(3))
+                            }
+                    }
+                }
+            out
+        }
+
+    fun savePodcastEpisodeState(
+        feedUrl: String,
+        episodeId: String,
+        positionMs: Long? = null,
+        played: Boolean? = null,
+        downloadedPath: String? = null,
+    ) {
+        synchronized(lock) {
+            var oldPosition = 0L
+            var oldPlayed = false
+            var oldDownloaded: String? = null
+            helper.readableDatabase
+                .rawQuery(
+                    "SELECT position_ms, played, downloaded_path FROM podcast_episode_state " +
+                        "WHERE feed_url = ? AND episode_id = ?",
+                    arrayOf(feedUrl, episodeId),
+                ).use { cursor ->
+                    if (cursor.moveToFirst()) {
+                        oldPosition = cursor.getLong(0)
+                        oldPlayed = cursor.getInt(1) == 1
+                        oldDownloaded = if (cursor.isNull(2)) null else cursor.getString(2)
+                    }
+                }
+            val values =
+                ContentValues().apply {
+                    put("feed_url", feedUrl)
+                    put("episode_id", episodeId)
+                    put("position_ms", (positionMs ?: oldPosition).coerceAtLeast(0L))
+                    put("played", if (played ?: oldPlayed) 1 else 0)
+                    put("downloaded_path", downloadedPath ?: oldDownloaded)
+                    put("updated_at_ms", System.currentTimeMillis())
+                }
+            helper.writableDatabase.insertWithOnConflict(
+                "podcast_episode_state",
+                null,
+                values,
+                SQLiteDatabase.CONFLICT_REPLACE,
+            )
+        }
+    }
+
     fun enqueueOfflineAction(
         actionType: String,
         payloadJson: String,

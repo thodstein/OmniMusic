@@ -30,10 +30,11 @@ use network::{EndpointsConfig, NetworkClient, SplitRouter};
 use plugin_traits::MusicSource;
 use radio_engine::{route_mode_for_station, RadioEngine};
 use resolver::CascadeResolver;
+use serde_json::Value;
 use sources::{
-    export_playlist, parse_deep_link, parse_import_input, scan_directory, BandcampSource,
-    LosslessRelaySource, OpenSubsonicSource, PodcastClient, SoundCloudSource, YoutubeVideoFallback,
-    YtmSource,
+    export_opml, export_playlist, export_radio_m3u, parse_deep_link, parse_import_input,
+    parse_opml, scan_directory, BandcampSource, LosslessRelaySource, OpenSubsonicSource,
+    PodcastClient, SoundCloudSource, YoutubeVideoFallback, YtmSource,
 };
 use sync_engine as sync_core;
 use trackers::{LastFmClient, ListenBrainzClient, ScrobbleTrack};
@@ -423,6 +424,7 @@ pub struct _WrappedStats {
     pub play_count: u32,
     pub top_tracks: Vec<WrappedItem>,
     pub top_artists: Vec<WrappedItem>,
+    pub top_albums: Vec<WrappedItem>,
     pub hourly_heatmap: Vec<u32>,
     pub daily_counts: Vec<u32>,
 }
@@ -1110,6 +1112,91 @@ pub async fn podcast_search(
         .search(&query, limit)
         .await
         .map_err(|e| e.to_string())
+}
+
+/// Applies user regex rules to scrobbling metadata and returns `{"artist","title"}` JSON.
+pub fn scrobble_clean_metadata(
+    artist: String,
+    title: String,
+    rules_json: String,
+) -> Result<String, String> {
+    let cleaned = trackers::clean_scrobble_metadata(&artist, &title, &rules_json)
+        .map_err(|e| e.to_string())?;
+    serde_json::to_string(&cleaned).map_err(|e| e.to_string())
+}
+
+/// Submits a batch of listens to ListenBrainz (`listen_type=import`); returns count.
+pub async fn listenbrainz_submit_batch(
+    token: String,
+    listens_json: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<u32, String> {
+    let items: Vec<Value> =
+        serde_json::from_str(&listens_json).map_err(|e| format!("listens JSON: {e}"))?;
+    let mut entries: Vec<(ScrobbleTrack, i64)> = Vec::new();
+    for item in items {
+        let artist = item
+            .get("artist")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "listen entry is missing artist".to_string())?;
+        let title = item
+            .get("title")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "listen entry is missing title".to_string())?;
+        let album = item
+            .get("album")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
+        let timestamp = item.get("timestamp").and_then(Value::as_i64).unwrap_or(0);
+        let duration_ms = item.get("duration_ms").and_then(Value::as_u64).unwrap_or(0);
+        entries.push((
+            ScrobbleTrack::new(artist, title)
+                .with_album(album)
+                .with_duration_ms(Some(duration_ms)),
+            timestamp,
+        ));
+    }
+    let count = entries.len() as u32;
+    let client = network_client(mode, socks_port)?;
+    ListenBrainzClient::new(client, token)
+        .with_base_url(listenbrainz_base_url())
+        .submit_batch(&entries)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(count)
+}
+
+/// Downloads a podcast episode enclosure to `dest_path` using the active route.
+pub async fn podcast_download_episode(
+    audio_url: String,
+    dest_path: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<u64, String> {
+    let client = network_client(mode, socks_port)?;
+    PodcastClient::new(client)
+        .download_episode(&audio_url, &dest_path)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Exports podcasts as OPML 2.0.
+#[flutter_rust_bridge::frb(sync)]
+pub fn podcast_export_opml(shows: Vec<PodcastShow>) -> String {
+    export_opml(&shows)
+}
+
+/// Parses OPML outlines into podcast subscriptions.
+#[flutter_rust_bridge::frb(sync)]
+pub fn podcast_parse_opml(xml: String) -> Vec<PodcastShow> {
+    parse_opml(&xml)
+}
+
+/// Exports radio stations as M3U (radio stream URLs are the documented exception).
+#[flutter_rust_bridge::frb(sync)]
+pub fn radio_export_m3u(stations: Vec<RadioStation>) -> String {
+    export_radio_m3u(&stations)
 }
 
 /// Fetches and parses an RSS/Atom podcast feed (episode enclosure URLs are transient).

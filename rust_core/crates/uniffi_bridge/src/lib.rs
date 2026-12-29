@@ -12,8 +12,8 @@ use network::{EndpointsConfig, NetworkClient, SplitRouter};
 use plugin_traits::MusicSource;
 use resolver::CascadeResolver;
 use sources::{
-    export_playlist, LosslessRelaySource, PodcastClient, SoundCloudSource, YoutubeVideoFallback,
-    YtmSource,
+    export_opml, export_playlist, export_radio_m3u, parse_opml, LosslessRelaySource, PodcastClient,
+    SoundCloudSource, YoutubeVideoFallback, YtmSource,
 };
 use trackers::{LastFmClient, ListenBrainzClient, ScrobbleTrack};
 use vpn_engine::{resolve_singbox_binary, validate_loopback_only_config, VpnEngine, VpnSettings};
@@ -628,6 +628,105 @@ impl NativeCore {
         let tracks: Vec<CanonicalTrack> =
             serde_json::from_str(&tracks_json).map_err(|e| bridge_err(e.to_string()))?;
         export_playlist(&name, &tracks, &format).map_err(bridge_err)
+    }
+
+    /// Exports radio stations JSON (`Vec<RadioStation>`) as M3U.
+    pub fn radio_export_m3u(&self, stations_json: String) -> Result<String, BridgeError> {
+        let stations: Vec<core_models::RadioStation> =
+            serde_json::from_str(&stations_json).map_err(|e| bridge_err(e.to_string()))?;
+        Ok(export_radio_m3u(&stations))
+    }
+
+    /// Applies scrobbling metadata regex rules, returning `{"artist","title"}` JSON.
+    pub fn scrobble_clean_metadata(
+        &self,
+        artist: String,
+        title: String,
+        rules_json: String,
+    ) -> Result<String, BridgeError> {
+        let cleaned = trackers::clean_scrobble_metadata(&artist, &title, &rules_json)
+            .map_err(|e| bridge_err(e.to_string()))?;
+        serde_json::to_string(&cleaned).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    /// Submits pending ListenBrainz listens (`listen_type=import`), returns count.
+    pub fn listenbrainz_submit_batch_json(
+        &self,
+        token: String,
+        listens_json: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<u32, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        let items: Vec<serde_json::Value> = serde_json::from_str(&listens_json)
+            .map_err(|e| bridge_err(format!("listens JSON: {e}")))?;
+        let mut entries = Vec::new();
+        for item in items {
+            let artist = item
+                .get("artist")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| bridge_err("listen entry is missing artist"))?;
+            let title = item
+                .get("title")
+                .and_then(serde_json::Value::as_str)
+                .ok_or_else(|| bridge_err("listen entry is missing title"))?;
+            let album = item
+                .get("album")
+                .and_then(serde_json::Value::as_str)
+                .map(ToOwned::to_owned);
+            let timestamp = item
+                .get("timestamp")
+                .and_then(serde_json::Value::as_i64)
+                .unwrap_or(0);
+            let duration_ms = item
+                .get("duration_ms")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0);
+            entries.push((
+                ScrobbleTrack::new(artist, title)
+                    .with_album(album)
+                    .with_duration_ms(Some(duration_ms)),
+                timestamp,
+            ));
+        }
+        let count = entries.len() as u32;
+        block_on(
+            ListenBrainzClient::new(client, token)
+                .with_base_url(base_for(
+                    "listenbrainz",
+                    trackers::LISTENBRAINZ_DEFAULT_BASE_URL,
+                ))
+                .submit_batch(&entries),
+        )
+        .map_err(|e| bridge_err(e.to_string()))?;
+        Ok(count)
+    }
+
+    /// Downloads a podcast episode enclosure to `dest_path`, returns bytes written.
+    pub fn podcast_download_episode(
+        &self,
+        audio_url: String,
+        dest_path: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<u64, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        block_on(PodcastClient::new(client).download_episode(&audio_url, &dest_path))
+            .map_err(|e| bridge_err(e.to_string()))
+    }
+
+    /// Parses OPML into `Vec<PodcastShow>` JSON.
+    pub fn podcast_parse_opml_json(&self, xml: String) -> Result<String, BridgeError> {
+        serde_json::to_string(&parse_opml(&xml)).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    /// Exports podcast shows JSON (`Vec<PodcastShow>`) as OPML.
+    pub fn podcast_export_opml(&self, shows_json: String) -> Result<String, BridgeError> {
+        let shows: Vec<core_models::PodcastShow> =
+            serde_json::from_str(&shows_json).map_err(|e| bridge_err(e.to_string()))?;
+        Ok(export_opml(&shows))
     }
 
     /// Fetches lyrics via LRCLIB -> NetEase -> YTM and returns JSON of core LyricsBundle.

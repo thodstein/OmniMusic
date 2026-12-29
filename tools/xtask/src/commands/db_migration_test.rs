@@ -299,6 +299,7 @@ fn apply_and_verify(
         "import_jobs",
         "track_features",
         "podcast_subscriptions",
+        "podcast_episode_state",
     ];
     let mut actual_tables = BTreeSet::new();
     {

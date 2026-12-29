@@ -558,3 +558,21 @@ audio_visualizer,hud_page,car_mode_page}.dart`, `features/clips/*`, `features/to
   `last.fm`, `audioscrobbler.com`, `listenbrainz.org` в `eu_proxy_suffixes`.
 - **Релиз:** `0.2.0` — публичный репозиторий, CI `check-all` + `native-android` и Release
   workflow по тегу `v0.2.0`.
+
+## 0.3.0 — полировка трекеров, подкастов, плейлистов, Wrapped и тем
+
+- **Трекеры:** `clean_scrobble_metadata` (regex-правила, `strip_featuring`, `first_artist`);
+  ListenBrainz batch (`import`) в flush-очереди; экспорт/импорт очереди и настроек; подобные
+  треки и «Люблю» в UI; фоновый flush при старте.
+- **Подкасты:** OPML импорт/экспорт (`export_opml`/`parse_opml`), скачивание эпизодов
+  (`download_episode` через `NetworkClient`), миграция `0005` `podcast_episode_state`
+  (`position_ms`, `played`, `downloaded_path`; без audio URL), локальное воспроизведение
+  скачанного, отметка «прослушано».
+- **Плейлисты:** `export_radio_m3u`, `removeTrackFromPlaylist`/`reorderPlaylistTracks`,
+  страница `/playlists` (создание, play, reorder, удаление треков, экспорт, сохранение очереди,
+  экспорт избранного/радио), диалог «Добавить в плейлист» в плеере.
+- **Wrapped 2.0:** `top_albums`, выбор периода 7/30/365/всё, heatmap и daily counts в UI.
+- **Оформление:** палитра из обложки (`ArtworkPaletteController` → `seedOverride`), плотность,
+  анимации, фон плеера; native `NativeThemeState`/`ThemeSettingsSection`.
+- **Релиз:** `0.3.0` (Flutter `0.3.0+5`, native versionCode 5, Rust workspace `0.3.0`),
+  миграция `0005`, CI/Release по тегу `v0.3.0`.

@@ -1411,4 +1411,99 @@ extension AppDatabaseRepo on AppDatabase {
     'UPDATE podcast_subscriptions SET last_checked_at_ms = ? WHERE feed_url = ?',
     [_now(), feedUrl],
   );
+
+  Future<Map<String, Map<String, Object?>>> podcastEpisodeStates(
+    String feedUrl,
+  ) async {
+    final rows = await selectRows(
+      'SELECT episode_id, position_ms, played, downloaded_path, updated_at_ms '
+      'FROM podcast_episode_state WHERE feed_url = ?',
+      [Variable<String>(feedUrl)],
+    );
+    return {
+      for (final row in rows)
+        row.read<String>('episode_id'): <String, Object?>{
+          'position_ms': row.read<int>('position_ms'),
+          'played': row.read<int>('played') == 1,
+          'downloaded_path': row.readNullable<String>('downloaded_path'),
+          'updated_at_ms': row.read<int>('updated_at_ms'),
+        },
+    };
+  }
+
+  Future<void> savePodcastEpisodeState({
+    required String feedUrl,
+    required String episodeId,
+    int? positionMs,
+    bool? played,
+    String? downloadedPath,
+  }) async {
+    final existing = await selectRows(
+      'SELECT position_ms, played, downloaded_path FROM podcast_episode_state '
+      'WHERE feed_url = ? AND episode_id = ?',
+      [Variable<String>(feedUrl), Variable<String>(episodeId)],
+    );
+    final oldPosition = existing.isEmpty
+        ? 0
+        : existing.first.read<int>('position_ms');
+    final oldPlayed =
+        existing.isNotEmpty && existing.first.read<int>('played') == 1;
+    final oldDownloaded = existing.isEmpty
+        ? null
+        : existing.first.readNullable<String>('downloaded_path');
+    await customStatement(
+      'INSERT OR REPLACE INTO podcast_episode_state(feed_url, episode_id, position_ms, played, downloaded_path, updated_at_ms) '
+      'VALUES (?,?,?,?,?,?)',
+      [
+        feedUrl,
+        episodeId,
+        (positionMs ?? oldPosition).clamp(0, 1 << 50),
+        (played ?? oldPlayed) ? 1 : 0,
+        downloadedPath ?? oldDownloaded,
+        _now(),
+      ],
+    );
+  }
+
+  // ---- playlist management (0.3.0) ----------------------------------------------------------
+  Future<void> removeTrackFromPlaylist(
+    String playlistId,
+    String trackId,
+  ) async {
+    await customStatement(
+      'DELETE FROM playlist_tracks WHERE playlist_id = ? AND track_id = ?',
+      [playlistId, trackId],
+    );
+    final remaining = await playlistTrackIds(playlistId);
+    await reorderPlaylistTracks(playlistId, remaining);
+  }
+
+  Future<void> reorderPlaylistTracks(
+    String playlistId,
+    List<String> orderedTrackIds,
+  ) async {
+    await customStatement('DELETE FROM playlist_tracks WHERE playlist_id = ?', [
+      playlistId,
+    ]);
+    await _rewritePlaylistOrder(playlistId, orderedTrackIds);
+  }
+
+  Future<void> _rewritePlaylistOrder(
+    String playlistId,
+    List<String> orderedTrackIds,
+  ) async {
+    final now = _now();
+    var position = 0;
+    for (final trackId in orderedTrackIds) {
+      await customStatement(
+        'INSERT OR IGNORE INTO playlist_tracks(playlist_id, track_id, position, added_at_ms) VALUES (?,?,?,?)',
+        [playlistId, trackId, position, now],
+      );
+      position++;
+    }
+    await customStatement(
+      'UPDATE playlists SET updated_at_ms = ? WHERE id = ?',
+      [now, playlistId],
+    );
+  }
 }

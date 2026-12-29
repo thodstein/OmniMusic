@@ -58,3 +58,34 @@
 - Не выполнялись (внешние ограничения): приёмка на реальном Android-устройстве/DHU/AVRCP,
   живые `ffmpeg`/`fpcalc`/AcoustID key, бенчмарки RAM/fps на 10k треков; GitHub Actions
   проверяются в CI релиза 0.2.0.
+
+## 4. Релиз 0.3.0 — продолжение /max (2026-12-30)
+
+Дополнительно проанализированы открытые аналоги (Pano Scrobbler — regex-правила и очередь;
+Metrolist — статистика/Wrapped и бэкапы; Namida — обложки/темы/плейлисты; SimpMusic — Wrapped и
+подкасты; OuterTune — очереди; MusicPod — подкасты/OPML). Реализовано:
+
+| Пункт                                        | Реализация                                                                                                                                                                                                                                                               | Тесты                                                             |
+| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
+| Last.fm/ListenBrainz: batch-отправка очереди | `ListenBrainzClient::submit_batch` через `listenbrainz_submit_batch` (Rust/FRB/UniFFI); `TrackerController.flushQueue` собирает все LB-записи в один `listen_type=import`, Last.fm — по одной; native `NativeScrobbleTracker` также батчит LB                            | Rust 10 в `trackers`, Flutter `release_0_3_test`                  |
+| Regex-правила метаданных и фильтры           | `trackers::clean_scrobble_metadata`: JSON-массив/объект правил `{field,pattern,replacement}`, флаги `strip_featuring`, `first_artist`, валидация regex; применяется до now-playing/scrobble/очереди (Flutter + native)                                                   | Rust 3 новых теста, Flutter тест правил                           |
+| «Люблю»/похожие треки в UI                   | `ToolsPage` карточка Last.fm (похожие треки с воспроизведением, «Люблю»); `PlayerPage` кнопка «Любить в Last.fm»; native wrapper `lastfmLove`                                                                                                                            | Flutter UI/контроллер                                             |
+| Экспорт/импорт очереди и настроек трекеров   | `exportQueueJson`/`importQueueJson`, `exportConfigJson`/`importConfigJson` (секреты не экспортируются), кнопки в Settings с диалогами                                                                                                                                    | Flutter `release_0_3_test`                                        |
+| Фоновый flush очереди                        | при старте приложения (`AppShell`) и после now-playing; на native — при старте `PlaybackService` и now-playing                                                                                                                                                           | Flutter тест очереди                                              |
+| Подкасты: OPML                               | `export_opml`/`parse_opml` (Rust, quick-xml), `podcast_export_opml`/`podcast_parse_opml`, кнопки «Экспорт/Импорт OPML» в `PodcastsPage`                                                                                                                                  | Rust OPML round-trip/дубли, Flutter тест                          |
+| Подкасты: кэш/скачивание эпизодов            | `PodcastClient::download_episode` (атомарный `.part` → rename, через `NetworkClient`/VPN), `podcast_download_episode`, кнопка «Скачать» в UI; native `podcastDownloadEpisode` и скачивание в `filesDir/podcasts`                                                         | Rust mock-сервер, Flutter тест (файл + локальное воспроизведение) |
+| Подкасты: resume/прослушано                  | миграция `0005`: `podcast_episode_state` (`position_ms`, `played`, `downloaded_path` без audio URL); repo/`OmniDatabase` методы, кнопка «Отметить прослушанным», маркер в списке; локальный файл играется при наличии                                                    | Flutter DB/контроллер тесты, native `MigrationScriptTest`         |
+| Плейлисты: управление                        | страница `/playlists`: создание, открытие, удаление, play, reorder ↑/↓, удаление трека, экспорт M3U8/JSON/CSV, «Сохранить очередь как плейлист», экспорт избранного и радиостанций в M3U; `removeTrackFromPlaylist`/`reorderPlaylistTracks`                              | Rust `export_radio_m3u`, Flutter тесты                            |
+| Плейлисты: добавление из плеера              | `PlayerPage` кнопка «Добавить в плейлист» (`showAddToPlaylistDialog`: существующий/новый плейлист)                                                                                                                                                                       | Flutter контроллер/диалог                                         |
+| Wrapped 2.0                                  | `WrappedStats.top_albums`; `WavePage`: периоды 7/30/365/всё, часовая heatmap, активность по дням, топ-альбомы                                                                                                                                                            | Rust `wave_engine` тест, Flutter                                  |
+| Оформление ТОП                               | темы AMOLED/Dark/Light/System + 5 акцентов, `seedOverride` из палитры обложки (`ArtworkPaletteController`), плотность/анимации, фон плеера gradient/plain, настройки в Settings; native `NativeThemeState` + `ThemeSettingsSection` (AMOLED/Dark/Light/System + акценты) | Flutter тесты темы/настроек, native build                         |
+| Native паритет                               | `OmniCore` обёртки новых UniFFI-методов; `TrackerPrefs.rulesJson` + очистка метаданных; batch-flush ListenBrainz; `podcastEpisodeStates`/`savePodcastEpisodeState`; `ThemeSettingsSection`                                                                               | JVM 24 теста, `assembleDebug`                                     |
+
+### Честные ограничения 0.3.0
+
+- Last.fm API key/secret и ListenBrainz token — пользовательские секреты в secure storage.
+- Native Android: OPML UI и полноценная страница плейлистов/очередей не дублированы (есть
+  API-обёртки, скачивание эпизодов, отметка «прослушано», темы, трекеры); ручная приёмка на
+  устройстве/DHU/AVRCP, `ffmpeg`/`fpcalc`/AcoustID key, бенчмарки 10k — внешние ограничения.
+- Палитра из обложки извлекается на устройстве из локального кэша обложки; при недоступном
+  изображении остаётся выбранный пресет.

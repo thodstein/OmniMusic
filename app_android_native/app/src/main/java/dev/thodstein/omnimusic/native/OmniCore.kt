@@ -327,6 +327,38 @@ class OmniCore private constructor(
         format: String,
     ): Result<String> = call { nativeCore().playlistExport(name, tracksJson, format) }
 
+    suspend fun radioExportM3u(stationsJson: String): Result<String> =
+        call { nativeCore().radioExportM3u(stationsJson) }
+
+    suspend fun scrobbleCleanMetadata(
+        artist: String,
+        title: String,
+        rulesJson: String,
+    ): Result<String> = call { nativeCore().scrobbleCleanMetadata(artist, title, rulesJson) }
+
+    suspend fun listenbrainzSubmitBatchJson(
+        token: String,
+        listensJson: String,
+    ): Result<UInt> =
+        call {
+            val route = currentRoute()
+            nativeCore().listenbrainzSubmitBatchJson(token, listensJson, route.mode, route.socksPort)
+        }
+
+    suspend fun podcastDownloadEpisode(
+        audioUrl: String,
+        destPath: String,
+    ): Result<ULong> =
+        call {
+            val route = currentRoute()
+            nativeCore().podcastDownloadEpisode(audioUrl, destPath, route.mode, route.socksPort)
+        }
+
+    suspend fun podcastParseOpmlJson(xml: String): Result<String> = call { nativeCore().podcastParseOpmlJson(xml) }
+
+    suspend fun podcastExportOpml(showsJson: String): Result<String> =
+        call { nativeCore().podcastExportOpml(showsJson) }
+
     suspend fun fetchLyrics(
         title: String,
         artists: List<String>,

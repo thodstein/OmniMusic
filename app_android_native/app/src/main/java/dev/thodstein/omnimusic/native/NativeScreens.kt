@@ -2243,6 +2243,63 @@ private fun ScreenErrorText(text: String) {
 }
 
 @Composable
+internal fun ThemeSettingsSection() {
+    val context = LocalContext.current
+    NativeThemeState.ensure(context)
+    val prefs = NativeThemeState.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Оформление", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Тема AMOLED / Dark / Light / System и акцентный цвет Material 3 (без GMS).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (mode in listOf(
+                "amoled" to "AMOLED",
+                "dark" to "Тёмная",
+                "light" to "Светлая",
+                "system" to "Системная",
+            )) {
+                if (prefs.mode == mode.first) {
+                    Button(onClick = {}) { Text(mode.second) }
+                } else {
+                    OutlinedButton(
+                        onClick = { NativeThemeState.update(context, prefs.copy(mode = mode.first)) },
+                    ) { Text(mode.second) }
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            for (
+            accent in
+            listOf(
+                "cyan" to "Голубой",
+                "violet" to "Фиолетовый",
+                "amber" to "Янтарный",
+                "rose" to "Розовый",
+                "emerald" to "Изумрудный",
+            )
+            ) {
+                if (prefs.accent == accent.first) {
+                    Button(onClick = {}) { Text(accent.second) }
+                } else {
+                    OutlinedButton(
+                        onClick = { NativeThemeState.update(context, prefs.copy(accent = accent.first)) },
+                    ) { Text(accent.second) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 internal fun TrackerSettingsSection(
     core: OmniCore,
     onMessage: (String) -> Unit,
@@ -2271,6 +2328,7 @@ internal fun TrackerSettingsSection(
     }
     var pending by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
+    var rulesJson by remember { mutableStateOf(TrackerPrefs.load(context).rulesJson) }
 
     fun refreshPending() {
         pending = runCatching { OmniDatabase.get(context).offlineQueueCount() }.getOrDefault(0)
@@ -2300,6 +2358,16 @@ internal fun TrackerSettingsSection(
                 },
             ) { Text("Отправить очередь ($pending)") }
         }
+        OutlinedTextField(
+            value = rulesJson,
+            onValueChange = {
+                rulesJson = it
+                prefs = prefs.copy(rulesJson = it)
+                TrackerPrefs.save(context, prefs)
+            },
+            label = { Text("Правила метаданных (JSON regex)") },
+            modifier = Modifier.fillMaxWidth(),
+        )
         Text("Last.fm: $lastfmStatus", style = MaterialTheme.typography.labelMedium)
         OutlinedTextField(
             value = lastfmKey,
@@ -2427,6 +2495,7 @@ internal fun PodcastsSection(
     var subscriptions by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var feed by remember { mutableStateOf<JSONObject?>(null) }
     var episodes by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var episodeStates by remember { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
     var busy by remember { mutableStateOf(false) }
 
     fun refreshSubscriptions() {
@@ -2444,6 +2513,9 @@ internal fun PodcastsSection(
                         parsed?.optJSONArray("episodes")?.let { array ->
                             (0 until array.length()).mapNotNull { index -> array.optJSONObject(index) }
                         } ?: emptyList()
+                    episodeStates =
+                        runCatching { OmniDatabase.get(context).podcastEpisodeStates(feedUrl) }
+                            .getOrDefault(emptyMap())
                 },
                 onFailure = { onMessage(it.message ?: "Лента подкаста недоступна") },
             )
@@ -2580,12 +2652,17 @@ internal fun PodcastsSection(
         if (feed != null && episodes.isEmpty()) {
             Text("В ленте нет эпизодов", style = MaterialTheme.typography.bodySmall)
         }
+        val currentFeedUrl = feed?.optJSONObject("show")?.optString("feed_url") ?: ""
         episodes.forEach { episode ->
             val title = episode.optString("title")
             val showTitle = episode.optString("show_title")
+            val episodeId = episode.optString("id")
             val audioUrl = episode.optString("audio_url")
             val artworkUrl = episode.optString("artwork_url").ifBlank { null }
             val durationMs = episode.optLong("duration_ms")
+            val state = episodeStates[episodeId]
+            val played = state?.optBoolean("played", false) == true
+            val downloadedPath = state?.optString("downloaded_path")?.ifBlank { null }
             Card(modifier = Modifier.fillMaxWidth()) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(12.dp),
@@ -2593,7 +2670,10 @@ internal fun PodcastsSection(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(title, style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            if (played) "✓ $title" else title,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
                         val desc = episode.optString("description")
                         if (desc.isNotBlank()) {
                             Text(
@@ -2605,13 +2685,56 @@ internal fun PodcastsSection(
                         }
                     }
                     TextButton(
-                        enabled = controller != null && audioUrl.startsWith("http"),
+                        enabled = !busy && audioUrl.startsWith("http") && downloadedPath == null,
                         onClick = {
+                            busy = true
+                            scope.launch {
+                                val safeId = episodeId.replace(Regex("[^\\w.-]"), "_")
+                                val dir = File(context.filesDir, "podcasts").apply { mkdirs() }
+                                val dest = File(dir, "$safeId.mp3").absolutePath
+                                core.podcastDownloadEpisode(audioUrl, dest).fold(
+                                    onSuccess = { bytes ->
+                                        runCatching {
+                                            OmniDatabase.get(context).savePodcastEpisodeState(
+                                                feedUrl = currentFeedUrl,
+                                                episodeId = episodeId,
+                                                downloadedPath = dest,
+                                            )
+                                            episodeStates =
+                                                OmniDatabase.get(context).podcastEpisodeStates(currentFeedUrl)
+                                        }
+                                        onMessage("Скачано: $title (${bytes.toLong() / 1024} КБ)")
+                                    },
+                                    onFailure = { onMessage(it.message ?: "Ошибка скачивания эпизода") },
+                                )
+                                busy = false
+                            }
+                        },
+                    ) { Text(if (downloadedPath != null) "Скачано" else "Скачать") }
+                    TextButton(
+                        enabled = !busy && currentFeedUrl.isNotBlank(),
+                        onClick = {
+                            runCatching {
+                                OmniDatabase.get(context).savePodcastEpisodeState(
+                                    feedUrl = currentFeedUrl,
+                                    episodeId = episodeId,
+                                    played = !played,
+                                    positionMs = if (!played) 0L else null,
+                                )
+                                episodeStates = OmniDatabase.get(context).podcastEpisodeStates(currentFeedUrl)
+                            }
+                        },
+                    ) { Text(if (played) "Прослушано" else "Отметить") }
+                    TextButton(
+                        enabled = controller != null && (audioUrl.startsWith("http") || downloadedPath != null),
+                        onClick = {
+                            val playUri =
+                                downloadedPath?.let { File(it).toURI().toString() } ?: audioUrl
                             val item =
                                 MediaItem
                                     .Builder()
-                                    .setMediaId("podcast:${episode.optString("id")}")
-                                    .setUri(audioUrl)
+                                    .setMediaId("podcast:$episodeId")
+                                    .setUri(playUri)
                                     .setMediaMetadata(
                                         MediaMetadata
                                             .Builder()

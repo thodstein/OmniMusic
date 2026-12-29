@@ -24,6 +24,11 @@ class AppSettingsState {
     this.scrobbleEnabled = true,
     this.lastfmEnabled = false,
     this.listenbrainzEnabled = false,
+    this.scrobbleRulesJson = '',
+    this.paletteFromArtwork = false,
+    this.compactDensity = false,
+    this.animationsEnabled = true,
+    this.playerBackground = 'gradient',
   });
 
   final bool ecoMode;
@@ -51,6 +56,21 @@ class AppSettingsState {
   final bool lastfmEnabled;
   final bool listenbrainzEnabled;
 
+  /// Regex metadata rules JSON for scrobbling (see `docs/MAX_PLAN.md`).
+  final String scrobbleRulesJson;
+
+  /// Derive accent color from the current artwork when available.
+  final bool paletteFromArtwork;
+
+  /// Compact visual density / smaller controls.
+  final bool compactDensity;
+
+  /// UI animations and splash effects.
+  final bool animationsEnabled;
+
+  /// Player background: gradient | plain.
+  final String playerBackground;
+
   bool get lowPower => ecoMode || travelMode;
 
   AppSettingsState copyWith({
@@ -70,6 +90,11 @@ class AppSettingsState {
     bool? scrobbleEnabled,
     bool? lastfmEnabled,
     bool? listenbrainzEnabled,
+    String? scrobbleRulesJson,
+    bool? paletteFromArtwork,
+    bool? compactDensity,
+    bool? animationsEnabled,
+    String? playerBackground,
   }) => AppSettingsState(
     ecoMode: ecoMode ?? this.ecoMode,
     travelMode: travelMode ?? this.travelMode,
@@ -87,6 +112,11 @@ class AppSettingsState {
     scrobbleEnabled: scrobbleEnabled ?? this.scrobbleEnabled,
     lastfmEnabled: lastfmEnabled ?? this.lastfmEnabled,
     listenbrainzEnabled: listenbrainzEnabled ?? this.listenbrainzEnabled,
+    scrobbleRulesJson: scrobbleRulesJson ?? this.scrobbleRulesJson,
+    paletteFromArtwork: paletteFromArtwork ?? this.paletteFromArtwork,
+    compactDensity: compactDensity ?? this.compactDensity,
+    animationsEnabled: animationsEnabled ?? this.animationsEnabled,
+    playerBackground: playerBackground ?? this.playerBackground,
   );
 
   Map<String, dynamic> toJson() => {
@@ -105,6 +135,11 @@ class AppSettingsState {
     'scrobbleEnabled': scrobbleEnabled,
     'lastfmEnabled': lastfmEnabled,
     'listenbrainzEnabled': listenbrainzEnabled,
+    'scrobbleRulesJson': scrobbleRulesJson,
+    'paletteFromArtwork': paletteFromArtwork,
+    'compactDensity': compactDensity,
+    'animationsEnabled': animationsEnabled,
+    'playerBackground': playerBackground,
   };
 
   static AppSettingsState fromJson(Map<String, dynamic> json) =>
@@ -124,6 +159,11 @@ class AppSettingsState {
         scrobbleEnabled: json['scrobbleEnabled'] != false,
         lastfmEnabled: json['lastfmEnabled'] == true,
         listenbrainzEnabled: json['listenbrainzEnabled'] == true,
+        scrobbleRulesJson: (json['scrobbleRulesJson'] as String?) ?? '',
+        paletteFromArtwork: json['paletteFromArtwork'] == true,
+        compactDensity: json['compactDensity'] == true,
+        animationsEnabled: json['animationsEnabled'] != false,
+        playerBackground: (json['playerBackground'] as String?) ?? 'gradient',
       );
 }
 
@@ -215,6 +255,27 @@ class AppSettingsController extends Notifier<AppSettingsState> {
 
   Future<void> setListenbrainzEnabled(bool enabled) =>
       update(state.copyWith(listenbrainzEnabled: enabled));
+
+  Future<void> setScrobbleRules(String rulesJson) =>
+      update(state.copyWith(scrobbleRulesJson: rulesJson.trim()));
+
+  Future<void> setPaletteFromArtwork(bool enabled) =>
+      update(state.copyWith(paletteFromArtwork: enabled));
+
+  Future<void> setCompactDensity(bool enabled) =>
+      update(state.copyWith(compactDensity: enabled));
+
+  Future<void> setAnimationsEnabled(bool enabled) =>
+      update(state.copyWith(animationsEnabled: enabled));
+
+  Future<void> setPlayerBackground(String style) {
+    const allowed = {'gradient', 'plain'};
+    return update(
+      state.copyWith(
+        playerBackground: allowed.contains(style) ? style : 'gradient',
+      ),
+    );
+  }
 }
 
 final appSettingsProvider =
