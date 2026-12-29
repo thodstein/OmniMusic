@@ -72,21 +72,26 @@ UniFFI); заглушек в production-коде нет.
 
 Команда: `cargo xtask build-release --version 0.1.0` (+ `cargo xtask apk-size-check`).
 
-- Артефакты в `dist/` (gitignored):
-  - `omnimusic-0.1.0-android-arm64-v8a.apk` — 40.4 MiB (42 349 828 байт),
-    SHA-256 `456f81c640a4899663f41b435fbafc75f7cbd8c9237e6254f66cf41b7ad4afc6`;
-  - `omnimusic-0.1.0-windows-x64.zip` — 62.1 MiB (65 067 206 байт), 36 записей,
-    SHA-256 `505a4a8784e07c54f83044b07c1f2a327e20e94792ce302a7dbab7fccef73f37`;
-  - `latest.json`, `SHA256SUMS`.
-- APK подписан релизным ключом (CN=OmniMusic, OU=Personal, O=OmniMusic, L=Local, ST=Local, C=RU;
-  SHA-256 сертификата `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5`);
-  проверка `apksigner verify --print-certs` пройдена. Keystore и `key.properties` в репозиторий
-  не коммитятся; секреты `ANDROID_KEYSTORE_*` добавлены в GitHub Secrets.
+- **Опубликованный GitHub Release `v0.1.0`** (`https://github.com/thodstein/OmniMusic/releases/tag/v0.1.0`,
+  target commit `e2ae4c2`, workflow run `52450897813` — **success**: verify → android-arm64 +
+  windows-x64 → publish-release; assets собраны в CI и анонимно скачиваются):
+  - `omnimusic-0.1.0-android-arm64-v8a.apk` — 44 208 464 байт,
+    SHA-256 `60ff84c20646988d01813a9d63dc0cd63e2335d917daeb740d7bfda42cee0384`;
+  - `omnimusic-0.1.0-windows-x64.zip` — 65 061 487 байт,
+    SHA-256 `64c5254bc7832db9bd1aad002cc793db05dfaab65ed10786c1516e9b006d6b94`;
+  - `latest.json` (13413 байт), `SHA256SUMS` (202 байта).
+  - Скачанный анонимно APK проверен `apksigner verify --print-certs`: CN=OmniMusic,
+    SHA-256 сертификата `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5`;
+    SHA-256 совпадает с `latest.json`/`SHA256SUMS`.
+- Локальные артефакты в `dist/` (gitignored, пересобраны после фикса Windows CMake):
+  `omnimusic-0.1.0-android-arm64-v8a.apk` — 42 349 828 байт (`456f81c6…4afc6`),
+  `omnimusic-0.1.0-windows-x64.zip` — 65 067 206 байт (`5c769dca…9319e3`), `latest.json`,
+  `SHA256SUMS`; APK подписан тем же ключом CN=OmniMusic.
 - `cargo xtask apk-size-check` — OK (APK 40.4 MiB, arm64-v8a, обязательные `.so` на месте;
   Windows ZIP 62.1 MiB).
-- Windows EXE startup-smoke: ZIP распакован во временную папку, `omnimusic.exe` запущен и
-  оставался живым через 8 секунд (PID 15484), затем остановлен; crash-логи не появились.
-  Интерактивная проверка UI на Windows 10/11 остаётся ручным шагом.
+- Windows EXE startup-smoke: локальный ZIP распакован во временную папку, `omnimusic.exe`
+  запущен и оставался живым через 8 секунд (PID 15484), затем остановлен; crash-логи не
+  появились. Интерактивная проверка UI на Windows 10/11 остаётся ручным шагом.
 
 ## 5. Публикация, CI и подпись (2026-12-29)
 
@@ -94,17 +99,21 @@ UniFFI); заглушек в production-коде нет.
 visibility` → `PUBLIC`); keystore/`key.properties` в репозиторий не попали (gitignored, аудит
   секретов проходит).
 - **GitHub Actions (после public):** раннеры заработали. CI прогон `52447218759` на коммите
-  `b388390` — **success**: job `check-all` (Rust/Flutter/`cargo xtask check-all` + `gms-audit`) и
-  job `native-android` (JDK 21, Android SDK/NDK 28.2, `cargo ndk`, `gradlew :app:testDebugUnitTest
-:app:assembleDebug`) оба зелёные. Причина прежнего падения `native-android` —
-  `android-actions/setup-android@v3` (искал несуществующий пакет `tools` в sdkmanager); шаг
-  заменён на использование предустановленного Android SDK раннера (`ci.yml` и `release.yml`).
+  `b388390` — **success** (job `check-all` и job `native-android`: JDK 21, Android SDK/NDK 28.2,
+  `cargo ndk`, `gradlew :app:testDebugUnitTest :app:assembleDebug`); CI `52450890999` на
+  `e2ae4c2` — **success**; Release `52450897813` на теге `v0.1.0` — **success**.
+  Исправления: `native-android` падал на `android-actions/setup-android@v3` (искал несуществующий
+  пакет `tools` в sdkmanager) — заменено на предустановленный Android SDK раннера
+  (`ci.yml`/`release.yml`); Windows-сборка падала на MSVC 14.52 (VS 18) из-за
+  `<experimental/coroutine>` в `audio_service_win` — добавлен define
+  `_SILENCE_EXPERIMENTAL_COROUTINE_DEPRECATION_WARNINGS` в `app/windows/CMakeLists.txt`.
 - **Git-подпись:** сгенерирован локальный ED25519 SSH-ключ подписи
   `~/.ssh/omnimusic_signing_ed25519` (публичная часть и `allowed_signers` — в
   `~/.config/omnimusic/allowed_signers`), git настроен на SSH-подпись
-  (`gpg.format=ssh`, `commit.gpgsign=true`, `tag.gpgsign=true`). Коммит `b388390` и тег
-  `v0.1.0` имеют валидную локальную подпись (`git log --show-signature`, `git tag -v v0.1.0` →
-  `Good "git" signature ... ED25519 SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`).
+  (`gpg.format=ssh`, `commit.gpgsign=true`, `tag.gpgsign=true`). Коммиты `b388390`, `e2ae4c2`
+  и тег `v0.1.0` имеют валидную локальную подпись (`git log --show-signature`,
+  `git tag -v v0.1.0` → `Good "git" signature ... ED25519
+SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`).
   Добавить ключ в GitHub-аккаунт автоматически нельзя: токен `gh` не имеет scope
   `admin:ssh_signing_key`, поэтому на GitHub подпись отображается как unverified.
 - **Подпись APK:** релизный APK подписан ключом CN=OmniMusic (SHA-256 сертификата
