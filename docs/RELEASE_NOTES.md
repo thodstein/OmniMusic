@@ -1,0 +1,120 @@
+# OmniMusic 0.1.0 — релизные заметки
+
+Дата подготовки: 2026-12-29. Версия: `0.1.0` (schema SQLite v3).
+
+## Что вошло в релиз
+
+### Rust-ядро (17 крейтов + `sync_server`)
+
+- Локальный сканер аудио/CUE, YTM InnerTube, агрегатор каталога Deezer/iTunes/MusicBrainz,
+  каскадный резолвер со Smart Replace, lossless-релеи, YouTube video-to-audio + SponsorBlock,
+  SoundCloud, Bandcamp, OpenSubsonic (отдельный режим).
+- DSP-контракт libmpv/ffmpeg: ReplayGain/LUFS, 10-полосный EQ, AutoEQ, DRC, Vocal Remover,
+  Skip Silence, mono/balance, micro-fade, crossfade, USB DAC/bit-perfect свойства.
+- Загрузчик: `lofty`-теги и обложки, `.lrc`, pre-cache, Storage Manager (scan/quota/LRU),
+  аудит медиатеки, WAV waveform и ringtone cut, FLAC→Opus через внешний `ffmpeg`.
+- «Моя волна»: Taste Engine с временными корзинами, баны, Release Radar, Wrapped,
+  Smart Playlists, Camelot/harmonic automix, инкогнито.
+- Анализ аудио: BPM (onset-autocorrelation), тональность (chroma + Krumhansl → Camelot),
+  энергия; FFT-спектр (`dsp::fft_magnitudes`/`spectrum_bands`).
+- Тексты: LRCLIB → NetEase → YTM, LRC-парсер, перевод, поиск по строкам.
+- Радио: Radio Browser + DNS SRV/зеркала, fallback-каталог, парсеры плейлистов, ICY-демодулятор,
+  запись эфира без перекодирования, reconnect-бэкофф, Sleep Timer fade, AcoustID/Chromaprint
+  адаптер (`fpcalc` + AcoustID API, явная ошибка без инструмента/ключа).
+- Аккорды AmDm, импорт плейлистов/deep-link, E2EE-снимки (Argon2id + XChaCha20-Poly1305),
+  backup (Argon2id + AES-256-GCM), WebDAV/GitHub, LAN-сервер с UDP discovery, Handoff/Jam,
+  clock sync, апдейтер (`latest.json`/GitHub Release, SHA-256, Windows atomic replace).
+- QR-код: генерация (`qrcode`) и локальное декодирование изображения (`rqrr`), без GMS/MLKit.
+- Редактор тегов существующих файлов (`lofty`) и редактор глав (`track_chapters`).
+
+### Flutter-клиент (`app/`)
+
+- Вкладки «Волна», «Поиск», «Медиатека», «Радио»; маршруты `/player`, `/vpn`, `/diagnostics`,
+  `/wave`, `/dsp`, `/downloads`, `/clips`, `/qr`, `/hud`, `/tools`, `/radio-tools`, `/sync`,
+  `/settings`.
+- Плеер `media_kit`: очередь, CUE, resume >20 мин, SponsorBlock, A-B loop, crossfade,
+  Sleep Timer с fade-out и Shake-to-extend, AVRCP/MediaSession через `audio_service`,
+  Windows SMTC, аудио-ducking и smart pause через `audio_session`.
+- Android Auto: Browse Tree из 4 корневых узлов (`Моя волна`, `Медиатека`, `Радио`,
+  Smart-плейлисты) с пагинацией ≤50, `onPlayFromSearch`, кастомные кнопки (лайк/дизлайк,
+  wave, −15с/+30с, Smart Replace), локальный `ArtworkProvider` для обложек.
+- Android: виджет «Now Playing», статические и динамические App Shortcuts, Pocket Lock
+  (датчик приближения), кнопки громкости как медиа-клавиши при выключенном экране, Car Mode,
+  системные будильники через `AlarmManager` + уведомление, PiP, deep-link `omnimusic://`.
+- Windows: Mini-HUD (always-on-top окно через нативный MethodChannel), `Ctrl+K` палитра команд,
+  `Ctrl+H` HUD, `Ctrl+L` текст, CLI-аргументы `--play/--next/--search/--hud`.
+- DSP: полный редактор, AutoEQ с кэшем профилей (`auto_eq_cache`), сохранение пресетов
+  (`eq_presets`), применение к `media_kit`.
+- Синхронизация и LAN: аккаунт `sync_server`, push/pull, WebDAV, GitHub, backup, LAN-хост,
+  discovery, Handoff, Jam, QR-пейринг; секреты только в secure storage.
+- Радио: Radio Browser, запись, ICY-лог в `now_playing_log`, «В медиатеку»/«Скачать версию»
+  по ICY-треку, распознавание записи через `fpcalc` + AcoustID, Sleep Timer, будильники.
+- Инструменты: тексты + синхронное отображение в плеере (караоке-подсветка, перевод), аккорды,
+  импорт с созданием плейлиста/треков в БД, главы, редактор тегов/обложек, QR.
+- Клипы и PiP: сохранение клипов (`clips`), предпросмотр через `media_kit_video`, PiP-кнопка.
+- FFT-визуализатор в плеере и HUD (реальные данные из Rust, режимы off/economy/full).
+- Режимы Eco/Travel (снижение фоновой активности, лимит локальной медиатеки для волны, отказ
+  от online-расширения при пустой библиотеке), настройки звука и системных интеграций в Settings.
+
+### Нативный Android-клиент (`app_android_native/`)
+
+- Kotlin/Compose/Media3/UniFFI-клиент: локальный скан, поиск YTM/каталог/OpenSubsonic, волна,
+  Radio Browser, загрузки и хранилище, DSP (Android Equalizer через AudioSessionId), радио-запись
+  и будильники, плейлисты/импорт/аккорды/синхронные тексты, синхронизация/E2EE/backup, LAN
+  discovery, обновление приложения, история и now-playing лог, SQLite из общих миграций v1–v3
+  с бэкапом, WAL и FTS5-fallback, `SecureSecretStore` на Android Keystore.
+- Media3 `MediaLibraryService`: 4-корневой Browse Tree с пагинацией, `onGetSearchResult`,
+  кастомные команды, `CoverArtProvider`, Android Auto-декларация.
+
+### Синхронизация (`sync_server/`)
+
+- Zero-knowledge сервер (axum + SQLite): register/login/logout, зашифрованный snapshot,
+  rate limiting per-IP/per-username с `429`/`Retry-After` (per-username считает только неуспешные
+  попытки — без lockout DoS), security-заголовки, лимиты тела и таймауты, `GET /health`.
+  Инструкция деплоя — `docs/SYNC_SERVER_DEPLOY.md`.
+
+### Сборка и качество
+
+- `cargo xtask check-all`, `gms-audit`, `db-migration-test`, `health-smoke`, `build-release`,
+  `apk-size-check`; CI `ci.yml` (check-all + native-android job), `release.yml`
+  (verify → Android/Windows → GitHub Release).
+- Миграции `0001_initial.sql`, `0002_sprints_2_7.sql`, `0003_sprint_extensions.sql` (append-only).
+
+## Известные ограничения
+
+- **Системные будильники Android:** `AlarmManager` показывает уведомление в назначенное время и
+  запускает источник по тапу (deep link `omnimusic://alarm?id=...`) или при открытом приложении
+  (fallback-проверка каждые 20 с); автозапуск звука из полностью убитого процесса без тапа не
+  реализован.
+- **Аппаратная приёмка:** реальное Android-устройство (API 26/36), Android Auto Desktop Head
+  Unit и AVRCP 1.6 требуют физического устройства/DHU и в среде сборки не выполнялись.
+- **Нативный Android-клиент (осознанные границы):** LAN — только discovery; будильники/Sleep Timer
+  работают в foreground-процессе (без AlarmManager); OpenSubsonic-поиск без воспроизведения
+  найденных треков; DSP применяет EQ и preamp через системный `Equalizer`/`LoudnessEnhancer`;
+  нет UI для Chromaprint/QR-скана; storage scan смотрит `filesDir/storage`, а загрузки/записи
+  лежат в app-specific external files.
+- **Живые источники:** `health-smoke` в live-режиме проверен 2026-12-29: Deezer, iTunes, LRCLIB,
+  Radio Browser SRV/API — OK; YouTube Music напрямую из текущей сети недоступен (ожидаемо,
+  требуется встроенный VPN).
+- **YTM cipher-only / n-param:** при ответе только с `signatureCipher` возвращается явная ошибка;
+  поддельный поток не генерируется, каскад использует другие источники/Smart Replace.
+- **PromoDJ:** намеренно отключён (закрытый AJAX/cookie-поиск и необходимость разрешения автора).
+- **Внешние инструменты:** FLAC→Opus и анализ не-WAV файлов требуют `ffmpeg` в PATH; распознавание
+  радио требует `fpcalc` (Chromaprint) и AcoustID application key (хранится только в secure
+  storage). Без них возвращается понятная ошибка.
+- **OpenSubsonic** доступен отдельным режимом поиска/воспроизведения, а не автоматическим
+  уровнем общего каскада (требуются пользовательские креды).
+- **slskd/Telegram** не реализованы как источники (в конфиге только флаги доступности).
+- **LAN:** передача состояния воспроизведения идёт по локальному TCP-протоколу с UDP-discovery;
+  TLS/mTLS для LAN-соединения не настроен (в состоянии нет секретов; секреты — только в secure
+  storage). Discovery использует UDP-broadcast responder (mDNS-бэкенд не подключён).
+- **GitHub Actions:** на момент подготовки релиза запуск workflow в приватном репозитории
+  падает до старта шагов (инфраструктура аккаунта/раннеров GitHub), поэтому зелёные CI-раны и
+  автоматический release-workflow не подтверждены; локальные гейты и сборка подтверждены.
+- **Подпись:** релизный APK 0.1.0 подписан ключом CN=OmniMusic (SHA-256 сертификата
+  `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5`); keystore хранится вне
+  репозитория (`~/.config/omnimusic/release.keystore`), `key.properties` gitignored, секреты
+  `ANDROID_KEYSTORE_*` добавлены в GitHub Secrets. Без `key.properties` локальная сборка
+  подписывается debug-ключом.
+- **Репозиторий:** приватный; анонимные URL из `latest.json` станут доступны после публикации
+  релиза в публичном репозитории.

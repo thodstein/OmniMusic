@@ -1,7 +1,14 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
+import '../../core/platform_services.dart';
 import '../../widgets/media_tile.dart';
+import 'audio_visualizer.dart';
+import 'lyrics_panel.dart';
 import 'player_controller.dart';
 
 class PlayerPage extends ConsumerWidget {
@@ -16,7 +23,33 @@ class PlayerPage extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Плеер')),
+      appBar: AppBar(
+        title: const Text('Плеер'),
+        actions: [
+          IconButton(
+            key: const ValueKey('player-lyrics-toggle'),
+            tooltip: 'Текст песни',
+            onPressed: item == null ? null : controller.toggleLyrics,
+            icon: Icon(
+              player.lyricsVisible
+                  ? Icons.lyrics_rounded
+                  : Icons.lyrics_outlined,
+            ),
+          ),
+          if (Platform.isWindows)
+            IconButton(
+              key: const ValueKey('player-hud'),
+              tooltip: 'Mini-HUD (Ctrl+H)',
+              onPressed: () async {
+                await ref
+                    .read(platformServicesProvider)
+                    .setDesktopHud(enabled: true);
+                if (context.mounted) unawaited(context.push('/hud'));
+              },
+              icon: const Icon(Icons.picture_in_picture_alt_rounded),
+            ),
+        ],
+      ),
       body: item == null
           ? Center(
               child: Padding(
@@ -114,6 +147,7 @@ class PlayerPage extends ConsumerWidget {
                             _Badge('CUE ${item.cue!.trackNumber}'),
                         ],
                       ),
+                      const AudioVisualizer(),
                       if (player.error != null || audio.error != null) ...[
                         const SizedBox(height: 12),
                         Container(
@@ -239,6 +273,65 @@ class PlayerPage extends ConsumerWidget {
                           ),
                         ],
                       ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        alignment: WrapAlignment.center,
+                        children: [
+                          ActionChip(
+                            key: const ValueKey('player-sleep-15'),
+                            avatar: const Icon(Icons.bedtime_rounded, size: 16),
+                            label: const Text('Сон 15 мин'),
+                            onPressed: () => controller.setSleepTimer(
+                              const Duration(minutes: 15),
+                            ),
+                          ),
+                          ActionChip(
+                            key: const ValueKey('player-sleep-30'),
+                            label: const Text('30 мин'),
+                            onPressed: () => controller.setSleepTimer(
+                              const Duration(minutes: 30),
+                            ),
+                          ),
+                          ActionChip(
+                            key: const ValueKey('player-sleep-track'),
+                            label: const Text('После трека'),
+                            onPressed: () => controller.setSleepTimer(
+                              Duration.zero,
+                              afterCurrentTrack: true,
+                            ),
+                          ),
+                          if (player.hasSleepTimer)
+                            ActionChip(
+                              key: const ValueKey('player-sleep-cancel'),
+                              avatar: const Icon(Icons.close_rounded, size: 16),
+                              label: Text(
+                                player.sleepEndsAtMs != null
+                                    ? 'Осталось ${formatDuration(Duration(milliseconds: (player.sleepEndsAtMs! - DateTime.now().millisecondsSinceEpoch).clamp(0, 1 << 40)))}'
+                                    : 'После трека',
+                              ),
+                              onPressed: controller.cancelSleepTimer,
+                            ),
+                          if (player.sleepEndsAtMs != null)
+                            ActionChip(
+                              key: const ValueKey('player-sleep-extend'),
+                              avatar: const Icon(
+                                Icons.more_time_rounded,
+                                size: 16,
+                              ),
+                              label: Text(
+                                player.sleepExtends > 0
+                                    ? '+5 мин (${player.sleepExtends})'
+                                    : '+5 мин',
+                              ),
+                              onPressed: () => controller.extendSleepTimer(
+                                const Duration(minutes: 5),
+                              ),
+                            ),
+                        ],
+                      ),
+                      const PlayerLyricsPanel(),
                       if (player.queue.length > 1) ...[
                         const SizedBox(height: 16),
                         Text(

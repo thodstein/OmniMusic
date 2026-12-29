@@ -1,10 +1,15 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:audio_service/audio_service.dart' show MediaItem;
 
 import '../../audio/audio_engine.dart';
+import '../../core/app_settings.dart';
 import '../../core/core_bridge.dart';
 import '../../core/database/app_database_repo.dart';
+import '../../core/platform_services.dart';
 import '../../core/providers.dart';
 import '../../src/rust/api.dart' as rust;
 import '../vpn/vpn_controller.dart';
@@ -185,6 +190,13 @@ class PlayerState {
     this.error,
     this.sleepEndsAtMs,
     this.sleepAfterTrack = false,
+    this.sleepExtends = 0,
+    this.ducked = false,
+    this.interruptionPaused = false,
+    this.lyrics,
+    this.lyricsLoading = false,
+    this.lyricsError,
+    this.lyricsVisible = false,
   });
 
   final List<PlayerQueueItem> queue;
@@ -195,6 +207,13 @@ class PlayerState {
   final String? error;
   final int? sleepEndsAtMs;
   final bool sleepAfterTrack;
+  final int sleepExtends;
+  final bool ducked;
+  final bool interruptionPaused;
+  final rust.LyricsBundle? lyrics;
+  final bool lyricsLoading;
+  final String? lyricsError;
+  final bool lyricsVisible;
 
   PlayerQueueItem? get current {
     if (currentIndex < 0 || currentIndex >= queue.length) return null;
@@ -214,6 +233,15 @@ class PlayerState {
     int? sleepEndsAtMs,
     bool clearSleep = false,
     bool? sleepAfterTrack,
+    int? sleepExtends,
+    bool? ducked,
+    bool? interruptionPaused,
+    rust.LyricsBundle? lyrics,
+    bool clearLyrics = false,
+    bool? lyricsLoading,
+    String? lyricsError,
+    bool clearLyricsError = false,
+    bool? lyricsVisible,
   }) {
     return PlayerState(
       queue: queue ?? this.queue,
@@ -225,6 +253,17 @@ class PlayerState {
       sleepEndsAtMs: clearSleep ? null : (sleepEndsAtMs ?? this.sleepEndsAtMs),
       sleepAfterTrack:
           sleepAfterTrack ?? (clearSleep ? false : this.sleepAfterTrack),
+      sleepExtends: clearSleep ? 0 : (sleepExtends ?? this.sleepExtends),
+      ducked: ducked ?? this.ducked,
+      interruptionPaused: interruptionPaused ?? this.interruptionPaused,
+      lyrics: clearLyrics ? null : (lyrics ?? this.lyrics),
+      lyricsLoading: clearLyrics
+          ? false
+          : (lyricsLoading ?? this.lyricsLoading),
+      lyricsError: clearLyrics
+          ? null
+          : (clearLyricsError ? null : (lyricsError ?? this.lyricsError)),
+      lyricsVisible: lyricsVisible ?? this.lyricsVisible,
     );
   }
 }
@@ -245,30 +284,105 @@ class _PlaySession {
 class PlayerController extends Notifier<PlayerState> {
   late AudioEngine _engine;
   late CoreBridge _bridge;
+  late PlatformServices _platform;
   StreamSubscription<AudioSnapshot>? _subscription;
+  StreamSubscription<AudioInterruption>? _interruptionSub;
+  StreamSubscription<void>? _shakeSub;
   int _playGeneration = 0;
   int _lastCompletedGeneration = -1;
   _PlaySession? _session;
   Timer? _sleepTimer;
+  Timer? _sleepFadeTimer;
   int _lastPositionSaveMs = 0;
+  int? _radioHistoryId;
+  bool _resumeAfterInterruption = false;
+  int _lastWidgetMs = 0;
+  int _lyricsRequestId = 0;
 
   @override
   PlayerState build() {
     _engine = ref.watch(audioEngineProvider);
     _bridge = ref.watch(coreBridgeProvider);
+    _platform = ref.watch(platformServicesProvider);
     _subscription?.cancel();
+    _interruptionSub?.cancel();
+    _shakeSub?.cancel();
     _subscription = _engine.snapshots.listen(_onAudioSnapshot);
+    _interruptionSub = _engine.interruptions.listen(_onInterruption);
+    try {
+      _shakeSub = _platform.shakeEvents.listen((_) => shakeToExtendSleep());
+    } catch (_) {
+      _shakeSub = null;
+    }
+    _engine.setBrowseCallback(_browseChildren);
+    _engine.setMediaItemCallbacks(
+      onPlayMediaItem: _playMediaItem,
+      onPlayFromMediaId: _playMediaId,
+      onSearch: _playFromSearch,
+      onCustomAction: _handleCustomAction,
+    );
     ref.onDispose(() {
       _subscription?.cancel();
+      _interruptionSub?.cancel();
+      _shakeSub?.cancel();
       _sleepTimer?.cancel();
+      _sleepFadeTimer?.cancel();
     });
     _engine.setSkipCallbacks(next, previous);
     return PlayerState(audio: _engine.snapshot);
   }
 
+  // ---- Audio focus / ducking / smart pause --------------------------------------------------
+  void _onInterruption(AudioInterruption event) {
+    final settings = ref.read(appSettingsProvider);
+    if (event.begin) {
+      if (event.noisy) {
+        // Unplugging headphones is not a temporary focus loss: pause and never auto-resume.
+        _resumeAfterInterruption = false;
+        if (_engine.snapshot.playing) unawaited(_engine.pause());
+        state = state.copyWith(interruptionPaused: false);
+        return;
+      }
+      if (!event.duckHint || !settings.duckingEnabled) {
+        if (!settings.smartPauseEnabled) return;
+        final wasPlaying = _engine.snapshot.playing;
+        if (wasPlaying) {
+          _resumeAfterInterruption = true;
+          unawaited(_engine.pause());
+        }
+        state = state.copyWith(interruptionPaused: wasPlaying);
+        return;
+      }
+      unawaited(_engine.setDuckFactor(0.25));
+      state = state.copyWith(ducked: true);
+    } else {
+      if (state.ducked) {
+        unawaited(_engine.setDuckFactor(1.0));
+        state = state.copyWith(ducked: false);
+      }
+      if (_resumeAfterInterruption) {
+        _resumeAfterInterruption = false;
+        unawaited(_engine.resume());
+      }
+      state = state.copyWith(interruptionPaused: false);
+    }
+  }
+
   void _onAudioSnapshot(AudioSnapshot snapshot) {
     state = state.copyWith(audio: snapshot);
     final item = state.current;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (item != null && nowMs - _lastWidgetMs > 1000) {
+      _lastWidgetMs = nowMs;
+      unawaited(
+        _platform.updateWidget(
+          title: item.title,
+          artist: item.artists.isEmpty ? '' : item.artists.join(', '),
+          playing: snapshot.playing,
+          coverUrl: item.coverUrl,
+        ),
+      );
+    }
     if (item != null &&
         snapshot.playing &&
         snapshot.position.inMilliseconds > 0) {
@@ -309,11 +423,14 @@ class PlayerController extends Notifier<PlayerState> {
   }) async {
     if (items.isEmpty) return;
     await _finalizeSession(completed: false);
+    _resumeAfterInterruption = false;
     final index = startIndex.clamp(0, items.length - 1);
     state = state.copyWith(
       queue: List.unmodifiable(items),
       currentIndex: index,
       clearError: true,
+      ducked: false,
+      interruptionPaused: false,
     );
     await _playCurrent();
   }
@@ -329,12 +446,65 @@ class PlayerController extends Notifier<PlayerState> {
       if (generation != _playGeneration) return;
       request = await _maybeResume(item, request);
       if (generation != _playGeneration) return;
+      final cachedCover = await _cacheCover(request.coverUrl);
+      if (generation != _playGeneration) return;
+      final (_, proxyPort) = _route();
+      final proxyUrl =
+          proxyPort == null ||
+              !(request.uri.startsWith('http://') ||
+                  request.uri.startsWith('https://'))
+          ? request.proxyUrl
+          : 'socks5://127.0.0.1:$proxyPort';
+      if ((cachedCover != null && cachedCover != request.coverUrl) ||
+          proxyUrl != request.proxyUrl) {
+        request = PlaybackRequest(
+          uri: request.uri,
+          title: request.title,
+          artists: request.artists,
+          album: request.album,
+          coverUrl: cachedCover ?? request.coverUrl,
+          sourceId: request.sourceId,
+          bitrateKbps: request.bitrateKbps,
+          codecLabel: request.codecLabel,
+          duration: request.duration,
+          startPosition: request.startPosition,
+          endPosition: request.endPosition,
+          headers: request.headers,
+          skipRanges: request.skipRanges,
+          proxyUrl: proxyUrl,
+        );
+      }
       state = state.copyWith(loading: false);
+      _resumeAfterInterruption = false;
       await _engine.play(request);
+      if (generation != _playGeneration) return;
       _session = _PlaySession(
         item: item,
         startedAtMs: DateTime.now().millisecondsSinceEpoch,
         durationMs: item.duration?.inMilliseconds ?? 0,
+      );
+      if (item.kind == PlaybackKind.radio) {
+        final stationId = item.id.startsWith('radio:')
+            ? item.id.substring(6)
+            : item.id;
+        try {
+          _radioHistoryId = await ref
+              .read(appDatabaseProvider)
+              .startRadioHistory(stationId);
+        } catch (_) {
+          _radioHistoryId = null;
+        }
+      } else {
+        _radioHistoryId = null;
+      }
+      unawaited(_loadLyricsForCurrent(loadFromNetwork: false));
+      unawaited(
+        _platform.updateWidget(
+          title: item.title,
+          artist: item.artists.join(', '),
+          playing: true,
+          coverUrl: item.coverUrl,
+        ),
       );
     } catch (error) {
       if (generation != _playGeneration) return;
@@ -376,9 +546,74 @@ class PlayerController extends Notifier<PlayerState> {
         endPosition: request.endPosition,
         headers: request.headers,
         skipRanges: request.skipRanges,
+        proxyUrl: request.proxyUrl,
       );
     } catch (_) {
       return request;
+    }
+  }
+
+  /// Caches artwork locally on Android and returns a content:// URI served by ArtworkProvider.
+  Future<String?> _cacheCover(String? url) async {
+    if (url == null || url.isEmpty || !Platform.isAndroid) return url;
+    if (url.startsWith('content://')) return url;
+    final (_, proxyPort) = _route();
+    if (proxyPort != null && url.startsWith('http')) {
+      // Never fetch remote artwork directly while the VPN proxy is required.
+      return url;
+    }
+    try {
+      Uint8List? bytes;
+      if (url.startsWith('http://') || url.startsWith('https://')) {
+        final client = HttpClient()
+          ..connectionTimeout = const Duration(seconds: 6);
+        try {
+          final request = await client
+              .getUrl(Uri.parse(url))
+              .timeout(const Duration(seconds: 8));
+          final response = await request.close().timeout(
+            const Duration(seconds: 8),
+          );
+          if (response.statusCode >= 200 && response.statusCode < 300) {
+            final builder = BytesBuilder(copy: false);
+            await for (final chunk in response.timeout(
+              const Duration(seconds: 8),
+            )) {
+              builder.add(chunk);
+              if (builder.length > 6 * 1024 * 1024) break;
+            }
+            bytes = builder.takeBytes();
+          }
+        } finally {
+          client.close(force: true);
+        }
+      } else {
+        Uri? uri;
+        try {
+          uri = Uri.parse(url);
+        } catch (_) {
+          return url;
+        }
+        if (uri.scheme.isNotEmpty && uri.scheme != 'file') return url;
+        final file = File(uri.scheme == 'file' ? uri.toFilePath() : url);
+        final lower = file.path.toLowerCase();
+        final isImage =
+            lower.endsWith('.jpg') ||
+            lower.endsWith('.jpeg') ||
+            lower.endsWith('.png') ||
+            lower.endsWith('.webp');
+        if (!isImage) return url;
+        if (await file.exists() && await file.length() <= 6 * 1024 * 1024) {
+          bytes = await file.readAsBytes();
+        }
+      }
+      if (bytes == null || bytes.isEmpty) return url;
+      final ext = bytes.length > 4 && bytes[0] == 0x89 ? 'png' : 'jpg';
+      final id = '${url.hashCode.abs()}.$ext';
+      final cached = await _platform.cacheArtwork(bytes: bytes, id: id);
+      return cached ?? url;
+    } catch (_) {
+      return url;
     }
   }
 
@@ -565,12 +800,17 @@ class PlayerController extends Notifier<PlayerState> {
           durationMs,
         );
       }
+      if (_radioHistoryId != null && session.item.kind == PlaybackKind.radio) {
+        await db.finishRadioHistory(_radioHistoryId!);
+        _radioHistoryId = null;
+      }
     } catch (_) {
       // History/taste persistence is best-effort when DB is unavailable.
     }
   }
 
   Future<void> togglePlayPause() async {
+    _resumeAfterInterruption = false;
     final item = state.current;
     if (item == null) {
       if (state.queue.isNotEmpty) {
@@ -634,28 +874,105 @@ class PlayerController extends Notifier<PlayerState> {
     await _engine.setVolume(clamped.toDouble());
   }
 
-  /// Sleep timer: pauses playback after [duration] of playback session time.
+  /// Sleep timer: fades volume out over the configured fade window then pauses playback.
   void setSleepTimer(Duration duration, {bool afterCurrentTrack = false}) {
     _sleepTimer?.cancel();
+    _sleepFadeTimer?.cancel();
     if (afterCurrentTrack) {
       state = state.copyWith(clearSleep: true, sleepAfterTrack: true);
       return;
     }
+    final fadeSeconds = ref.read(appSettingsProvider).sleepFadeSeconds;
+    _sleepFadeSeconds = fadeSeconds;
     final ends = DateTime.now().add(duration).millisecondsSinceEpoch;
-    state = state.copyWith(sleepEndsAtMs: ends, sleepAfterTrack: false);
-    _sleepTimer = Timer(duration, () async {
-      await _engine.pause();
-      _clearSleep();
+    state = state.copyWith(
+      sleepEndsAtMs: ends,
+      sleepAfterTrack: false,
+      sleepExtends: 0,
+    );
+    _scheduleSleepTimers(duration);
+  }
+
+  int _sleepFadeSeconds = 0;
+
+  void _scheduleSleepTimers(Duration remaining) {
+    _sleepTimer?.cancel();
+    _sleepFadeTimer?.cancel();
+    final safeRemaining = remaining.isNegative ? Duration.zero : remaining;
+    final fade = Duration(
+      seconds: _sleepFadeSeconds.clamp(0, safeRemaining.inSeconds),
+    );
+    final fadeDelay = safeRemaining - fade;
+    if (fade.inMilliseconds > 0) {
+      if (fadeDelay <= Duration.zero) {
+        _startSleepFade(fade);
+      } else {
+        _sleepFadeTimer = Timer(fadeDelay, () => _startSleepFade(fade));
+      }
+    }
+    _sleepTimer = Timer(safeRemaining, _finishSleep);
+  }
+
+  void _startSleepFade(Duration fade) {
+    _sleepFadeTimer?.cancel();
+    final startVolume = state.volume;
+    const stepMs = 100;
+    final steps = (fade.inMilliseconds / stepMs).ceil().clamp(1, 600);
+    var step = 0;
+    _sleepFadeTimer = Timer.periodic(const Duration(milliseconds: stepMs), (
+      timer,
+    ) {
+      step++;
+      final factor = (1.0 - step / steps).clamp(0.0, 1.0);
+      unawaited(_engine.setVolume(startVolume * factor));
+      if (step >= steps) timer.cancel();
     });
+  }
+
+  Future<void> _finishSleep() async {
+    _sleepFadeTimer?.cancel();
+    await _engine.pause();
+    await _engine.setVolume(state.volume);
+    _clearSleep();
+  }
+
+  /// Extends an active sleep timer (used by Shake-to-extend and UI buttons).
+  void extendSleepTimer(Duration extra) {
+    final ends = state.sleepEndsAtMs;
+    if (ends == null) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final remaining = Duration(milliseconds: ends - now) + extra;
+    final safe = remaining.isNegative ? extra : remaining;
+    _sleepFadeTimer?.cancel();
+    unawaited(_engine.setVolume(state.volume));
+    state = state.copyWith(
+      sleepEndsAtMs: now + safe.inMilliseconds,
+      sleepExtends: state.sleepExtends + 1,
+    );
+    _scheduleSleepTimers(safe);
+  }
+
+  /// Shake-to-extend: a detected shake adds 60 seconds to an active sleep timer.
+  void shakeToExtendSleep() {
+    if (state.sleepEndsAtMs != null) {
+      extendSleepTimer(const Duration(seconds: 60));
+    }
   }
 
   void cancelSleepTimer() {
     _sleepTimer?.cancel();
     _sleepTimer = null;
+    _sleepFadeTimer?.cancel();
+    _sleepFadeTimer = null;
+    unawaited(_engine.setVolume(state.volume));
     _clearSleep();
   }
 
   void _clearSleep() {
+    _sleepTimer?.cancel();
+    _sleepTimer = null;
+    _sleepFadeTimer?.cancel();
+    _sleepFadeTimer = null;
     state = state.copyWith(clearSleep: true);
   }
 
@@ -694,6 +1011,7 @@ class PlayerController extends Notifier<PlayerState> {
 
   Future<void> stop() async {
     _playGeneration++;
+    _resumeAfterInterruption = false;
     await _finalizeSession(completed: false);
     await _engine.stop();
     state = state.copyWith(
@@ -701,7 +1019,521 @@ class PlayerController extends Notifier<PlayerState> {
       currentIndex: -1,
       audio: const AudioSnapshot(),
       clearError: true,
+      clearLyrics: true,
+      lyricsVisible: false,
     );
+  }
+
+  // ---- Synced lyrics -------------------------------------------------------------------------
+  static String lyricsKeyFor(rust.CanonicalTrack track) {
+    final artist = track.artists.isEmpty ? 'unknown' : track.artists.first;
+    return '${artist.toLowerCase()}|${track.title.toLowerCase()}';
+  }
+
+  Future<void> toggleLyrics() async {
+    final visible = !state.lyricsVisible;
+    state = state.copyWith(lyricsVisible: visible);
+    if (visible && state.lyrics == null) {
+      await _loadLyricsForCurrent(loadFromNetwork: true);
+    }
+  }
+
+  Future<void> fetchLyrics({String? translateTo}) async {
+    await _loadLyricsForCurrent(
+      loadFromNetwork: true,
+      translateTo: translateTo,
+    );
+  }
+
+  Future<void> _loadLyricsForCurrent({
+    required bool loadFromNetwork,
+    String? translateTo,
+  }) async {
+    final item = state.current;
+    final track = item?.track;
+    final requestId = ++_lyricsRequestId;
+    if (track == null) {
+      if (!ref.mounted) return;
+      state = state.copyWith(clearLyrics: true, lyricsLoading: false);
+      return;
+    }
+    final key = lyricsKeyFor(track);
+    bool stale() => !ref.mounted || requestId != _lyricsRequestId;
+    try {
+      final db = ref.read(appDatabaseProvider);
+      if (!loadFromNetwork) {
+        final cached = await db.loadLyricsCache(key, translateTo: translateTo);
+        if (stale()) return;
+        state = state.copyWith(
+          lyrics: cached,
+          clearLyrics: cached == null,
+          lyricsError: null,
+        );
+        return;
+      }
+      state = state.copyWith(lyricsLoading: true, clearLyricsError: true);
+      final cached = await db.loadLyricsCache(key, translateTo: translateTo);
+      if (stale()) return;
+      if (cached != null) {
+        state = state.copyWith(
+          lyrics: cached,
+          lyricsLoading: false,
+          lyricsVisible: true,
+        );
+        return;
+      }
+      final (mode, proxyPort) = _route();
+      final bundle = await _bridge.lyricsFetch(
+        track: track,
+        translateTo: translateTo,
+        mode: mode,
+        socksPort: proxyPort,
+      );
+      if (stale()) return;
+      final lyrics = bundle.lyrics;
+      final translation = bundle.translation;
+      if (lyrics != null) {
+        await db.saveLyricsCache(
+          trackKey: key,
+          trackId: track.id,
+          title: track.title,
+          artist: track.artists.isEmpty ? '' : track.artists.join(', '),
+          payload: lyrics,
+        );
+      }
+      if (translation != null && translateTo != null) {
+        await db.saveLyricsTranslation(
+          trackKey: key,
+          targetLanguage: translateTo,
+          provider: translation.provider,
+          lines: translation.synced,
+        );
+      }
+      if (stale()) return;
+      state = state.copyWith(
+        lyrics: bundle,
+        clearLyrics: lyrics == null && translation == null,
+        lyricsLoading: false,
+        lyricsError: lyrics == null && translation == null
+            ? 'Текст не найден'
+            : null,
+        lyricsVisible: true,
+      );
+    } catch (error) {
+      if (stale()) return;
+      state = state.copyWith(
+        lyricsLoading: false,
+        lyricsError: 'Текст: $error',
+      );
+    }
+  }
+
+  /// Returns the active lyric line for [position] when synced lines are available.
+  rust.LyricsLine? currentLyricLine(Duration position) {
+    final bundle = state.lyrics;
+    final lines = bundle?.translation?.synced.isNotEmpty == true
+        ? bundle!.translation!.synced
+        : (bundle?.lyrics?.synced ?? const <rust.LyricsLine>[]);
+    if (lines.isEmpty) return null;
+    final pos = position.inMilliseconds;
+    rust.LyricsLine? active;
+    for (final line in lines) {
+      if (line.timestampMs.toInt() <= pos) {
+        active = line;
+      } else {
+        break;
+      }
+    }
+    return active;
+  }
+
+  // ---- Android Auto / MediaBrowser browse tree ----------------------------------------------
+  static const _rootFolders = [
+    (
+      id: 'omnimusic/wave',
+      title: 'Моя волна',
+      subtitle: 'Локальная волна и вкусы',
+    ),
+    (id: 'omnimusic/library', title: 'Медиатека', subtitle: 'Треки'),
+    (id: 'omnimusic/radio', title: 'Радио', subtitle: 'Сохранённые станции'),
+    (
+      id: 'omnimusic/smart_playlists',
+      title: 'Smart-плейлисты',
+      subtitle: 'Умные подборки',
+    ),
+  ];
+
+  MediaItem _folderItem(String id, String title, {String? subtitle}) =>
+      MediaItem(
+        id: id,
+        title: title,
+        displayTitle: title,
+        displaySubtitle: subtitle,
+        playable: false,
+        extras: const {'browsable': true},
+      );
+
+  MediaItem _mediaItemForQueueItem(PlayerQueueItem item) {
+    final kind = switch (item.kind) {
+      PlaybackKind.local => 'local',
+      PlaybackKind.youtube => 'youtube',
+      PlaybackKind.radio => 'radio',
+      PlaybackKind.catalog => 'catalog',
+      PlaybackKind.subsonic => 'subsonic',
+    };
+    final rawId = kind == 'radio' && item.id.startsWith('radio:')
+        ? item.id.substring(6)
+        : item.id;
+    return MediaItem(
+      id: 'omni:$kind:$rawId',
+      title: item.title,
+      artist: item.artists.join(', '),
+      album: item.album,
+      duration: item.duration,
+      playable: true,
+      extras: {
+        'kind': kind,
+        'id': rawId,
+        'title': item.title,
+        'artists': item.artists.join('\u0001'),
+        'album': item.album ?? '',
+        'durationMs': item.duration?.inMilliseconds ?? 0,
+        'localPath': item.localPath ?? '',
+        'youtubeId': item.youtubeId ?? '',
+        'radioUrl': item.radioUrl ?? '',
+        'codec': item.codecLabel ?? '',
+        'bitrate': item.bitrateKbps ?? 0,
+      },
+    );
+  }
+
+  PlayerQueueItem? _queueItemFromMediaItem(MediaItem media) {
+    final extras = media.extras ?? const <String, dynamic>{};
+    final kind = extras['kind'] as String? ?? 'local';
+    final artistsRaw = extras['artists'] as String? ?? '';
+    final artists = artistsRaw.isEmpty
+        ? <String>[]
+        : artistsRaw.split('\u0001');
+    final durationMs = (extras['durationMs'] as num?)?.toInt() ?? 0;
+    final id = extras['id'] as String? ?? media.id;
+    final title = extras['title'] as String? ?? media.title;
+    final album = (extras['album'] as String?)?.isEmpty == true
+        ? null
+        : extras['album'] as String?;
+    final duration = durationMs > 0
+        ? Duration(milliseconds: durationMs)
+        : media.duration;
+    switch (kind) {
+      case 'radio':
+        return PlayerQueueItem(
+          id: 'radio:$id',
+          title: title,
+          artists: artists.isEmpty ? const ['Интернет-радио'] : artists,
+          album: album,
+          kind: PlaybackKind.radio,
+          radioUrl: extras['radioUrl'] as String?,
+          codecLabel: extras['codec'] as String?,
+          bitrateKbps: (extras['bitrate'] as num?)?.toInt(),
+          sourceBadge: 'Радио',
+          context: 'radio',
+        );
+      case 'youtube':
+        return PlayerQueueItem(
+          id: id,
+          title: title,
+          artists: artists,
+          album: album,
+          kind: PlaybackKind.youtube,
+          youtubeId: extras['youtubeId'] as String?,
+          duration: duration,
+          sourceBadge: 'YouTube Music',
+        );
+      case 'local':
+        return PlayerQueueItem(
+          id: id,
+          title: title,
+          artists: artists,
+          album: album,
+          kind: PlaybackKind.local,
+          localPath: extras['localPath'] as String?,
+          duration: duration,
+          sourceBadge: 'Локально',
+          bitrateKbps: (extras['bitrate'] as num?)?.toInt(),
+          codecLabel: extras['codec'] as String?,
+        );
+      default:
+        return PlayerQueueItem(
+          id: id,
+          title: title,
+          artists: artists,
+          album: album,
+          kind: PlaybackKind.catalog,
+          youtubeId: (extras['youtubeId'] as String?)?.isEmpty == true
+              ? null
+              : extras['youtubeId'] as String?,
+          duration: duration,
+          sourceBadge: 'Каталог',
+        );
+    }
+  }
+
+  Future<List<MediaItem>> _browseChildren(
+    String parentId,
+    int page,
+    int pageSize,
+  ) async {
+    final db = ref.read(appDatabaseProvider);
+    final offset = page * pageSize;
+    List<MediaItem> slice(List<MediaItem> items) {
+      if (offset >= items.length) return const [];
+      return items.skip(offset).take(pageSize).toList();
+    }
+
+    if (parentId == 'root' || parentId.isEmpty) {
+      if (offset > 0) return const [];
+      return [
+        for (final f in _rootFolders)
+          _folderItem(f.id, f.title, subtitle: f.subtitle),
+      ];
+    }
+    if (parentId == 'omnimusic/wave' || parentId == 'omnimusic/library') {
+      final tracks = await db.recentTracks(limit: 2000);
+      final items = <MediaItem>[];
+      for (final track in tracks) {
+        final item = track.localPath != null && track.localPath!.isNotEmpty
+            ? PlayerQueueItem.fromLocalTrack(track)
+            : (track.sourceHints['youtube'] != null
+                  ? PlayerQueueItem.fromYoutubeTrack(track)
+                  : null);
+        if (item != null) items.add(_mediaItemForQueueItem(item));
+      }
+      return slice(items);
+    }
+    if (parentId == 'omnimusic/radio') {
+      final stations = await db.savedRadioStations();
+      return slice([
+        for (final s in stations)
+          _mediaItemForQueueItem(
+            PlayerQueueItem.fromRadio(
+              id: s.id,
+              name: s.name,
+              streamUrl: s.streamUrl,
+              countryCode: s.countryCode,
+              codec: s.codec,
+              bitrateKbps: s.bitrateKbps,
+            ),
+          ),
+      ]);
+    }
+    if (parentId == 'omnimusic/smart_playlists') {
+      final playlists = await db.playlists();
+      return slice([
+        for (final p in playlists.where((p) => p.isSmart))
+          _folderItem(
+            'omnimusic/playlist/${p.id}',
+            p.name,
+            subtitle: p.description,
+          ),
+      ]);
+    }
+    if (parentId.startsWith('omnimusic/playlist/')) {
+      final playlistId = parentId.substring('omnimusic/playlist/'.length);
+      final ids = await db.playlistTrackIds(playlistId);
+      final tracks = await db.tracksByIds(ids);
+      final byId = {for (final t in tracks) t.id: t};
+      final items = <MediaItem>[];
+      for (final id in ids) {
+        final track = byId[id];
+        if (track == null) continue;
+        if (track.localPath != null && track.localPath!.isNotEmpty) {
+          items.add(
+            _mediaItemForQueueItem(PlayerQueueItem.fromLocalTrack(track)),
+          );
+        } else if (track.sourceHints['youtube'] != null) {
+          items.add(
+            _mediaItemForQueueItem(PlayerQueueItem.fromYoutubeTrack(track)),
+          );
+        }
+      }
+      return slice(items);
+    }
+    return const [];
+  }
+
+  Future<void> _playMediaItem(MediaItem media) async {
+    final item = _queueItemFromMediaItem(media);
+    if (item == null) return;
+    await playItem(item);
+  }
+
+  Future<void> _playMediaId(String mediaId) async {
+    const prefixes = ['omni:local:', 'omni:youtube:', 'omni:radio:'];
+    String? kind;
+    String? id;
+    for (final prefix in prefixes) {
+      if (mediaId.startsWith(prefix)) {
+        kind = prefix.substring(5, prefix.length - 1);
+        id = mediaId.substring(prefix.length);
+        break;
+      }
+    }
+    if (kind == null || id == null) return;
+    if (kind == 'radio') {
+      final stations = await ref.read(appDatabaseProvider).savedRadioStations();
+      for (final station in stations) {
+        if (station.id == id) {
+          await playItem(
+            PlayerQueueItem.fromRadio(
+              id: station.id,
+              name: station.name,
+              streamUrl: station.streamUrl,
+              countryCode: station.countryCode,
+              codec: station.codec,
+              bitrateKbps: station.bitrateKbps,
+            ),
+          );
+          return;
+        }
+      }
+      return;
+    }
+    final tracks = await ref.read(appDatabaseProvider).tracksByIds([id]);
+    if (tracks.isEmpty) return;
+    final track = tracks.first;
+    if (kind == 'local') {
+      await playItem(PlayerQueueItem.fromLocalTrack(track));
+    } else if (kind == 'youtube') {
+      await playItem(PlayerQueueItem.fromYoutubeTrack(track));
+    }
+  }
+
+  Future<List<PlayerQueueItem>> _searchCatalog(String query) async {
+    final (mode, proxyPort) = _route();
+    final response = await _bridge.catalogSearch(
+      query: query.trim(),
+      limit: 10,
+      mode: mode,
+      socksPort: proxyPort,
+      includeYtm: true,
+    );
+    var tracks = response.tracks;
+    if (tracks.isEmpty) {
+      tracks = await _bridge.ytmSearch(
+        query: query.trim(),
+        limit: 10,
+        mode: mode,
+        socksPort: proxyPort,
+      );
+    }
+    return [
+      for (final t in tracks)
+        t.localPath != null && t.localPath!.isNotEmpty
+            ? PlayerQueueItem.fromLocalTrack(t, context: 'search')
+            : PlayerQueueItem.fromCatalogTrack(t, context: 'search'),
+    ];
+  }
+
+  Future<void> _playFromSearch(String query) async {
+    if (query.trim().isEmpty) return;
+    try {
+      final items = await _searchCatalog(query);
+      if (items.isEmpty) return;
+      await playQueue(items, startIndex: 0);
+    } catch (_) {
+      // Android Auto search failure must not crash the media service.
+    }
+  }
+
+  Future<void> _handleCustomAction(String action) async {
+    final item = state.current;
+    final db = ref.read(appDatabaseProvider);
+    switch (action) {
+      case 'omni.like':
+        if (item != null && item.track != null) {
+          await db.toggleFavorite(item.track!.id);
+        } else if (item != null && item.kind == PlaybackKind.local) {
+          await db.toggleFavorite(item.id);
+        }
+        break;
+      case 'omni.dislike':
+        if (item != null) {
+          final key = item.track?.id ?? item.id;
+          await db.addBan('track', key, reason: 'dislike');
+          await next();
+        }
+        break;
+      case 'omni.wave':
+        await _playWaveFromLibrary();
+        break;
+      case 'omni.rewind15':
+        await seekBy(const Duration(seconds: -15));
+        break;
+      case 'omni.forward30':
+        await seekBy(const Duration(seconds: 30));
+        break;
+      case 'omni.smart_replace':
+        final current = item;
+        final track = current?.track;
+        if (current == null || track == null) break;
+        try {
+          final query =
+              '${track.artists.isEmpty ? '' : track.artists.first} ${track.title}';
+          final candidates = await _searchCatalog(query);
+          final replacement = candidates
+              .where((c) => c.id != current.id)
+              .toList();
+          if (replacement.isNotEmpty) {
+            await playItem(replacement.first);
+          }
+        } catch (_) {
+          // Keep the current track playing if no replacement is available.
+        }
+        break;
+      default:
+        break;
+    }
+  }
+
+  Future<void> _playWaveFromLibrary() async {
+    final db = ref.read(appDatabaseProvider);
+    final tracks = await db.recentTracks(limit: 500);
+    if (tracks.isEmpty) return;
+    final favorites = (await db.favoriteTrackIds()).toSet();
+    final profile = rust.TasteProfile(
+      weights: await db.allTasteWeights(),
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    final history = await db.playHistory(limit: 200);
+    final plan = _bridge.waveGenerate(
+      config: const rust.WaveConfig(
+        mood: rust.WaveMood.any,
+        discoveryRatio: 0.3,
+        vocalMode: rust.VocalMode.any,
+        excludeArtists: [],
+        historyWindowHours: 72,
+      ),
+      candidates: [
+        for (final t in tracks)
+          if (favorites.isEmpty ||
+              favorites.contains(t.id) ||
+              t.localPath != null)
+            t,
+      ],
+      profile: profile,
+      history: history,
+      bannedKeys: await db.bannedWaveKeys(),
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    final items = [
+      for (final t in plan.tracks)
+        if (t.localPath != null && t.localPath!.isNotEmpty)
+          PlayerQueueItem.fromLocalTrack(t, context: 'wave')
+        else
+          PlayerQueueItem.fromCatalogTrack(t, context: 'wave'),
+    ];
+    if (items.isNotEmpty) {
+      await playQueue(items, startIndex: 0);
+    }
   }
 }
 

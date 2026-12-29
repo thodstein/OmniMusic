@@ -11,6 +11,20 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use thiserror::Error;
 
+/// Removes query string, fragment and userinfo so credentials/tokens in URLs never reach errors.
+pub fn redacted_url(url: &str) -> String {
+    let no_fragment = url.split('#').next().unwrap_or(url);
+    let no_query = no_fragment.split('?').next().unwrap_or(no_fragment);
+    if let Some(scheme_end) = no_query.find("://") {
+        let prefix = &no_query[..scheme_end + 3];
+        let rest = &no_query[scheme_end + 3..];
+        if let Some(at) = rest.find('@') {
+            return format!("{prefix}{}", &rest[at + 1..]);
+        }
+    }
+    no_query.to_string()
+}
+
 /// Errors produced by the network layer.
 #[derive(Debug, Error)]
 pub enum NetworkError {
@@ -495,7 +509,7 @@ impl NetworkClient {
         headers: &HashMap<String, String>,
     ) -> Result<reqwest::Response, NetworkError> {
         let (client, decision) = self.client_for_url(url)?;
-        let host_for_log = url.to_string();
+        let host_for_log = redacted_url(url);
         if !self.breaker.allow(&decision.host, now_ms()) {
             return Err(NetworkError::CircuitOpen(decision.host));
         }
@@ -506,7 +520,7 @@ impl NetworkClient {
         let response = request
             .send()
             .await
-            .map_err(|e| NetworkError::Request(format!("{host_for_log}: {e}")))?;
+            .map_err(|e| NetworkError::Request(format!("{host_for_log}: {}", e.without_url())))?;
         let status = response.status();
         if status.is_server_error() || status.as_u16() == 429 {
             self.breaker.record_failure(&decision.host, now_ms());
@@ -539,10 +553,9 @@ impl NetworkClient {
         headers: &HashMap<String, String>,
     ) -> Result<String, NetworkError> {
         let response = self.get_with_headers(url, headers).await?;
-        response
-            .text()
-            .await
-            .map_err(|e| NetworkError::Request(format!("{url}: {e}")))
+        response.text().await.map_err(|e| {
+            NetworkError::Request(format!("{}: {}", redacted_url(url), e.without_url()))
+        })
     }
 
     /// POST JSON with extra headers (for authenticated sync / bridge APIs).
@@ -799,5 +812,17 @@ mod tests {
             .client_for_url("https://music.youtube.com")
             .unwrap();
         assert!(proxied.1.via_proxy);
+    }
+
+    #[test]
+    fn redacted_url_strips_query_fragment_and_userinfo() {
+        assert_eq!(
+            redacted_url("https://user:pass@example.org/path?client=SECRET&fingerprint=abc#frag"),
+            "https://example.org/path"
+        );
+        assert_eq!(
+            redacted_url("https://example.org/path"),
+            "https://example.org/path"
+        );
     }
 }

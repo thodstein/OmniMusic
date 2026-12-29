@@ -16,7 +16,11 @@ class ToolsState {
     this.chordSheet,
     this.importParsed,
     this.importReport,
+    this.importPlaylistId,
     this.deepLink,
+    this.chapters = const [],
+    this.tagPath,
+    this.tagSnapshot,
     this.busy = false,
     this.error,
     this.info,
@@ -28,7 +32,11 @@ class ToolsState {
   final rust.ChordSheet? chordSheet;
   final rust.ImportParseResult? importParsed;
   final rust.ImportReport? importReport;
+  final String? importPlaylistId;
   final rust.DeepLinkInfo? deepLink;
+  final List<DbChapter> chapters;
+  final String? tagPath;
+  final Map<String, dynamic>? tagSnapshot;
   final bool busy;
   final String? error;
   final String? info;
@@ -40,7 +48,13 @@ class ToolsState {
     rust.ChordSheet? chordSheet,
     rust.ImportParseResult? importParsed,
     rust.ImportReport? importReport,
+    String? importPlaylistId,
+    bool clearImportPlaylist = false,
     rust.DeepLinkInfo? deepLink,
+    List<DbChapter>? chapters,
+    String? tagPath,
+    Map<String, dynamic>? tagSnapshot,
+    bool clearTagSnapshot = false,
     bool? busy,
     String? error,
     String? info,
@@ -51,7 +65,13 @@ class ToolsState {
     chordSheet: chordSheet ?? this.chordSheet,
     importParsed: importParsed ?? this.importParsed,
     importReport: importReport ?? this.importReport,
+    importPlaylistId: clearImportPlaylist
+        ? null
+        : (importPlaylistId ?? this.importPlaylistId),
     deepLink: deepLink ?? this.deepLink,
+    chapters: chapters ?? this.chapters,
+    tagPath: tagPath ?? this.tagPath,
+    tagSnapshot: clearTagSnapshot ? null : (tagSnapshot ?? this.tagSnapshot),
     busy: busy ?? this.busy,
     error: error,
     info: info ?? this.info,
@@ -270,7 +290,12 @@ class ToolsController extends Notifier<ToolsState> {
   Future<void> matchImport({int limit = 10}) async {
     final parsed = state.importParsed;
     if (parsed == null) return;
-    state = state.copyWith(busy: true, info: null);
+    state = state.copyWith(
+      busy: true,
+      info: null,
+      importPlaylistId: null,
+      clearImportPlaylist: true,
+    );
     try {
       final (mode, proxyPort) = _route();
       final report = await _bridge.importMatchEntries(
@@ -279,31 +304,156 @@ class ToolsController extends Notifier<ToolsState> {
         socksPort: proxyPort,
         limit: limit,
       );
+      String? playlistId;
       try {
         final db = ref.read(appDatabaseProvider);
+        final matchedTracks = [
+          for (final item in report.items)
+            if (item.matched != null) item.matched!,
+        ];
+        if (matchedTracks.isNotEmpty) {
+          await db.upsertTracks(matchedTracks);
+          final playlistName = report.playlistName?.trim() ?? '';
+          playlistId = await db.createPlaylist(
+            name: playlistName.isEmpty
+                ? 'Импорт ${report.source}'
+                : playlistName,
+            description:
+                'Импорт из ${report.source}: ${report.matched}/${report.total}',
+          );
+          for (final track in matchedTracks) {
+            await db.addTrackToPlaylist(playlistId, track.id);
+          }
+        }
         await db.saveImportJob(
           source: report.source,
           input: jsonEncode({
             'playlist': report.playlistName,
             'total': report.total,
           }),
-          status: 'matched',
+          status: matchedTracks.isEmpty ? 'failed' : 'done',
           total: report.total,
           matched: report.matched,
           reportJson: jsonEncode({
             'matched': report.matched,
             'total': report.total,
+            'playlist_id': playlistId,
             'errors': report.sourceErrors,
           }),
         );
       } catch (_) {}
       state = state.copyWith(
         importReport: report,
+        importPlaylistId: playlistId,
         busy: false,
-        info: 'Сопоставлено ${report.matched} из ${report.total}',
+        info: playlistId == null
+            ? 'Сопоставлено ${report.matched} из ${report.total} (плейлист не создан: нет совпадений)'
+            : 'Сопоставлено ${report.matched} из ${report.total}; создан плейлист',
       );
     } catch (error) {
       state = state.copyWith(busy: false, error: 'Сопоставление: $error');
+    }
+  }
+
+  /// Parses chapter lines (`mm:ss Title`, `h:mm:ss Title` or `Title mm:ss`) into ms ranges.
+  static List<({String title, int startMs, int? endMs})> parseChapters(
+    String input,
+  ) {
+    final raw = <({String title, int startMs})>[];
+    final pattern = RegExp(
+      r'^\s*(?:(\d{1,2}):)?(\d{1,2}):(\d{2})\s*[-–—.)]?\s*(.+?)\s*$',
+    );
+    for (final line in input.split('\n')) {
+      final match = pattern.firstMatch(line.trim());
+      if (match == null) continue;
+      final hours = int.tryParse(match.group(1) ?? '0') ?? 0;
+      final minutes = int.tryParse(match.group(2)!) ?? 0;
+      final seconds = int.tryParse(match.group(3)!) ?? 0;
+      final startMs = ((hours * 60 + minutes) * 60 + seconds) * 1000;
+      raw.add((title: match.group(4)!.trim(), startMs: startMs));
+    }
+    raw.sort((a, b) => a.startMs.compareTo(b.startMs));
+    return [
+      for (var i = 0; i < raw.length; i++)
+        (
+          title: raw[i].title,
+          startMs: raw[i].startMs,
+          endMs: i + 1 < raw.length ? raw[i + 1].startMs : null,
+        ),
+    ];
+  }
+
+  Future<void> saveChapters(String trackId, String input) async {
+    try {
+      final parsed = parseChapters(input);
+      if (parsed.isEmpty) {
+        state = state.copyWith(
+          error: 'Главы: не найдено строк формата mm:ss Название',
+        );
+        return;
+      }
+      final db = ref.read(appDatabaseProvider);
+      await db.replaceChapters(trackId, parsed);
+      state = state.copyWith(
+        chapters: await db.chapters(trackId),
+        info: 'Сохранено глав: ${parsed.length}',
+        error: null,
+      );
+    } catch (error) {
+      state = state.copyWith(error: 'Главы: $error');
+    }
+  }
+
+  Future<void> loadChapters(String trackId) async {
+    try {
+      state = state.copyWith(
+        chapters: await ref.read(appDatabaseProvider).chapters(trackId),
+      );
+    } catch (error) {
+      state = state.copyWith(error: 'Главы: $error');
+    }
+  }
+
+  /// Reads tags/cover metadata of an existing audio file via Rust `lofty`.
+  Future<void> loadTags(String path) async {
+    try {
+      final raw = await _bridge.tagsReadJson(path: path);
+      final decoded = (jsonDecode(raw) as Map).cast<String, dynamic>();
+      state = state.copyWith(
+        tagPath: path,
+        tagSnapshot: decoded,
+        info: 'Теги прочитаны: $path',
+        error: null,
+      );
+    } catch (error) {
+      state = state.copyWith(error: 'Теги: $error');
+    }
+  }
+
+  /// Writes changed tags (and optional cover JPEG/PNG) back into the file in place.
+  Future<bool> saveTags(
+    String path,
+    Map<String, dynamic> tags, {
+    String? coverPath,
+  }) async {
+    state = state.copyWith(busy: true, error: null, info: null);
+    try {
+      final raw = await _bridge.tagsWriteJson(
+        path: path,
+        tagsJson: jsonEncode(tags),
+        coverPath: coverPath,
+      );
+      final decoded = (jsonDecode(raw) as Map).cast<String, dynamic>();
+      state = state.copyWith(
+        busy: false,
+        tagPath: path,
+        tagSnapshot: decoded,
+        info: 'Теги сохранены: $path',
+      );
+      return true;
+    } catch (error) {
+      state = state.copyWith(busy: false, error: 'Сохранение тегов: $error');
+      return false;
     }
   }
 }

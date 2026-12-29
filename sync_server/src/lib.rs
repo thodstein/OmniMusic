@@ -7,17 +7,22 @@
 //!
 //! It never receives or stores user passwords or plaintext snapshot data.
 
+use std::collections::HashMap;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{
-    DefaultBodyLimit, FromRequest, FromRequestParts, Path as AxumPath, Request, State,
+    ConnectInfo, DefaultBodyLimit, FromRequest, FromRequestParts, Path as AxumPath, Request, State,
 };
-use axum::http::header::AUTHORIZATION;
+use axum::http::header::{
+    AUTHORIZATION, CACHE_CONTROL, CONTENT_SECURITY_POLICY, REFERRER_POLICY, RETRY_AFTER,
+    X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -40,6 +45,187 @@ const SESSION_TTL_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
 /// Request timeout for the whole handler pipeline.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Minimum interval between full pruning passes over the rate limiter buckets.
+const RATE_LIMIT_PRUNE_INTERVAL: Duration = Duration::from_secs(60);
+
+/// Hard cap on in-memory rate limiter buckets to bound memory use under abuse.
+const RATE_LIMIT_MAX_BUCKETS: usize = 16_384;
+
+/// Default per-IP limit for `POST /api/register`: 20 requests per 10 minutes.
+pub const DEFAULT_REGISTER_PER_IP_LIMIT: RateLimit = RateLimit::new(20, Duration::from_secs(600));
+
+/// Default per-IP limit for `POST /api/login`: 20 requests per 5 minutes.
+pub const DEFAULT_LOGIN_PER_IP_LIMIT: RateLimit = RateLimit::new(20, Duration::from_secs(300));
+
+/// Default per-username limit for `POST /api/login`: 8 attempts per 5 minutes.
+pub const DEFAULT_LOGIN_PER_USERNAME_LIMIT: RateLimit = RateLimit::new(8, Duration::from_secs(300));
+
+/// Default per-IP limit for all other `/api/*` routes: 120 requests per minute.
+pub const DEFAULT_API_PER_IP_LIMIT: RateLimit = RateLimit::new(120, Duration::from_secs(60));
+
+/// Token-bucket parameters: full burst of `max_requests` refilled over `window`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RateLimit {
+    pub max_requests: u32,
+    pub window: Duration,
+}
+
+impl RateLimit {
+    pub const fn new(max_requests: u32, window: Duration) -> Self {
+        Self {
+            max_requests,
+            window,
+        }
+    }
+}
+
+/// Rate limiter configuration. The defaults are conservative and can be overridden
+/// with [`build_app_with_config`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RateLimitConfig {
+    pub register_per_ip: RateLimit,
+    pub login_per_ip: RateLimit,
+    pub login_per_username: RateLimit,
+    pub api_per_ip: RateLimit,
+}
+
+impl Default for RateLimitConfig {
+    fn default() -> Self {
+        Self {
+            register_per_ip: DEFAULT_REGISTER_PER_IP_LIMIT,
+            login_per_ip: DEFAULT_LOGIN_PER_IP_LIMIT,
+            login_per_username: DEFAULT_LOGIN_PER_USERNAME_LIMIT,
+            api_per_ip: DEFAULT_API_PER_IP_LIMIT,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum BucketKind {
+    General,
+    Register,
+    Login,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+enum BucketKey {
+    Ip(IpAddr, BucketKind),
+    Username(String),
+}
+
+struct TokenBucket {
+    tokens: f64,
+    capacity: f64,
+    last_refill: Instant,
+    window: Duration,
+}
+
+impl TokenBucket {
+    fn new(limit: RateLimit, now: Instant) -> Self {
+        let capacity = f64::from(limit.max_requests.max(1));
+        Self {
+            tokens: capacity,
+            capacity,
+            last_refill: now,
+            window: limit.window,
+        }
+    }
+}
+
+#[derive(Default)]
+struct RateLimiterState {
+    buckets: HashMap<BucketKey, TokenBucket>,
+    last_prune: Option<Instant>,
+}
+
+impl RateLimiterState {
+    fn check_at(&mut self, key: BucketKey, limit: RateLimit, now: Instant) -> Result<(), Duration> {
+        self.prune_if_due(now);
+        if !self.buckets.contains_key(&key) {
+            if self.buckets.len() >= RATE_LIMIT_MAX_BUCKETS {
+                self.evict_oldest();
+            }
+            self.buckets
+                .insert(key.clone(), TokenBucket::new(limit, now));
+        }
+
+        let bucket = self
+            .buckets
+            .get_mut(&key)
+            .expect("bucket inserted immediately above");
+        let elapsed = now
+            .saturating_duration_since(bucket.last_refill)
+            .as_secs_f64();
+        let window_secs = bucket.window.as_secs_f64().max(f64::EPSILON);
+        let refill = elapsed * (bucket.capacity / window_secs);
+        bucket.tokens = (bucket.tokens + refill).min(bucket.capacity);
+        bucket.last_refill = now;
+
+        if bucket.tokens >= 1.0 {
+            bucket.tokens -= 1.0;
+            Ok(())
+        } else {
+            let deficit = 1.0 - bucket.tokens;
+            let rate = (bucket.capacity / window_secs).max(f64::EPSILON);
+            let wait = Duration::from_secs_f64(deficit / rate);
+            Err(wait.max(Duration::from_millis(1)))
+        }
+    }
+
+    fn reset(&mut self, key: &BucketKey) {
+        self.buckets.remove(key);
+    }
+
+    fn prune_if_due(&mut self, now: Instant) {
+        let due = match self.last_prune {
+            Some(last) => now.saturating_duration_since(last) >= RATE_LIMIT_PRUNE_INTERVAL,
+            None => true,
+        };
+        if !due {
+            return;
+        }
+        self.last_prune = Some(now);
+        self.buckets
+            .retain(|_, bucket| now.saturating_duration_since(bucket.last_refill) < bucket.window);
+    }
+
+    fn evict_oldest(&mut self) {
+        let oldest = self
+            .buckets
+            .iter()
+            .min_by_key(|(_, bucket)| bucket.last_refill)
+            .map(|(key, _)| key.clone());
+        if let Some(key) = oldest {
+            self.buckets.remove(&key);
+        }
+    }
+}
+
+struct RateLimiter {
+    inner: Mutex<RateLimiterState>,
+}
+
+impl RateLimiter {
+    fn new() -> Self {
+        Self {
+            inner: Mutex::new(RateLimiterState::default()),
+        }
+    }
+
+    fn check(&self, key: BucketKey, limit: RateLimit) -> Result<(), Duration> {
+        self.with_state(|state| state.check_at(key, limit, Instant::now()))
+    }
+
+    fn reset(&self, key: &BucketKey) {
+        self.with_state(|state| state.reset(key));
+    }
+
+    fn with_state<T>(&self, f: impl FnOnce(&mut RateLimiterState) -> T) -> T {
+        let mut guard = self.inner.lock().unwrap_or_else(|err| err.into_inner());
+        f(&mut guard)
+    }
+}
 
 const NONCE_HEX_LEN: usize = 48;
 const AUTH_HASH_HEX_LEN: usize = 64;
@@ -87,10 +273,17 @@ pub fn init_db(path: impl AsRef<Path>) -> rusqlite::Result<Connection> {
     Ok(conn)
 }
 
-/// Build the Axum router backed by an initialized SQLite connection.
+/// Build the Axum router backed by an initialized SQLite connection with default limits.
 pub fn build_app(conn: Connection) -> Router {
+    build_app_with_config(conn, RateLimitConfig::default())
+}
+
+/// Build the Axum router backed by an initialized SQLite connection and custom rate limits.
+pub fn build_app_with_config(conn: Connection, limits: RateLimitConfig) -> Router {
     let state = AppState {
         db: Arc::new(Mutex::new(conn)),
+        limiter: Arc::new(RateLimiter::new()),
+        limits,
     };
 
     Router::new()
@@ -106,13 +299,20 @@ pub fn build_app(conn: Connection) -> Router {
         .fallback(not_found)
         .method_not_allowed_fallback(method_not_allowed)
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            rate_limit_middleware,
+        ))
         .layer(middleware::from_fn(timeout_middleware))
+        .layer(middleware::from_fn(security_headers_middleware))
         .with_state(state)
 }
 
 #[derive(Clone)]
 struct AppState {
     db: Arc<Mutex<Connection>>,
+    limiter: Arc<RateLimiter>,
+    limits: RateLimitConfig,
 }
 
 #[derive(Debug, Serialize)]
@@ -124,6 +324,7 @@ struct ErrorBody {
 struct ApiError {
     status: StatusCode,
     message: String,
+    retry_after_secs: Option<u64>,
 }
 
 impl ApiError {
@@ -131,6 +332,15 @@ impl ApiError {
         Self {
             status,
             message: message.into(),
+            retry_after_secs: None,
+        }
+    }
+
+    fn rate_limited(retry_after: Duration) -> Self {
+        Self {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            message: "rate limit exceeded".to_owned(),
+            retry_after_secs: Some(retry_after_secs(retry_after)),
         }
     }
 
@@ -177,14 +387,26 @@ impl ApiError {
 
 impl IntoResponse for ApiError {
     fn into_response(self) -> Response {
-        (
+        let mut response = (
             self.status,
             Json(ErrorBody {
                 error: self.message,
             }),
         )
-            .into_response()
+            .into_response();
+        if let Some(secs) = self.retry_after_secs {
+            if let Ok(value) = HeaderValue::from_str(&secs.to_string()) {
+                response.headers_mut().insert(RETRY_AFTER, value);
+            }
+        }
+        response
     }
+}
+
+fn retry_after_secs(wait: Duration) -> u64 {
+    // Round up so clients never retry before a token is available.
+    let millis = wait.as_millis() as u64;
+    millis.div_ceil(1000).max(1)
 }
 
 impl From<rusqlite::Error> for ApiError {
@@ -235,6 +457,62 @@ async fn timeout_middleware(request: Request, next: Next) -> Response {
         Ok(response) => response,
         Err(_) => ApiError::new(StatusCode::REQUEST_TIMEOUT, "request timed out").into_response(),
     }
+}
+
+async fn security_headers_middleware(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    headers.insert(REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    headers.insert(
+        CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'"),
+    );
+    response
+}
+
+fn client_ip(request: &Request) -> IpAddr {
+    request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|info| info.0.ip())
+        // Direct `oneshot` tests and unusual servers without connect info share one
+        // fallback bucket; deployments should serve with connect info (see `main.rs`).
+        .unwrap_or(IpAddr::V4(Ipv4Addr::UNSPECIFIED))
+}
+
+async fn rate_limit_middleware(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let path = request.uri().path();
+    if path.starts_with("/api/") {
+        let ip = client_ip(&request);
+        if let Err(wait) = state.limiter.check(
+            BucketKey::Ip(ip, BucketKind::General),
+            state.limits.api_per_ip,
+        ) {
+            return ApiError::rate_limited(wait).into_response();
+        }
+
+        let stricter = if path == "/api/register" {
+            Some((BucketKind::Register, state.limits.register_per_ip))
+        } else if path == "/api/login" {
+            Some((BucketKind::Login, state.limits.login_per_ip))
+        } else {
+            None
+        };
+        if let Some((kind, limit)) = stricter {
+            if let Err(wait) = state.limiter.check(BucketKey::Ip(ip, kind), limit) {
+                return ApiError::rate_limited(wait).into_response();
+            }
+        }
+    }
+
+    next.run(request).await
 }
 
 async fn not_found() -> ApiError {
@@ -452,6 +730,7 @@ async fn login(
     validate_username(&payload.username)?;
     validate_auth_hash(&payload.auth_hash_hex)?;
 
+    let username_key = BucketKey::Username(payload.username.clone());
     let conn = lock_db(&state)?;
     let stored_hash: Option<String> = conn
         .query_row(
@@ -471,6 +750,14 @@ async fn login(
     let hash_matches = constant_time_eq(candidate_hash, payload.auth_hash_hex.as_bytes());
 
     if stored_hash.is_none() || !hash_matches {
+        // Count only failed attempts per username: a correct password is never blocked by an
+        // attacker exhausting the failure budget (prevents username lockout DoS).
+        if let Err(wait) = state
+            .limiter
+            .check(username_key.clone(), state.limits.login_per_username)
+        {
+            return Err(ApiError::rate_limited(wait));
+        }
         return Err(ApiError::unauthorized("invalid credentials"));
     }
 
@@ -483,6 +770,8 @@ async fn login(
         "INSERT INTO sessions (token, username, expires_at_ms, created_at_ms) VALUES (?1, ?2, ?3, ?4)",
         params![&token, &payload.username, expires_at_ms, now],
     )?;
+    // A successful login clears the per-username failure budget.
+    state.limiter.reset(&username_key);
 
     Ok(Json(LoginResponse {
         token,
@@ -714,5 +1003,56 @@ mod tests {
             .query_row("PRAGMA foreign_keys", [], |row| row.get(0))
             .expect("foreign keys");
         assert_eq!(foreign_keys, 1);
+    }
+
+    #[test]
+    fn token_bucket_limits_burst_and_refills_after_window() {
+        let limit = RateLimit::new(3, Duration::from_secs(60));
+        let key = || BucketKey::Ip(IpAddr::V4(Ipv4Addr::LOCALHOST), BucketKind::Register);
+        let start = Instant::now();
+        let mut state = RateLimiterState::default();
+
+        for _ in 0..3 {
+            assert!(state.check_at(key(), limit, start).is_ok());
+        }
+        let wait = state.check_at(key(), limit, start).unwrap_err();
+        assert!(wait > Duration::ZERO);
+        assert!(wait <= Duration::from_secs(20));
+
+        // After one full window the bucket is refilled.
+        let later = start + Duration::from_secs(60);
+        assert!(state.check_at(key(), limit, later).is_ok());
+    }
+
+    #[test]
+    fn rate_limiter_prunes_stale_buckets_and_resets_keys() {
+        let limit = RateLimit::new(1, Duration::from_secs(10));
+        let ip = IpAddr::V4(Ipv4Addr::LOCALHOST);
+        let start = Instant::now();
+        let mut state = RateLimiterState::default();
+
+        assert!(state
+            .check_at(BucketKey::Ip(ip, BucketKind::General), limit, start)
+            .is_ok());
+        assert!(state
+            .check_at(BucketKey::Ip(ip, BucketKind::General), limit, start)
+            .is_err());
+
+        // Advancing past both the window and the prune interval drops the stale bucket.
+        let later = start + Duration::from_secs(120);
+        assert!(state
+            .check_at(BucketKey::Ip(ip, BucketKind::General), limit, later)
+            .is_ok());
+        assert_eq!(state.buckets.len(), 1);
+
+        state.reset(&BucketKey::Ip(ip, BucketKind::General));
+        assert!(state.buckets.is_empty());
+    }
+
+    #[test]
+    fn retry_after_rounds_up_to_at_least_one_second() {
+        assert_eq!(retry_after_secs(Duration::from_millis(1)), 1);
+        assert_eq!(retry_after_secs(Duration::from_millis(1000)), 1);
+        assert_eq!(retry_after_secs(Duration::from_millis(1001)), 2);
     }
 }

@@ -71,6 +71,7 @@ class PlaybackRequest {
     this.endPosition,
     this.headers = const {},
     this.skipRanges = const [],
+    this.proxyUrl,
   });
 
   final String uri;
@@ -90,12 +91,35 @@ class PlaybackRequest {
 
   /// SponsorBlock non-music segments to skip during playback.
   final List<rust.TimeRange> skipRanges;
+
+  /// Optional SOCKS5 proxy URL (`socks5://127.0.0.1:<port>`) for the media backend when VPN is on.
+  final String? proxyUrl;
+}
+
+/// Audio focus / interruption event emitted by the platform audio session.
+class AudioInterruption {
+  const AudioInterruption({
+    required this.begin,
+    this.duckHint = false,
+    this.noisy = false,
+  });
+
+  /// True when the interruption starts; false when the other app/call releases focus.
+  final bool begin;
+
+  /// Android asked us to lower the volume (short notification/duck) instead of pausing.
+  final bool duckHint;
+
+  /// Headphones were unplugged / Bluetooth disconnected (pause immediately).
+  final bool noisy;
 }
 
 /// Playback backend boundary. Production uses [MediaKitAudioEngine]; widget tests can inject a fake.
 abstract class AudioEngine {
   AudioSnapshot get snapshot;
   Stream<AudioSnapshot> get snapshots;
+  Stream<AudioInterruption> get interruptions =>
+      const Stream<AudioInterruption>.empty();
 
   Future<void> initialize();
   Future<void> play(PlaybackRequest request);
@@ -104,6 +128,10 @@ abstract class AudioEngine {
   Future<void> seek(Duration position);
   Future<void> stop();
   Future<void> setVolume(double volume);
+
+  /// Applies a temporary volume multiplier for ducking (1.0 restores full volume).
+  Future<void> setDuckFactor(double factor) async {}
+
   void setSkipCallbacks(
     Future<void> Function()? onNext,
     Future<void> Function()? onPrevious,
@@ -116,6 +144,23 @@ abstract class AudioEngine {
     required List<String> properties,
   }) async {}
 
+  /// Android Auto browse-tree provider (paginated children per parent id).
+  void setBrowseCallback(
+    Future<List<MediaItem>> Function(
+      String parentMediaId,
+      int page,
+      int pageSize,
+    )?
+    callback,
+  ) {}
+
+  void setMediaItemCallbacks({
+    Future<void> Function(MediaItem item)? onPlayMediaItem,
+    Future<void> Function(String mediaId)? onPlayFromMediaId,
+    Future<void> Function(String query)? onSearch,
+    Future<void> Function(String action)? onCustomAction,
+  }) {}
+
   Future<void> dispose();
 }
 
@@ -127,6 +172,8 @@ class MediaKitAudioEngine implements AudioEngine {
   final Player _player;
   final StreamController<AudioSnapshot> _snapshots =
       StreamController<AudioSnapshot>.broadcast();
+  final StreamController<AudioInterruption> _interruptions =
+      StreamController<AudioInterruption>.broadcast();
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   AudioSnapshot _snapshot = const AudioSnapshot();
   AudioSnapshot _lastServiceSnapshot = const AudioSnapshot();
@@ -137,20 +184,74 @@ class MediaKitAudioEngine implements AudioEngine {
   double? _lastSkipEndMs;
   double _baseVolume = 1.0;
   double _fadeFactor = 1.0;
+  double _duckFactor = 1.0;
   Timer? _fadeTimer;
   bool _initialized = false;
   bool _swallowCompleted = false;
   int _playGeneration = 0;
   OmniMusicAudioHandler? _handler;
+  AudioSession? _audioSession;
   SMTCWindows? _smtc;
   Future<void> Function()? _onNext;
   Future<void> Function()? _onPrevious;
+  Future<List<MediaItem>> Function(
+    String parentMediaId,
+    int page,
+    int pageSize,
+  )?
+  _onBrowse;
+  Future<void> Function(MediaItem item)? _onPlayMediaItem;
+  Future<void> Function(String mediaId)? _onPlayFromMediaId;
+  Future<void> Function(String query)? _onSearch;
+  Future<void> Function(String action)? _onCustomAction;
+
+  /// Android Auto browse-tree provider (4 root nodes, paginated children).
+  @override
+  void setBrowseCallback(
+    Future<List<MediaItem>> Function(
+      String parentMediaId,
+      int page,
+      int pageSize,
+    )?
+    callback,
+  ) {
+    _onBrowse = callback;
+    _handler?.browseCallback = callback;
+  }
+
+  @override
+  void setMediaItemCallbacks({
+    Future<void> Function(MediaItem item)? onPlayMediaItem,
+    Future<void> Function(String mediaId)? onPlayFromMediaId,
+    Future<void> Function(String query)? onSearch,
+    Future<void> Function(String action)? onCustomAction,
+  }) {
+    _onPlayMediaItem = onPlayMediaItem;
+    _onPlayFromMediaId = onPlayFromMediaId;
+    _onSearch = onSearch;
+    _onCustomAction = onCustomAction;
+    _applyHandlerCallbacks();
+  }
+
+  void _applyHandlerCallbacks() {
+    final handler = _handler;
+    if (handler == null) return;
+    handler
+      ..browseCallback = _onBrowse
+      ..playMediaItemCallback = _onPlayMediaItem
+      ..playFromMediaIdCallback = _onPlayFromMediaId
+      ..searchCallback = _onSearch
+      ..customActionCallback = _onCustomAction;
+  }
 
   @override
   AudioSnapshot get snapshot => _snapshot;
 
   @override
   Stream<AudioSnapshot> get snapshots => _snapshots.stream;
+
+  @override
+  Stream<AudioInterruption> get interruptions => _interruptions.stream;
 
   @override
   void setSkipCallbacks(
@@ -209,7 +310,27 @@ class MediaKitAudioEngine implements AudioEngine {
   Future<void> _initAndroidAudioService() async {
     try {
       final session = await AudioSession.instance;
+      _audioSession = session;
       await session.configure(const AudioSessionConfiguration.music());
+      _subscriptions.add(
+        session.interruptionEventStream.listen((event) {
+          final duckHint = event.type == AudioInterruptionType.duck;
+          if (!_interruptions.isClosed) {
+            _interruptions.add(
+              AudioInterruption(begin: event.begin, duckHint: duckHint),
+            );
+          }
+        }),
+      );
+      _subscriptions.add(
+        session.becomingNoisyEventStream.listen((_) {
+          if (!_interruptions.isClosed) {
+            _interruptions.add(
+              const AudioInterruption(begin: true, noisy: true),
+            );
+          }
+        }),
+      );
     } catch (error) {
       debugPrint('OmniMusic: audio_session configuration skipped: $error');
     }
@@ -224,6 +345,7 @@ class MediaKitAudioEngine implements AudioEngine {
           androidNotificationIcon: 'mipmap/ic_launcher',
         ),
       );
+      _applyHandlerCallbacks();
     } catch (error) {
       debugPrint('OmniMusic: audio_service unavailable: $error');
       _handler = null;
@@ -398,6 +520,43 @@ class MediaKitAudioEngine implements AudioEngine {
     }
 
     try {
+      try {
+        await _audioSession?.setActive(true);
+      } catch (_) {
+        // Audio focus is best-effort; playback continues if the session cannot be activated.
+      }
+      final platform = _player.platform;
+      if (request.proxyUrl != null) {
+        if (platform is! NativePlayer) {
+          _emit(
+            _snapshot.copyWith(
+              error: 'VPN proxy is unavailable for the media backend',
+              playing: false,
+              buffering: false,
+            ),
+          );
+          return;
+        }
+        try {
+          await platform.setProperty('http-proxy', request.proxyUrl!);
+        } catch (error) {
+          // Never fall back to a direct connection while VPN is expected to route the stream.
+          _emit(
+            _snapshot.copyWith(
+              error: 'Cannot apply VPN proxy to media backend: $error',
+              playing: false,
+              buffering: false,
+            ),
+          );
+          return;
+        }
+      } else if (platform is NativePlayer) {
+        try {
+          await platform.setProperty('http-proxy', '');
+        } catch (_) {
+          // Optional on older libmpv builds.
+        }
+      }
       final media = Media(
         request.uri,
         httpHeaders: request.headers.isEmpty ? null : request.headers,
@@ -442,6 +601,9 @@ class MediaKitAudioEngine implements AudioEngine {
   Future<void> stop() async {
     _cueEnd = null;
     await _player.stop();
+    try {
+      await _audioSession?.setActive(false);
+    } catch (_) {}
     _emit(const AudioSnapshot());
     final smtc = _smtc;
     if (smtc != null) {
@@ -453,10 +615,19 @@ class MediaKitAudioEngine implements AudioEngine {
     }
   }
 
+  Future<void> _applyVolume() =>
+      _player.setVolume(_baseVolume * _fadeFactor * _duckFactor * 100.0);
+
   @override
   Future<void> setVolume(double volume) {
     _baseVolume = volume.clamp(0.0, 1.0);
-    return _player.setVolume(_baseVolume * _fadeFactor * 100.0);
+    return _applyVolume();
+  }
+
+  @override
+  Future<void> setDuckFactor(double factor) {
+    _duckFactor = factor.clamp(0.0, 1.0);
+    return _applyVolume();
   }
 
   void _startFadeIn() {
@@ -464,7 +635,7 @@ class MediaKitAudioEngine implements AudioEngine {
     final ms = _dspConfig?.crossfadeMs ?? 0;
     if (ms <= 0) {
       _fadeFactor = 1.0;
-      unawaited(_player.setVolume(_baseVolume * 100.0));
+      unawaited(_applyVolume());
       return;
     }
     _fadeFactor = 0.0;
@@ -474,7 +645,7 @@ class MediaKitAudioEngine implements AudioEngine {
     _fadeTimer = Timer.periodic(const Duration(milliseconds: stepMs), (timer) {
       step++;
       _fadeFactor = (step / steps).clamp(0.0, 1.0);
-      unawaited(_player.setVolume(_baseVolume * _fadeFactor * 100.0));
+      unawaited(_applyVolume());
       if (step >= steps) {
         timer.cancel();
         _fadeFactor = 1.0;
@@ -549,7 +720,11 @@ class MediaKitAudioEngine implements AudioEngine {
         // SMTC plugin may already be gone during shutdown.
       }
     }
+    try {
+      await _audioSession?.setActive(false);
+    } catch (_) {}
     await _snapshots.close();
+    await _interruptions.close();
   }
 }
 
@@ -571,19 +746,36 @@ class OmniMusicAudioHandler extends BaseAudioHandler with SeekHandler {
   final MediaKitAudioEngine _engine;
   final List<StreamSubscription<dynamic>> _subscriptions = [];
 
+  Future<List<MediaItem>> Function(
+    String parentMediaId,
+    int page,
+    int pageSize,
+  )?
+  browseCallback;
+  Future<void> Function(MediaItem item)? playMediaItemCallback;
+  Future<void> Function(String mediaId)? playFromMediaIdCallback;
+  Future<void> Function(String query)? searchCallback;
+  Future<void> Function(String action)? customActionCallback;
+
   void setMediaItem(PlaybackRequest request) {
+    final art = request.coverUrl == null
+        ? null
+        : Uri.tryParse(request.coverUrl!);
+    // Use an opaque MediaItem id/extras: never expose stream URLs or filesystem paths through
+    // the exported MediaBrowserService / Android Auto client.
     mediaItem.add(
       MediaItem(
-        id: request.uri,
+        id: 'omni:now:${request.title.hashCode}',
         title: request.title,
         artist: request.artists.isEmpty
             ? 'Unknown artist'
             : request.artists.join(', '),
         album: request.album ?? '',
-        artUri: request.coverUrl == null
-            ? null
-            : Uri.tryParse(request.coverUrl!),
+        artUri: art != null && (art.scheme == 'content' || art.scheme == 'file')
+            ? art
+            : null,
         duration: request.duration,
+        extras: {'sourceId': request.sourceId},
       ),
     );
   }
@@ -600,6 +792,36 @@ class OmniMusicAudioHandler extends BaseAudioHandler with SeekHandler {
           MediaControl.skipToPrevious,
           if (playing) MediaControl.pause else MediaControl.play,
           MediaControl.skipToNext,
+          MediaControl.custom(
+            androidIcon: 'drawable/ic_omni_like',
+            label: 'Like',
+            name: 'omni.like',
+          ),
+          MediaControl.custom(
+            androidIcon: 'drawable/ic_omni_dislike',
+            label: 'Dislike',
+            name: 'omni.dislike',
+          ),
+          MediaControl.custom(
+            androidIcon: 'drawable/ic_omni_wave',
+            label: 'Wave',
+            name: 'omni.wave',
+          ),
+          MediaControl.custom(
+            androidIcon: 'drawable/ic_omni_rewind15',
+            label: '-15s',
+            name: 'omni.rewind15',
+          ),
+          MediaControl.custom(
+            androidIcon: 'drawable/ic_omni_forward30',
+            label: '+30s',
+            name: 'omni.forward30',
+          ),
+          MediaControl.custom(
+            androidIcon: 'drawable/ic_omni_replace',
+            label: 'Smart Replace',
+            name: 'omni.smart_replace',
+          ),
         ],
         systemActions: const {MediaAction.seek},
         androidCompactActionIndices: const [0, 1, 2],
@@ -613,6 +835,50 @@ class OmniMusicAudioHandler extends BaseAudioHandler with SeekHandler {
         speed: 1.0,
       ),
     );
+  }
+
+  @override
+  Future<List<MediaItem>> getChildren(
+    String parentMediaId, [
+    Map<String, dynamic>? options,
+  ]) async {
+    final page = (options?['page'] as num?)?.toInt() ?? 0;
+    final pageSize = (options?['pageSize'] as num?)?.toInt() ?? 50;
+    final callback = browseCallback;
+    if (callback != null) {
+      return callback(parentMediaId, page, pageSize.clamp(1, 50));
+    }
+    return const [];
+  }
+
+  @override
+  Future<void> playMediaItem(MediaItem mediaItem) async {
+    await playMediaItemCallback?.call(mediaItem);
+  }
+
+  @override
+  Future<void> playFromMediaId(
+    String mediaId, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    await playFromMediaIdCallback?.call(mediaId);
+  }
+
+  @override
+  Future<void> playFromSearch(
+    String query, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    await searchCallback?.call(query);
+  }
+
+  @override
+  Future<dynamic> customAction(
+    String name, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    await customActionCallback?.call(name);
+    return null;
   }
 
   @override

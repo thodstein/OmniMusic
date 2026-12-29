@@ -337,9 +337,130 @@ pub fn codec_from_label(label: &str) -> Option<AudioCodec> {
     }
 }
 
+/// Computes a Hann-windowed radix-2 FFT and returns magnitudes for bins `0..fft_size/2`.
+/// The input is zero-padded (or truncated) to the next power of two not exceeding 4096.
+pub fn fft_magnitudes(samples: &[f32], fft_size: usize) -> Vec<f32> {
+    let n = fft_size.next_power_of_two().clamp(2, 4096);
+    let mut re = vec![0.0f32; n];
+    let mut im = vec![0.0f32; n];
+    let len = samples.len().min(n);
+    for i in 0..len {
+        let w = 0.5 - 0.5 * (2.0 * std::f32::consts::PI * i as f32 / (len.max(2) - 1) as f32).cos();
+        re[i] = samples[i] * w;
+    }
+    // Iterative Cooley-Tukey bit reversal.
+    let mut j = 0usize;
+    for i in 0..n {
+        if i < j {
+            re.swap(i, j);
+            im.swap(i, j);
+        }
+        let mut bit = n >> 1;
+        while j & bit != 0 {
+            j ^= bit;
+            bit >>= 1;
+        }
+        j ^= bit;
+    }
+    let mut size = 2usize;
+    while size <= n {
+        let angle = -2.0 * std::f32::consts::PI / size as f32;
+        let (w_re, w_im) = (angle.cos(), angle.sin());
+        let mut start = 0usize;
+        while start < n {
+            let (mut cur_re, mut cur_im) = (1.0f32, 0.0f32);
+            for k in 0..size / 2 {
+                let a = start + k;
+                let b = a + size / 2;
+                let t_re = re[b] * cur_re - im[b] * cur_im;
+                let t_im = re[b] * cur_im + im[b] * cur_re;
+                re[b] = re[a] - t_re;
+                im[b] = im[a] - t_im;
+                re[a] += t_re;
+                im[a] += t_im;
+                let next_re = cur_re * w_re - cur_im * w_im;
+                cur_im = cur_re * w_im + cur_im * w_re;
+                cur_re = next_re;
+            }
+            start += size;
+        }
+        size <<= 1;
+    }
+    let half = n / 2;
+    (0..half)
+        .map(|k| (re[k] * re[k] + im[k] * im[k]).sqrt())
+        .collect()
+}
+
+/// Splits a mono sample window into logarithmically spaced spectrum bands normalised to `0..1`.
+/// Band edges span `20 Hz .. min(20 kHz, sample_rate/2)`; output length equals `bands`.
+pub fn spectrum_bands(samples: &[f32], sample_rate: u32, bands: usize) -> Vec<f32> {
+    let bands = bands.clamp(1, 256);
+    let fft_size = samples.len().next_power_of_two().clamp(64, 4096);
+    let mags = fft_magnitudes(samples, fft_size);
+    let nyquist = sample_rate.max(1) as f32 / 2.0;
+    let f_min: f32 = 20.0;
+    let f_max = 20_000.0f32.min(nyquist);
+    if f_max <= f_min * 1.01 {
+        return vec![0.0; bands];
+    }
+    let bin_hz = sample_rate.max(1) as f32 / fft_size as f32;
+    let mut out = vec![0.0f32; bands];
+    let mut energy = vec![0.0f32; bands];
+    for (bin, mag) in mags.iter().enumerate().skip(1) {
+        let freq = bin as f32 * bin_hz;
+        if freq < f_min || freq > f_max {
+            continue;
+        }
+        let ratio = (freq / f_min).ln() / (f_max / f_min).ln();
+        let idx = ((ratio * bands as f32).floor() as usize).min(bands - 1);
+        energy[idx] += mag * mag;
+    }
+    let peak = energy.iter().copied().fold(0.0f32, f32::max).max(1e-9);
+    for (i, value) in energy.iter().enumerate() {
+        out[i] = (value / peak).sqrt().clamp(0.0, 1.0);
+    }
+    if out.iter().all(|v| *v == 0.0) {
+        return vec![0.0; bands];
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fft_spectrum_band_peaks_at_sine_frequency() {
+        let rate = 8000u32;
+        let samples: Vec<f32> = (0..2048)
+            .map(|i| (2.0 * std::f32::consts::PI * 1000.0 * i as f32 / rate as f32).sin())
+            .collect();
+        let mags = fft_magnitudes(&samples, 2048);
+        assert_eq!(mags.len(), 1024);
+        let peak_bin = mags
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+            .unwrap()
+            .0;
+        // Bin width = 8000/2048 = 3.90625 Hz; 1000 Hz -> bin 256.
+        assert!((peak_bin as i32 - 256).abs() <= 2, "peak bin {peak_bin}");
+        let bands = spectrum_bands(&samples, rate, 32);
+        assert_eq!(bands.len(), 32);
+        let peak_band = bands
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+            .unwrap()
+            .0;
+        let band_hz =
+            |idx: usize| 20.0 * (20_000.0f32.min(rate as f32 / 2.0) / 20.0).powf(idx as f32 / 32.0);
+        assert!(1000.0 >= band_hz(peak_band) * 0.8 && 1000.0 <= band_hz(peak_band + 1) * 1.25);
+        assert!(spectrum_bands(&[0.0; 512], rate, 16)
+            .iter()
+            .all(|v| *v == 0.0));
+    }
 
     #[test]
     fn filter_chain_follows_expected_order_and_skips_zero_eq() {

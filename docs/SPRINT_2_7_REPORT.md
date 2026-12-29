@@ -145,6 +145,34 @@ hashes, случайные bearer-токены с TTL и один непрозр
 - `dist/` не коммитится (`.gitignore`); локальная сборка Android без `key.properties`
   подписана debug-ключом (для релиза CI требуется keystore из GitHub Secrets).
 
+## 8.1. Доработка после аудита остатка (R-коды `docs/REMAINING_WORK_PLAN.md`)
+
+После первичного отчёта выполнены доработки, закрывающие выявленные пробелы (подробности и
+доказательства — `docs/VERIFICATION.md`):
+
+- **R-25:** `wave_engine::analyze_samples` (BPM/энергия/Camelot), `analyze_track_file` +
+  `WaveController.analyzeLocalTracks` заполняют `track_features`; `track_chapters`, `eq_presets`,
+  `auto_eq_cache`, `track_search_cache` получили runtime-цикл (репозиторий, UI, тесты).
+- **R-15..R-19:** клипы/PiP (`clips` в миграции `0003`, `ClipsPage`), редактор тегов/обложек через
+  `lofty` (`tags_read_json`/`tags_write_json` + UI), FFT-визуализатор (`dsp::fft_magnitudes`/
+  `spectrum_bands` + `AudioVisualizer`), QR encode/decode (`qrcode`/`rqrr` + `QrPage`),
+  радио-фингерпринтинг (`fpcalc` + AcoustID API + UI «Распознать»).
+- **R-09..R-14:** Android-виджет, App Shortcuts, Pocket Lock, кнопки громкости, системные
+  будильники (`AlarmManager`/notification), PiP; Windows Mini-HUD и `Ctrl+K`; Audio Ducking/
+  Smart Pause; Sleep fade-out + Shake-to-extend; Travel/Eco; Intents/CLI; Android Auto Browse Tree
+  4 узла с пагинацией, поиском, кастомными кнопками и `ArtworkProvider` в Flutter-клиенте.
+- **R-20..R-23, R-26, R-29, R-30:** радио «В медиатеку»/«Скачать версию», now-playing log,
+  импорт с созданием плейлиста/треков, синхронные тексты в плеере, LAN discovery/Handoff/Jam/QR,
+  rate limiting и security-заголовки `sync_server`, паритет нативного Android-клиента (см. §5).
+- **R-01..R-08, R-31..R-33:** live `health-smoke` выполнен 2026-12-29 (YTM напрямую недоступен из
+  сети — ожидаемо); CI добавлена job `native-android`; отчётность синхронизирована; реальные
+  аудио-фикстуры WAV покрывают анализ/спектр/теги/рингтон.
+
+Внешние ограничения (не закрываются в коде без оборудования/секретов/инфраструктуры):
+Android-устройство/DHU/AVRCP, зелёный запуск GitHub Actions в аккаунте, релизная подпись без
+keystore, публичный доступ к приватному репозиторию, отсутствие `ffmpeg`/`fpcalc`/AcoustID key
+на машине, YTM cipher-only и намеренно отключённый PromoDJ, LAN без TLS/mTLS.
+
 ## 9. Осознанные границы и что не проверено
 
 - **Android-устройство / Android Auto DHU:** не запускались (нет подключённого устройства/эмулятора);

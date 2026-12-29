@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `base_for`, `build_cascade`, `crash_log_dir`, `current_config`, `endpoints_lock`, `endpoints`, `ensure_vpn_engine`, `extra_str`, `lan_server_slot`, `network_client`, `recording_engines`, `router`, `sanitize_diagnostics_text`, `timed_probe`, `vpn_slot`, `ytm_base_url`
+// These functions are ignored because they are not marked as `pub`: `base_for`, `binary_in_path`, `build_cascade`, `crash_log_dir`, `current_config`, `endpoints_lock`, `endpoints`, `ensure_vpn_engine`, `extra_str`, `lan_server_slot`, `network_client`, `recording_engines`, `router`, `sanitize_diagnostics_text`, `timed_probe`, `vpn_slot`, `ytm_base_url`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AutoEqPreset`, `DownloadStatus`, `EqPreset`, `IcyStreamMetadata`
 
 /// Returns the Rust core version string shown on the diagnostics screen.
@@ -847,6 +847,85 @@ EndpointsUpdate endpointsReloadFile({required String path}) =>
 
 String endpointsCurrentJson() =>
     RustLib.instance.api.crateApiEndpointsCurrentJson();
+
+bool ffmpegAvailable() => RustLib.instance.api.crateApiFfmpegAvailable();
+
+String? ffmpegPath() => RustLib.instance.api.crateApiFfmpegPath();
+
+/// Decodes audio to mono PCM (`WAV` natively, other formats via ffmpeg) and computes
+/// BPM/Camelot/energy features for `track_features`.
+Future<TrackFeatures> analyzeTrackFile({required String path}) =>
+    RustLib.instance.api.crateApiAnalyzeTrackFile(path: path);
+
+/// Decodes audio (cached per path) and returns a normalized log-band spectrum at `position_ms`.
+Future<Float32List> spectrumFrame({
+  required String path,
+  required BigInt positionMs,
+  required int windowMs,
+  required int bands,
+}) => RustLib.instance.api.crateApiSpectrumFrame(
+  path: path,
+  positionMs: positionMs,
+  windowMs: windowMs,
+  bands: bands,
+);
+
+Future<String> tagsReadJson({required String path}) =>
+    RustLib.instance.api.crateApiTagsReadJson(path: path);
+
+Future<String> tagsWriteJson({
+  required String path,
+  required String tagsJson,
+  String? coverPath,
+}) => RustLib.instance.api.crateApiTagsWriteJson(
+  path: path,
+  tagsJson: tagsJson,
+  coverPath: coverPath,
+);
+
+/// Encodes text into a QR matrix JSON `{"size": N, "modules": [0|1, ...]}` (row-major).
+String qrEncodeJson({required String text}) =>
+    RustLib.instance.api.crateApiQrEncodeJson(text: text);
+
+/// Decodes a QR code from a raw 8-bit grayscale image (`width * height` bytes).
+String qrDecodeGray({
+  required List<int> gray,
+  required int width,
+  required int height,
+}) => RustLib.instance.api.crateApiQrDecodeGray(
+  gray: gray,
+  width: width,
+  height: height,
+);
+
+/// Discovers LAN peers (UDP discovery protocol of the LAN/Handoff server).
+Future<List<String>> lanDiscoverHosts({
+  required BigInt timeoutMs,
+  required int port,
+}) => RustLib.instance.api.crateApiLanDiscoverHosts(
+  timeoutMs: timeoutMs,
+  port: port,
+);
+
+/// Runs external `fpcalc` (Chromaprint, from the `chromaprint`/`libchromaprint-tools`
+/// package) and returns `{"fingerprint":"...","duration":N}`.
+Future<String> radioFpcalcJson({required String path}) =>
+    RustLib.instance.api.crateApiRadioFpcalcJson(path: path);
+
+/// Looks up a Chromaprint fingerprint on AcoustID. Requires a real AcoustID application API key.
+Future<String> acoustidLookupJson({
+  required String fingerprint,
+  required int durationS,
+  required String clientKey,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiAcoustidLookupJson(
+  fingerprint: fingerprint,
+  durationS: durationS,
+  clientKey: clientKey,
+  mode: mode,
+  socksPort: socksPort,
+);
 
 class ArtistRelease {
   final String artist;

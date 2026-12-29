@@ -2469,6 +2469,204 @@ pub fn endpoints_current_json() -> String {
         .unwrap_or_else(|_| EMBEDDED_ENDPOINTS.to_string())
 }
 
+// ---- Sprint 5-7 follow-up tools: analysis / FFT / tags / QR / LAN discovery / AcoustID ------
+
+fn binary_in_path(name: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn ffmpeg_available() -> bool {
+    downloader_core::find_ffmpeg().is_some()
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn ffmpeg_path() -> Option<String> {
+    downloader_core::find_ffmpeg().map(|p| p.to_string_lossy().to_string())
+}
+
+/// Decodes audio to mono PCM (`WAV` natively, other formats via ffmpeg) and computes
+/// BPM/Camelot/energy features for `track_features`.
+pub fn analyze_track_file(path: String) -> Result<TrackFeatures, String> {
+    let (samples, rate) = downloader_core::decode_audio_mono(Path::new(&path), Some(22_050 * 180))?;
+    if samples.len() < 512 {
+        return Err("audio is too short to analyze".into());
+    }
+    Ok(wave_core::analyze_samples(&samples, rate))
+}
+
+/// Decodes audio (cached per path) and returns a normalized log-band spectrum at `position_ms`.
+pub fn spectrum_frame(
+    path: String,
+    position_ms: u64,
+    window_ms: u32,
+    bands: u32,
+) -> Result<Vec<f32>, String> {
+    struct CachedPcm {
+        path: String,
+        samples: Vec<f32>,
+        rate: u32,
+    }
+    static CACHE: OnceLock<Mutex<Option<CachedPcm>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
+    let need_decode = guard.as_ref().map(|c| c.path != path).unwrap_or(true);
+    if need_decode {
+        let (samples, rate) =
+            downloader_core::decode_audio_mono(Path::new(&path), Some(22_050 * 180))?;
+        *guard = Some(CachedPcm {
+            path: path.clone(),
+            samples,
+            rate,
+        });
+    }
+    let cached = guard.as_ref().expect("PCM cache populated");
+    let rate = cached.rate.max(1);
+    let window = ((window_ms.clamp(10, 5000) as u64) * rate as u64 / 1000).max(64) as usize;
+    let start_ms = position_ms.min(3_600_000);
+    let start = ((start_ms.saturating_mul(rate as u64) / 1000) as usize).min(cached.samples.len());
+    let end = (start + window).min(cached.samples.len());
+    let mut slice = if start < end {
+        cached.samples[start..end].to_vec()
+    } else {
+        vec![0.0; window.min(2048)]
+    };
+    if slice.len() < window {
+        slice.resize(window.min(4096), 0.0);
+    }
+    Ok(dsp_core::spectrum_bands(
+        &slice,
+        rate,
+        bands.max(1) as usize,
+    ))
+}
+
+pub fn tags_read_json(path: String) -> Result<String, String> {
+    downloader_core::read_track_tags_json(Path::new(&path))
+}
+
+pub fn tags_write_json(
+    path: String,
+    tags_json: String,
+    cover_path: Option<String>,
+) -> Result<String, String> {
+    let cover = cover_path
+        .filter(|p| !p.trim().is_empty())
+        .map(PathBuf::from);
+    downloader_core::edit_track_tags_json(Path::new(&path), &tags_json, cover.as_deref())
+}
+
+/// Encodes text into a QR matrix JSON `{"size": N, "modules": [0|1, ...]}` (row-major).
+#[flutter_rust_bridge::frb(sync)]
+pub fn qr_encode_json(text: String) -> Result<String, String> {
+    if text.trim().is_empty() {
+        return Err("QR payload is empty".into());
+    }
+    let code =
+        qrcode::QrCode::new(text.as_bytes()).map_err(|e| format!("QR encode failed: {e}"))?;
+    let size = code.width();
+    let modules: Vec<u8> = code
+        .to_colors()
+        .into_iter()
+        .map(|c| {
+            if matches!(c, qrcode::Color::Dark) {
+                1
+            } else {
+                0
+            }
+        })
+        .collect();
+    Ok(serde_json::json!({"size": size, "modules": modules}).to_string())
+}
+
+/// Decodes a QR code from a raw 8-bit grayscale image (`width * height` bytes).
+#[flutter_rust_bridge::frb(sync)]
+pub fn qr_decode_gray(gray: Vec<u8>, width: u32, height: u32) -> Result<String, String> {
+    let (w, h) = (width as usize, height as usize);
+    if w == 0 || h == 0 || gray.len() < w * h {
+        return Err("invalid grayscale image buffer".into());
+    }
+    let mut image = rqrr::PreparedImage::prepare_from_greyscale(w, h, |x, y| gray[y * w + x]);
+    let grids = image.detect_grids();
+    for grid in grids {
+        if let Ok((_meta, content)) = grid.decode() {
+            return Ok(content);
+        }
+    }
+    Err("QR code not found in image".into())
+}
+
+/// Discovers LAN peers (UDP discovery protocol of the LAN/Handoff server).
+pub async fn lan_discover_hosts(timeout_ms: u64, port: u16) -> Vec<String> {
+    sync_core::lan_discover_with_loopback(timeout_ms, port).await
+}
+
+/// Runs external `fpcalc` (Chromaprint, from the `chromaprint`/`libchromaprint-tools`
+/// package) and returns `{"fingerprint":"...","duration":N}`.
+pub fn radio_fpcalc_json(path: String) -> Result<String, String> {
+    if !Path::new(&path).is_file() {
+        return Err(format!("recording not found: {path}"));
+    }
+    let fpcalc = binary_in_path("fpcalc").ok_or_else(|| {
+        "fpcalc (Chromaprint) is not installed; install chromaprint/libchromaprint-tools to fingerprint radio recordings"
+            .to_string()
+    })?;
+    let output = std::process::Command::new(fpcalc)
+        .args(["-json"])
+        .arg(&path)
+        .output()
+        .map_err(|e| format!("failed to run fpcalc: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "fpcalc failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+    let (fingerprint, duration) = radio_engine::parse_fpcalc_output(&text)?;
+    Ok(serde_json::json!({"fingerprint": fingerprint, "duration": duration}).to_string())
+}
+
+/// Looks up a Chromaprint fingerprint on AcoustID. Requires a real AcoustID application API key.
+pub async fn acoustid_lookup_json(
+    fingerprint: String,
+    duration_s: u32,
+    client_key: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    if client_key.trim().is_empty() {
+        return Err("AcoustID application key is not configured".into());
+    }
+    if fingerprint.trim().is_empty() || duration_s == 0 {
+        return Err("fingerprint and positive duration are required".into());
+    }
+    let client = network_client(mode, socks_port)?;
+    let url = reqwest::Url::parse_with_params(
+        "https://api.acoustid.org/v2/lookup",
+        &[
+            ("client", client_key.trim()),
+            ("duration", &duration_s.to_string()),
+            ("meta", "recordings releasegroups"),
+            ("fingerprint", fingerprint.trim()),
+        ],
+    )
+    .map_err(|e| format!("invalid AcoustID URL: {e}"))?;
+    let value = client
+        .get_json(url.as_str())
+        .await
+        .map_err(|e| format!("AcoustID request failed: {e}"))?;
+    let matches = radio_engine::parse_acoustid_response(&value.to_string())?;
+    serde_json::to_string(&matches).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2511,5 +2709,76 @@ mod tests {
     fn uninitialized_vpn_status_is_safe() {
         let status = vpn_status();
         assert_eq!(status.proxy_host, "127.0.0.1");
+    }
+
+    #[test]
+    fn qr_encode_decode_roundtrip_works() {
+        let payload = "omnimusic://pair?host=192.168.1.10&port=8765";
+        let json = qr_encode_json(payload.into()).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let size = value["size"].as_u64().unwrap() as usize;
+        let modules: Vec<u8> = value["modules"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_u64().unwrap() as u8)
+            .collect();
+        assert_eq!(modules.len(), size * size);
+        let scale = 4usize;
+        let border = 4usize;
+        let dim = (size + border * 2) * scale;
+        let mut gray = vec![255u8; dim * dim];
+        for y in 0..size {
+            for x in 0..size {
+                if modules[y * size + x] == 1 {
+                    for dy in 0..scale {
+                        for dx in 0..scale {
+                            let px = (border + x) * scale + dx;
+                            let py = (border + y) * scale + dy;
+                            gray[py * dim + px] = 0;
+                        }
+                    }
+                }
+            }
+        }
+        let decoded = qr_decode_gray(gray, dim as u32, dim as u32).unwrap();
+        assert_eq!(decoded, payload);
+        assert!(qr_encode_json("   ".into()).is_err());
+        assert!(qr_decode_gray(vec![255; 16], 4, 4).is_err());
+    }
+
+    #[test]
+    fn track_analysis_spectrum_and_tag_editing_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("tone.wav");
+        downloader_core::write_test_tone_wav(&wav, 1000, 440.0).unwrap();
+        let features = analyze_track_file(wav.to_string_lossy().to_string()).unwrap();
+        assert!(features.energy.unwrap_or(0.0) > 0.05);
+        let bands = spectrum_frame(wav.to_string_lossy().to_string(), 200, 200, 16).unwrap();
+        assert_eq!(bands.len(), 16);
+        assert!(bands.iter().any(|v| *v > 0.0));
+
+        let tags = tags_read_json(wav.to_string_lossy().to_string()).unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&tags).unwrap();
+        assert_eq!(
+            parsed["path"].as_str(),
+            Some(wav.to_string_lossy().as_ref())
+        );
+        let modified = tags_write_json(
+            wav.to_string_lossy().to_string(),
+            r#"{"title":"Edited","artist":"Tester","album":"QA","year":2026,"track_number":2}"#
+                .into(),
+            None,
+        )
+        .unwrap();
+        let after: serde_json::Value = serde_json::from_str(&modified).unwrap();
+        assert_eq!(after["title"], "Edited");
+        assert_eq!(after["artist"], "Tester");
+        assert_eq!(after["album"], "QA");
+        assert_eq!(after["year"], 2026);
+        assert_eq!(after["track_number"], 2);
+        assert!(
+            tags_read_json(dir.path().join("missing.wav").to_string_lossy().to_string()).is_err()
+        );
     }
 }

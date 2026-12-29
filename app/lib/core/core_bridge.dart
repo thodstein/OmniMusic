@@ -658,6 +658,56 @@ abstract class CoreBridge {
   rust.EndpointsUpdate endpointsReloadFile({required String path}) =>
       rust.endpointsReloadFile(path: path);
   String endpointsCurrentJson() => rust.endpointsCurrentJson();
+
+  // ---- Sprint 5-7 follow-up tools -------------------------------------------------------------
+  bool ffmpegAvailable() => rust.ffmpegAvailable();
+  String? ffmpegPath() => rust.ffmpegPath();
+  Future<rust.TrackFeatures> analyzeTrackFile({required String path}) async =>
+      rust.analyzeTrackFile(path: path);
+  Future<Float32List> spectrumFrame({
+    required String path,
+    required int positionMs,
+    int windowMs = 120,
+    int bands = 32,
+  }) async => rust.spectrumFrame(
+    path: path,
+    positionMs: BigInt.from(positionMs),
+    windowMs: windowMs,
+    bands: bands,
+  );
+  Future<String> tagsReadJson({required String path}) async =>
+      rust.tagsReadJson(path: path);
+  Future<String> tagsWriteJson({
+    required String path,
+    required String tagsJson,
+    String? coverPath,
+  }) async =>
+      rust.tagsWriteJson(path: path, tagsJson: tagsJson, coverPath: coverPath);
+  String qrEncodeJson({required String text}) => rust.qrEncodeJson(text: text);
+  String qrDecodeGray({
+    required Uint8List gray,
+    required int width,
+    required int height,
+  }) => rust.qrDecodeGray(gray: gray, width: width, height: height);
+  Future<List<String>> lanDiscoverHosts({
+    int timeoutMs = 1500,
+    int port = 8765,
+  }) => rust.lanDiscoverHosts(timeoutMs: BigInt.from(timeoutMs), port: port);
+  Future<String> radioFpcalcJson({required String path}) async =>
+      rust.radioFpcalcJson(path: path);
+  Future<String> acoustidLookupJson({
+    required String fingerprint,
+    required int durationS,
+    required String clientKey,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.acoustidLookupJson(
+    fingerprint: fingerprint,
+    durationS: durationS,
+    clientKey: clientKey,
+    mode: mode,
+    socksPort: socksPort,
+  );
 }
 
 /// Production implementation backed by the Rust core (`core_api`).

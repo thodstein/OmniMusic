@@ -25,6 +25,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
   final _alarmLabel = TextEditingController(text: 'Подъём');
   final _alarmTime = TextEditingController(text: '07:30');
   final _alarmSource = TextEditingController();
+  final _recordingPath = TextEditingController();
   bool _splitByTrack = true;
 
   @override
@@ -50,6 +51,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
       _alarmLabel,
       _alarmTime,
       _alarmSource,
+      _recordingPath,
     ]) {
       c.dispose();
     }
@@ -417,6 +419,104 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
             ),
           ),
           _Card(
+            title: 'Сейчас в эфире и фингерпринтинг',
+            subtitle:
+                'ICY-трек можно добавить в медиатеку или скачать найденную версию. '
+                'Распознавание записи: внешний fpcalc (Chromaprint) + AcoustID API (ключ в настройках).',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (state.icy != null)
+                  Text(
+                    '${state.icy!.parsedArtist ?? ''} — ${state.icy!.parsedTrack ?? state.icy!.rawTitle}',
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  )
+                else
+                  const Text(
+                    'Нет ICY-события: разберите метаданные выше или включите станцию.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    FilledButton(
+                      key: const ValueKey('radio-add-to-library'),
+                      onPressed: state.busy || state.icy == null
+                          ? null
+                          : () => controller.addCurrentToLibrary(
+                              station: state.selected,
+                            ),
+                      child: const Text('В медиатеку'),
+                    ),
+                    OutlinedButton(
+                      key: const ValueKey('radio-download-track'),
+                      onPressed: state.busy || state.icy == null
+                          ? null
+                          : () => controller.downloadCurrentTrack(
+                              station: state.selected,
+                            ),
+                      child: const Text('Скачать версию'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('radio-record-path'),
+                        controller: _recordingPath,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          labelText: 'Путь к записи эфира для распознавания',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      key: const ValueKey('radio-recognize'),
+                      onPressed: state.busy
+                          ? null
+                          : () => controller.recognizeRecording(
+                              _recordingPath.text.trim(),
+                            ),
+                      child: const Text('Распознать'),
+                    ),
+                  ],
+                ),
+                if (state.lastRecognized != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      '${state.lastRecognized!['title']} — ${state.lastRecognized!['artist_text']} '
+                      '(score ${state.lastRecognized!['score']})',
+                      key: const ValueKey('radio-recognized'),
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                const Divider(height: 18),
+                Text(
+                  'Что играло (${state.nowPlaying.length})',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                for (final entry in state.nowPlaying.take(8))
+                  Text(
+                    '${entry.artist == null ? '' : '${entry.artist} — '}${entry.title} '
+                    '(${entry.source})',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+              ],
+            ),
+          ),
+          _Card(
             title: 'Таймер сна',
             subtitle:
                 'Остановить воспроизведение через заданное время или после текущего трека. '
@@ -468,7 +568,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
           ),
           _Card(
             title: 'Будильники',
-            subtitle: 'Планировщик работает, пока приложение запущено (проверка каждые 20 с); системный фоновый alarm-менеджер не используется.',
+            subtitle: 'Системный AlarmManager/notification на Android (GMS-free) + резервная проверка в приложении каждые 20 с.',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [

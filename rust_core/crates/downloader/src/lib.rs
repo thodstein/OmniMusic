@@ -663,6 +663,259 @@ fn f32_to_sample(value: f32, bits: u16, format: u16) -> Vec<u8> {
     }
 }
 
+/// Decodes a PCM WAV file to mono `f32` samples (channel average) and returns `(samples, rate)`.
+pub fn decode_wav_mono(path: &Path) -> Result<(Vec<f32>, u32), String> {
+    let data = std::fs::read(path).map_err(|e| e.to_string())?;
+    let info = parse_wav(&data)?;
+    let bps = info.bytes_per_sample();
+    let channels = info.channels as usize;
+    let frame = info.frame_bytes();
+    let frames = (info.data_end - info.data_start) / frame;
+    let mut out = Vec::with_capacity(frames);
+    for i in 0..frames {
+        let base = info.data_start + i * frame;
+        let mut sum = 0.0f32;
+        for ch in 0..channels {
+            let s = base + ch * bps;
+            sum += sample_to_f32(&data[s..s + bps], info.bits, info.format);
+        }
+        out.push(sum / channels as f32);
+    }
+    Ok((out, info.sample_rate))
+}
+
+/// Resolves an `ffmpeg` executable in `PATH` (used for FLAC->Opus and optional decoding).
+pub fn find_ffmpeg() -> Option<PathBuf> {
+    find_in_path("ffmpeg")
+}
+
+/// Decodes any ffmpeg-supported audio file to mono 22.05 kHz `f32` samples.
+/// WAV files are decoded natively without requiring ffmpeg.
+pub fn decode_audio_mono(
+    path: &Path,
+    max_samples: Option<usize>,
+) -> Result<(Vec<f32>, u32), String> {
+    if !path.is_file() {
+        return Err(format!("audio file not found: {}", path.display()));
+    }
+    let is_wav = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.eq_ignore_ascii_case("wav"))
+        .unwrap_or(false);
+    if is_wav {
+        let (mut samples, rate) = decode_wav_mono(path)?;
+        if let Some(max) = max_samples {
+            // `max_samples` is expressed at the 22.05 kHz decode reference rate; scale to the
+            // WAV's native sample rate so duration limits are consistent across formats.
+            let max_seconds = max as f64 / 22_050.0;
+            let max_at_rate = (max_seconds * rate as f64).round() as usize;
+            if samples.len() > max_at_rate {
+                samples.truncate(max_at_rate);
+            }
+        }
+        return Ok((samples, rate));
+    }
+    let ffmpeg = find_ffmpeg().ok_or_else(|| {
+        "cannot decode non-WAV audio without ffmpeg in PATH; install ffmpeg or use a WAV file"
+            .to_string()
+    })?;
+    let mut cmd = std::process::Command::new(ffmpeg);
+    cmd.args(["-v", "error", "-i"]).arg(path);
+    if let Some(max) = max_samples {
+        // Limit decode duration so long FLAC/MP3 files do not exhaust memory.
+        let seconds = (max as f64 / 22_050.0).max(0.1);
+        cmd.args(["-t", &format!("{seconds:.3}")]);
+    }
+    let output = cmd
+        .args(["-f", "f32le", "-ac", "1", "-ar", "22050", "-"])
+        .output()
+        .map_err(|e| format!("failed to run ffmpeg: {e}"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "ffmpeg decode failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
+    }
+    let mut samples: Vec<f32> = output
+        .stdout
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect();
+    if let Some(max) = max_samples {
+        if samples.len() > max {
+            samples.truncate(max);
+        }
+    }
+    Ok((samples, 22050))
+}
+
+/// Reads title/artist/album/cover metadata from an audio file as JSON.
+pub fn read_track_tags_json(path: &Path) -> Result<String, String> {
+    if !path.is_file() {
+        return Err(format!("audio file not found: {}", path.display()));
+    }
+    let tagged = Probe::open(path)
+        .map_err(|e| format!("cannot open audio file: {e}"))?
+        .read()
+        .map_err(|e| format!("cannot read audio metadata: {e}"))?;
+    let tag = tagged.primary_tag().or_else(|| tagged.first_tag());
+    let mut map = serde_json::Map::new();
+    if let Some(tag) = tag {
+        let get_text = |key: lofty::tag::ItemKey| -> Option<String> {
+            tag.get_string(&key).map(|s| s.to_string())
+        };
+        let mut set = |name: &str, value: Option<String>| {
+            if let Some(v) = value {
+                map.insert(name.into(), serde_json::Value::String(v));
+            }
+        };
+        set("title", tag.title().map(|v| v.to_string()));
+        set("artist", tag.artist().map(|v| v.to_string()));
+        set("album", tag.album().map(|v| v.to_string()));
+        set("album_artist", get_text(lofty::tag::ItemKey::AlbumArtist));
+        set("isrc", get_text(lofty::tag::ItemKey::Isrc));
+        if let Some(year) = tag.year() {
+            map.insert("year".into(), serde_json::Value::from(year));
+        }
+        if let Some(track) = tag.track() {
+            map.insert("track_number".into(), serde_json::Value::from(track));
+        }
+        let genres: Vec<String> = tag
+            .get_strings(&lofty::tag::ItemKey::Genre)
+            .map(|g| g.to_string())
+            .collect();
+        map.insert(
+            "genres".into(),
+            serde_json::Value::Array(genres.into_iter().map(serde_json::Value::String).collect()),
+        );
+        map.insert(
+            "picture_count".into(),
+            serde_json::Value::from(tag.picture_count()),
+        );
+    } else {
+        map.insert("picture_count".into(), serde_json::Value::from(0));
+    }
+    map.insert(
+        "path".into(),
+        serde_json::Value::String(path.to_string_lossy().to_string()),
+    );
+    Ok(serde_json::Value::Object(map).to_string())
+}
+
+/// Edits title/artist/album/album_artist/year/track_number/isrc and optionally replaces the cover
+/// of an existing audio file in place. Fields omitted from `tags_json` stay unchanged; an empty
+/// string clears that field. Returns the updated tag snapshot as JSON.
+pub fn edit_track_tags_json(
+    path: &Path,
+    tags_json: &str,
+    cover_path: Option<&Path>,
+) -> Result<String, String> {
+    if !path.is_file() {
+        return Err(format!("audio file not found: {}", path.display()));
+    }
+    let edit: serde_json::Value =
+        serde_json::from_str(tags_json).map_err(|e| format!("invalid tags JSON: {e}"))?;
+    if !edit.is_object() {
+        return Err("tags JSON must be an object".into());
+    }
+    let mut tagged = Probe::open(path)
+        .map_err(|e| format!("cannot open audio file: {e}"))?
+        .read()
+        .map_err(|e| format!("cannot read audio metadata: {e}"))?;
+    if tagged.primary_tag_mut().is_none() {
+        let tag_type = tag_type_for_path(path);
+        tagged.insert_tag(Tag::new(tag_type));
+    }
+    let tag = tagged
+        .primary_tag_mut()
+        .ok_or_else(|| "audio format does not support tags".to_string())?;
+    let text = |key: &str| -> Option<String> {
+        edit.get(key).map(|v| {
+            if v.is_null() {
+                String::new()
+            } else {
+                v.as_str().unwrap_or_default().trim().to_string()
+            }
+        })
+    };
+    if let Some(value) = text("title") {
+        if value.is_empty() {
+            tag.remove_key(&lofty::tag::ItemKey::TrackTitle);
+        } else {
+            tag.set_title(value);
+        }
+    }
+    if let Some(value) = text("artist") {
+        if value.is_empty() {
+            tag.remove_key(&lofty::tag::ItemKey::TrackArtist);
+        } else {
+            tag.set_artist(value);
+        }
+    }
+    if let Some(value) = text("album") {
+        if value.is_empty() {
+            tag.remove_key(&lofty::tag::ItemKey::AlbumTitle);
+        } else {
+            tag.set_album(value);
+        }
+    }
+    if let Some(value) = text("album_artist") {
+        if value.is_empty() {
+            tag.remove_key(&lofty::tag::ItemKey::AlbumArtist);
+        } else {
+            tag.insert_text(lofty::tag::ItemKey::AlbumArtist, value);
+        }
+    }
+    if let Some(value) = text("isrc") {
+        if value.is_empty() {
+            tag.remove_key(&lofty::tag::ItemKey::Isrc);
+        } else {
+            tag.insert_text(lofty::tag::ItemKey::Isrc, value);
+        }
+    }
+    if let Some(value) = edit.get("year").and_then(|v| v.as_u64()) {
+        tag.set_year(value.min(u32::MAX as u64) as u32);
+    }
+    if let Some(value) = edit.get("track_number").and_then(|v| v.as_u64()) {
+        tag.set_track(value.min(u32::MAX as u64) as u32);
+    }
+    if let Some(genres) = edit.get("genres").and_then(|v| v.as_array()) {
+        tag.remove_key(&lofty::tag::ItemKey::Genre);
+        for genre in genres.iter().filter_map(|v| v.as_str()) {
+            if !genre.trim().is_empty() {
+                tag.insert_text(lofty::tag::ItemKey::Genre, genre.trim().to_string());
+            }
+        }
+    }
+    if let Some(cover) = cover_path {
+        let bytes = std::fs::read(cover)
+            .map_err(|e| format!("cannot read cover file {}: {e}", cover.display()))?;
+        if !bytes.is_empty() {
+            let mime = if bytes.starts_with(&[0xFF, 0xD8]) {
+                MimeType::Jpeg
+            } else if bytes.starts_with(&[0x89, 0x50, 0x4E, 0x47]) {
+                MimeType::Png
+            } else {
+                return Err("cover must be a JPEG or PNG image".into());
+            };
+            tag.remove_picture_type(PictureType::CoverFront);
+            tag.push_picture(Picture::new_unchecked(
+                PictureType::CoverFront,
+                Some(mime),
+                Some("Cover".into()),
+                bytes,
+            ));
+        }
+    }
+    tagged
+        .save_to_path(path, WriteOptions::default())
+        .map_err(|e| format!("cannot save tags: {e}"))?;
+    read_track_tags_json(path)
+}
+
 /// Returns WAV duration in milliseconds.
 pub fn wav_duration_ms(path: &Path) -> Result<u64, String> {
     let data = std::fs::read(path).map_err(|e| e.to_string())?;

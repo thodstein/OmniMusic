@@ -237,8 +237,13 @@ fn read_notes(root: &Path, notes_file: &Option<PathBuf>, version: &str) -> Resul
             return Ok(notes);
         }
     }
+    let default_notes = root.join("docs/RELEASE_NOTES.md");
+    if default_notes.is_file() {
+        return fs::read_to_string(&default_notes)
+            .with_context(|| format!("read notes {}", default_notes.display()));
+    }
     Ok(format!(
-        "OmniMusic {version}\n\n- Sprint 0-1: Rust core (local CUE scanner, YTM InnerTube, In-App SOCKS5 VPN), Flutter client, xtask QA gate.\n- See docs/SPRINT_0_1_REPORT.md in the repository."
+        "OmniMusic {version}\n\n- Rust core (scanner, catalog, DSP, Wave, radio, sync, updater) + Flutter & native Android clients.\n- See docs/RELEASE_NOTES.md and docs/SPRINT_2_7_REPORT.md in the repository."
     ))
 }
 

@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_riverpod/misc.dart' show Override;
 import 'package:omnimusic/core/core_bridge.dart';
 import 'package:omnimusic/core/database/app_database.dart';
+import 'package:omnimusic/core/platform_services.dart';
 import 'package:omnimusic/core/providers.dart';
 import 'package:omnimusic/core/secret_store.dart';
 import 'package:omnimusic/core/vpn_secret_store.dart';
@@ -19,7 +20,8 @@ class Harness {
     required this.db,
     required this.tempDir,
     required this.radio,
-  });
+    FakePlatformServices? platform,
+  }) : platform = platform ?? FakePlatformServices();
 
   final FakeCoreBridge bridge;
   final FakeAudioEngine engine;
@@ -27,6 +29,7 @@ class Harness {
   final AppDatabase db;
   final Directory tempDir;
   final List<RadioStationEntry> radio;
+  final FakePlatformServices platform;
 
   List<Override> overrides({DirectoryPicker? picker}) => [
     coreBridgeProvider.overrideWithValue(bridge),
@@ -36,6 +39,7 @@ class Harness {
     crashLogDirProvider.overrideWithValue(tempDir.path),
     storageRootProvider.overrideWithValue(tempDir.path),
     secretStoreProvider.overrideWithValue(secrets.secrets),
+    platformServicesProvider.overrideWithValue(platform),
     radioCatalogProvider.overrideWith((ref) async => radio),
     if (picker != null) directoryPickerProvider.overrideWithValue(picker),
   ];
@@ -43,6 +47,7 @@ class Harness {
   Future<void> dispose() async {
     await db.closeDatabase();
     await engine.dispose();
+    await platform.dispose();
     if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
   }
 }

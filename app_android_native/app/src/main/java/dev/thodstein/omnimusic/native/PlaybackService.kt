@@ -1,8 +1,12 @@
 package dev.thodstein.omnimusic.native
 
 import android.app.PendingIntent
+import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
+import android.media.AudioManager
+import android.media.audiofx.Equalizer
+import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Bundle
 import androidx.annotation.OptIn
@@ -41,6 +45,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /**
  * Media3 [MediaLibraryService] backing the native OmniMusic client.
@@ -65,6 +71,9 @@ class PlaybackService : MediaLibraryService() {
     @Volatile
     private var radioCache: List<RadioStation>? = null
 
+    private var equalizer: Equalizer? = null
+    private var loudnessEnhancer: LoudnessEnhancer? = null
+
     private val searchCache = ConcurrentHashMap<String, List<MediaItem>>()
 
     override fun onCreate() {
@@ -72,6 +81,7 @@ class PlaybackService : MediaLibraryService() {
         core = OmniCore.get(this)
         LibraryStore.init(this)
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+        instance = this
 
         // Register libsingbox.so with the Rust VPN engine off the main thread.
         scope.launch { core.ensureVpnInitialized() }
@@ -84,6 +94,8 @@ class PlaybackService : MediaLibraryService() {
                 .setConnectTimeoutMs(15_000)
                 .setReadTimeoutMs(30_000)
         val mediaSourceFactory = DefaultMediaSourceFactory(httpDataSourceFactory)
+        val audioSessionId =
+            (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.generateAudioSessionId() ?: 0
 
         player =
             ExoPlayer
@@ -100,6 +112,20 @@ class PlaybackService : MediaLibraryService() {
                 ).setWakeMode(C.WAKE_MODE_NETWORK)
                 .setHandleAudioBecomingNoisy(true)
                 .build()
+        if (audioSessionId > 0) {
+            runCatching { player.setAudioSessionId(audioSessionId) }
+        }
+
+        // Apply the persisted DSP config (Rust dsp_default_config_json base + user EQ bands).
+        scope.launch {
+            val saved =
+                withContext(Dispatchers.IO) {
+                    runCatching { OmniDatabase.get(applicationContext).getSetting(SETTING_DSP_CONFIG) }.getOrNull()
+                }
+            withContext(Dispatchers.Main.immediate) {
+                applyEqualizer(EqDefaults.parseConfig(saved))
+            }
+        }
 
         player.addListener(
             object : Player.Listener {
@@ -141,12 +167,62 @@ class PlaybackService : MediaLibraryService() {
         if (::player.isInitialized) {
             persistCurrentState()
         }
+        if (instance === this) instance = null
+        releaseEqualizer()
         mediaSession?.release()
         mediaSession = null
         if (::player.isInitialized) {
             player.release()
         }
         super.onDestroy()
+    }
+
+    private fun releaseEqualizer() {
+        runCatching { equalizer?.release() }
+        equalizer = null
+        runCatching { loudnessEnhancer?.release() }
+        loudnessEnhancer = null
+    }
+
+    /** Configures Android's built-in Equalizer + LoudnessEnhancer on the ExoPlayer session (GMS-free). */
+    private fun applyEqualizer(settings: EqSettings) {
+        releaseEqualizer()
+        if (!::player.isInitialized) return
+        val sessionId = player.audioSessionId.takeIf { it > 0 } ?: return
+        val eq = runCatching { Equalizer(0, sessionId) }.getOrNull() ?: return
+        var attached = false
+        try {
+            val bandCount = eq.numberOfBands.toInt()
+            if (bandCount > 0) {
+                val deviceFreqs = (0 until bandCount).map { eq.getCenterFreq(it.toShort()) / 1000f }
+                val mapped = EqDefaults.mapToDeviceBands(settings.bandsDb, deviceFreqs)
+                val range = eq.bandLevelRange
+                val minMb = if (range.size >= 2) range[0].toInt() else -1500
+                val maxMb = if (range.size >= 2) range[1].toInt() else 1500
+                for (index in 0 until bandCount) {
+                    val gainDb = mapped.getOrElse(index) { 0f }
+                    val millibels = (gainDb * 100f).roundToInt().coerceIn(minMb, maxMb)
+                    eq.setBandLevel(index.toShort(), millibels.toShort())
+                }
+                eq.enabled = EqDefaults.isActive(settings)
+                equalizer = eq
+                attached = true
+            }
+        } catch (_: Exception) {
+            // Device equalizer may be unavailable while another effect holds the session.
+        }
+        if (!attached) {
+            runCatching { eq.release() }
+            return
+        }
+        val loud = runCatching { LoudnessEnhancer(sessionId) }.getOrNull()
+        if (loud != null) {
+            runCatching {
+                loud.setTargetGain((settings.preampDb * 100f).roundToInt())
+                loud.enabled = abs(settings.preampDb) > 0.05f
+                loudnessEnhancer = loud
+            }.onFailure { runCatching { loud.release() } }
+        }
     }
 
     private fun sessionActivity(): PendingIntent {
@@ -814,7 +890,12 @@ class PlaybackService : MediaLibraryService() {
 
     private suspend fun radioStations(): List<RadioStation> {
         radioCache?.let { return it }
-        val loaded = withContext(Dispatchers.IO) { RadioCatalog.load(applicationContext) }
+        val loaded =
+            withContext(Dispatchers.IO) {
+                val stations = RadioCatalog.load(applicationContext)
+                runCatching { OmniDatabase.get(applicationContext).upsertRadioStations(stations) }
+                stations
+            }
         radioCache = loaded
         return loaded
     }
@@ -1094,6 +1175,27 @@ class PlaybackService : MediaLibraryService() {
     }
 
     companion object {
+        const val SETTING_DSP_CONFIG = "dsp_config_json"
+
+        @Volatile
+        private var instance: PlaybackService? = null
+
+        /** Persists the full DspConfig JSON and re-applies EQ immediately if the service is alive. */
+        fun applyDspConfig(
+            context: Context,
+            configJson: String,
+        ) {
+            val appContext = context.applicationContext
+            runCatching { OmniDatabase.get(appContext).putSetting(SETTING_DSP_CONFIG, configJson) }
+            val active = instance ?: return
+            android.os.Handler(android.os.Looper.getMainLooper()).post {
+                active.applyEqualizer(EqDefaults.parseConfig(configJson))
+            }
+        }
+
+        fun storedDspConfig(context: Context): String? =
+            runCatching { OmniDatabase.get(context.applicationContext).getSetting(SETTING_DSP_CONFIG) }.getOrNull()
+
         const val ACTION_LIKE = "dev.thodstein.omnimusic.native.action.LIKE"
         const val ACTION_DISLIKE = "dev.thodstein.omnimusic.native.action.DISLIKE"
         const val ACTION_WAVE_FROM_TRACK = "dev.thodstein.omnimusic.native.action.WAVE_FROM_TRACK"

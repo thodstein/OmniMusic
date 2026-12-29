@@ -37,6 +37,8 @@ hickory-resolver = "0.24"
 lofty = "0.22"
 md-5 = "0.10"
 percent-encoding = "2"
+qrcode = "0.15"
+rqrr = "0.11"
 rand = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "socks", "gzip", "stream"] }
 serde = { version = "1", features = ["derive"] }

@@ -45,7 +45,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -76,6 +76,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
 import dev.thodstein.omnimusic.core.NativeScanReport
 import dev.thodstein.omnimusic.core.NativeTrack
@@ -89,6 +90,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 private const val SECRET_VPN_NODES = "vpn.nodes"
 private const val SECRET_VPN_SUBSCRIPTION = "vpn.subscription"
@@ -96,6 +101,7 @@ private const val SECRET_VPN_SUBSCRIPTION = "vpn.subscription"
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppDiagnostics.installCrashHandler(applicationContext)
         LibraryStore.init(applicationContext)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -153,6 +159,7 @@ private fun NativeApp() {
     }
 
     // ---- Core version ---------------------------------------------------------------------
+    val appVersion = remember { AppDiagnostics.versionName(context) }
     var coreVersion by remember { mutableStateOf<String?>(null) }
     var coreError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
@@ -436,6 +443,15 @@ private fun NativeApp() {
     var searchLoading by remember { mutableStateOf(false) }
     var searchError by remember { mutableStateOf<String?>(null) }
     var searchPerformed by remember { mutableStateOf(false) }
+    var searchMode by rememberSaveable { mutableStateOf("ytm") }
+    var subsonicBaseUrl by rememberSaveable { mutableStateOf("") }
+    var subsonicUser by rememberSaveable { mutableStateOf("") }
+    var subsonicPassword by remember { mutableStateOf("") }
+    LaunchedEffect(Unit) {
+        subsonicBaseUrl = SecureSecretStore.get(context, SECRET_SUBSONIC_BASE).orEmpty()
+        subsonicUser = SecureSecretStore.get(context, SECRET_SUBSONIC_USER).orEmpty()
+        subsonicPassword = SecureSecretStore.get(context, SECRET_SUBSONIC_PASSWORD).orEmpty()
+    }
 
     fun runSearch() {
         val query = searchQuery.trim()
@@ -448,41 +464,75 @@ private fun NativeApp() {
         searchError = null
         searchPerformed = true
         scope.launch {
-            core.searchYtm(query, OmniCore.DEFAULT_SEARCH_LIMIT).fold(
-                onSuccess = { searchResults = it },
-                onFailure = {
-                    searchResults = emptyList()
-                    searchError = it.message ?: "search failed"
-                },
-            )
+            when (searchMode) {
+                "catalog" -> {
+                    core.searchCatalog(query, OmniCore.DEFAULT_SEARCH_LIMIT).fold(
+                        onSuccess = { searchResults = it.tracks },
+                        onFailure = {
+                            searchResults = emptyList()
+                            searchError = it.message ?: "catalog search failed"
+                        },
+                    )
+                }
+                "subsonic" -> {
+                    val base = subsonicBaseUrl.trim()
+                    val user = subsonicUser.trim()
+                    if (base.isEmpty() || user.isEmpty() || subsonicPassword.isEmpty()) {
+                        searchResults = emptyList()
+                        searchError = "Укажите OpenSubsonic сервер, логин и пароль"
+                    } else {
+                        SecureSecretStore.put(context, SECRET_SUBSONIC_BASE, base)
+                        SecureSecretStore.put(context, SECRET_SUBSONIC_USER, user)
+                        SecureSecretStore.put(context, SECRET_SUBSONIC_PASSWORD, subsonicPassword)
+                        core.opensubsonicSearchJson(base, user, subsonicPassword, query, 50u).fold(
+                            onSuccess = { raw ->
+                                searchResults = parseCanonicalTrackList(raw).map { importedToNativeTrack(it) }
+                            },
+                            onFailure = {
+                                searchResults = emptyList()
+                                searchError = it.message ?: "OpenSubsonic search failed"
+                            },
+                        )
+                    }
+                }
+                else -> {
+                    core.searchYtm(query, OmniCore.DEFAULT_SEARCH_LIMIT).fold(
+                        onSuccess = { searchResults = it },
+                        onFailure = {
+                            searchResults = emptyList()
+                            searchError = it.message ?: "search failed"
+                        },
+                    )
+                }
+            }
             searchLoading = false
         }
     }
 
     fun downloadTrack(track: NativeTrack) {
-        val outputDir = File(context.getExternalFilesDir(null) ?: context.filesDir, "downloads").absolutePath
         showMessage(context.getString(R.string.search_download_started, track.title))
         scope.launch {
-            core
-                .downloadCatalogTrack(
-                    title = track.title,
-                    artists = track.artists,
-                    album = track.album,
-                    durationMs = track.durationMs,
-                    youtubeId = track.youtubeId,
-                    outputDirectory = outputDir,
-                ).fold(
-                    onSuccess = { raw ->
-                        val path = runCatching { JSONObject(raw).optString("output_path") }.getOrNull()
-                        showMessage(
-                            context.getString(
-                                R.string.search_download_done,
-                                path?.takeIf { it.isNotBlank() } ?: raw,
-                            ),
-                        )
-                    },
-                    onFailure = { showMessage(it.message ?: "download failed") },
-                )
+            performCatalogDownload(
+                context = context,
+                core = core,
+                title = track.title,
+                artists = track.artists,
+                album = track.album,
+                durationMs = track.durationMs,
+                youtubeId = track.youtubeId,
+                format = "auto",
+            ).fold(
+                onSuccess = { raw ->
+                    val path = parseDownloadOutcome(raw)?.outputPath
+                    showMessage(
+                        context.getString(
+                            R.string.search_download_done,
+                            path?.takeIf { it.isNotBlank() } ?: raw,
+                        ),
+                    )
+                },
+                onFailure = { showMessage(it.message ?: "download failed") },
+            )
         }
     }
 
@@ -495,7 +545,12 @@ private fun NativeApp() {
     var radioSearchError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(Unit) {
         try {
-            radioStations = withContext(Dispatchers.IO) { RadioCatalog.load(context) }
+            radioStations =
+                withContext(Dispatchers.IO) {
+                    val stations = RadioCatalog.load(context)
+                    runCatching { OmniDatabase.get(context).upsertRadioStations(stations) }
+                    stations
+                }
         } catch (e: Exception) {
             radioError = e.message ?: e.javaClass.simpleName
         }
@@ -539,6 +594,118 @@ private fun NativeApp() {
         }
     }
 
+    // ---- Radio recording ------------------------------------------------------------------
+    var recordingStationId by remember { mutableStateOf<String?>(null) }
+    var recordingStartedAt by remember { mutableStateOf(0L) }
+
+    fun toggleRecording(station: RadioStation) {
+        val activeId = recordingStationId
+        scope.launch {
+            if (activeId == station.id) {
+                core.radioRecordingStop(station.id).fold(
+                    onSuccess = { path ->
+                        val endedAt = System.currentTimeMillis()
+                        val size = runCatching { File(path).length() }.getOrDefault(0L)
+                        runCatching {
+                            OmniDatabase.get(context).addRadioRecording(
+                                stationId = station.id,
+                                path = path,
+                                startedAtMs = recordingStartedAt.takeIf { it > 0L } ?: endedAt,
+                                endedAtMs = endedAt,
+                                sizeBytes = size,
+                                format = "stream",
+                            )
+                        }
+                        recordingStationId = null
+                        showMessage("Запись сохранена: $path")
+                    },
+                    onFailure = { showMessage(it.message ?: "recording stop failed") },
+                )
+            } else if (activeId != null) {
+                showMessage("Сначала остановите текущую запись ($activeId)")
+            } else {
+                val dir =
+                    File(context.getExternalFilesDir(null) ?: context.filesDir, "recordings")
+                        .apply { mkdirs() }
+                        .absolutePath
+                core
+                    .radioRecordingStart(
+                        stationId = station.id,
+                        outputDirectory = dir,
+                        streamUrl = station.streamUrl,
+                        stationName = station.name,
+                        regionRoute = station.regionRoute,
+                        splitByTrack = false,
+                    ).fold(
+                        onSuccess = {
+                            recordingStationId = station.id
+                            recordingStartedAt = System.currentTimeMillis()
+                            showMessage("Запись начата: ${station.name}")
+                        },
+                        onFailure = { showMessage(it.message ?: "recording start failed") },
+                    )
+            }
+        }
+    }
+
+    // ---- In-app alarm check (foreground only, honest limitation of the native client) ----
+    LaunchedEffect(Unit) {
+        val db = runCatching { OmniDatabase.get(context) }.getOrNull() ?: return@LaunchedEffect
+        val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        while (true) {
+            delay(20_000)
+            val alarms = runCatching { db.listAlarms() }.getOrDefault(emptyList())
+            if (alarms.isEmpty()) continue
+            val now = Calendar.getInstance()
+            val hour = now.get(Calendar.HOUR_OF_DAY)
+            val minute = now.get(Calendar.MINUTE)
+            val dayIndex = (now.get(Calendar.DAY_OF_WEEK) + 5) % 7
+            val today = dayFormat.format(Date())
+            for (alarm in alarms) {
+                if (!alarm.enabled) continue
+                if (alarm.hour != hour || alarm.minute != minute) continue
+                if (alarm.daysMask and (1 shl dayIndex) == 0) continue
+                if (alarm.lastFiredDate == today) continue
+                runCatching { db.markAlarmFired(alarm.id, today) }
+                showMessage("Будильник: ${alarm.label}")
+                val ref = alarm.sourceRef
+                when (alarm.sourceType) {
+                    "radio" ->
+                        radioStations?.firstOrNull { it.id == ref }?.let { playRadioStation(it) }
+                    "track" -> {
+                        val local = ref?.let { LibraryStore.localTrack(it) }
+                        if (local != null) {
+                            playLocalTrack(local)
+                        } else if (!ref.isNullOrBlank()) {
+                            val file = File(ref)
+                            if (file.isFile) {
+                                val item =
+                                    MediaItem
+                                        .Builder()
+                                        .setMediaId("local:alarm-${alarm.id}")
+                                        .setUri(Uri.fromFile(file))
+                                        .setMediaMetadata(
+                                            androidx.media3.common.MediaMetadata
+                                                .Builder()
+                                                .setTitle(alarm.label)
+                                                .setIsBrowsable(false)
+                                                .setIsPlayable(true)
+                                                .build(),
+                                        ).build()
+                                playItems(listOf(item))
+                            } else {
+                                showMessage("Файл будильника не найден: $ref")
+                            }
+                        }
+                    }
+                    else -> {
+                        if (controller?.isPlaying == false) controller?.play()
+                    }
+                }
+            }
+        }
+    }
+
     // ---- UI -------------------------------------------------------------------------------
     var selectedTab by rememberSaveable { mutableStateOf(0) }
 
@@ -573,9 +740,15 @@ private fun NativeApp() {
                             text =
                                 when {
                                     coreVersion != null ->
-                                        stringResource(R.string.core_version_format, coreVersion.orEmpty())
-                                    coreError != null -> stringResource(R.string.core_version_error)
-                                    else -> stringResource(R.string.core_version_loading)
+                                        stringResource(
+                                            R.string.app_core_version_format,
+                                            appVersion,
+                                            coreVersion.orEmpty(),
+                                        )
+                                    coreError != null ->
+                                        stringResource(R.string.app_version_core_error_format, appVersion)
+                                    else ->
+                                        stringResource(R.string.app_version_core_loading_format, appVersion)
                                 },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -611,30 +784,29 @@ private fun NativeApp() {
                 status = vpnStatus,
                 onOpenNodes = { showNodesDialog = true },
             )
-            PrimaryTabRow(
+            PrimaryScrollableTabRow(
                 selectedTabIndex = selectedTab,
                 containerColor = MaterialTheme.colorScheme.background,
+                edgePadding = 4.dp,
             ) {
-                Tab(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    text = { Text(stringResource(R.string.tab_wave), maxLines = 1) },
-                )
-                Tab(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    text = { Text(stringResource(R.string.tab_search), maxLines = 1) },
-                )
-                Tab(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    text = { Text(stringResource(R.string.tab_radio), maxLines = 1) },
-                )
-                Tab(
-                    selected = selectedTab == 3,
-                    onClick = { selectedTab = 3 },
-                    text = { Text(stringResource(R.string.tab_tools), maxLines = 1) },
-                )
+                val tabLabels =
+                    listOf(
+                        R.string.tab_wave,
+                        R.string.tab_search,
+                        R.string.tab_radio,
+                        R.string.tab_dsp,
+                        R.string.tab_downloads,
+                        R.string.tab_sync,
+                        R.string.tab_library,
+                        R.string.tab_tools,
+                    )
+                tabLabels.forEachIndexed { index, labelRes ->
+                    Tab(
+                        selected = selectedTab == index,
+                        onClick = { selectedTab = index },
+                        text = { Text(stringResource(labelRes), maxLines = 1) },
+                    )
+                }
             }
             Box(modifier = Modifier.fillMaxSize()) {
                 when (selectedTab) {
@@ -665,6 +837,19 @@ private fun NativeApp() {
                             onSearch = { runSearch() },
                             onPlay = { playYtmTrack(it) },
                             onDownload = { downloadTrack(it) },
+                            mode = searchMode,
+                            onModeChange = {
+                                searchMode = it
+                                searchPerformed = false
+                                searchResults = emptyList()
+                                searchError = null
+                            },
+                            subsonicBaseUrl = subsonicBaseUrl,
+                            onSubsonicBaseUrlChange = { subsonicBaseUrl = it },
+                            subsonicUser = subsonicUser,
+                            onSubsonicUserChange = { subsonicUser = it },
+                            subsonicPassword = subsonicPassword,
+                            onSubsonicPasswordChange = { subsonicPassword = it },
                         )
                     2 ->
                         RadioTab(
@@ -676,11 +861,19 @@ private fun NativeApp() {
                             onQueryChange = { radioQuery = it },
                             searching = radioSearching,
                             onSearch = { runRadioSearch() },
+                            recordingStationId = recordingStationId,
+                            onToggleRecording = { toggleRecording(it) },
                         )
+                    3 -> DspTab(core = core, onMessage = { showMessage(it) })
+                    4 -> DownloadsTab(core = core, onMessage = { showMessage(it) })
+                    5 -> SyncTab(core = core, onMessage = { showMessage(it) })
+                    6 -> LibraryTab(core = core, controller = controller, onMessage = { showMessage(it) })
                     else ->
                         ToolsTab(
                             core = core,
                             coreVersion = coreVersion,
+                            controller = controller,
+                            appVersion = appVersion,
                             onMessage = { showMessage(it) },
                         )
                 }
@@ -969,6 +1162,14 @@ private fun SearchTab(
     onSearch: () -> Unit,
     onPlay: (NativeTrack) -> Unit,
     onDownload: (NativeTrack) -> Unit,
+    mode: String,
+    onModeChange: (String) -> Unit,
+    subsonicBaseUrl: String,
+    onSubsonicBaseUrlChange: (String) -> Unit,
+    subsonicUser: String,
+    onSubsonicUserChange: (String) -> Unit,
+    subsonicPassword: String,
+    onSubsonicPasswordChange: (String) -> Unit,
 ) {
     Column(
         modifier =
@@ -977,10 +1178,64 @@ private fun SearchTab(
                 .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("ytm" to "YouTube Music", "catalog" to "Каталог", "subsonic" to "OpenSubsonic").forEach { (key, label) ->
+                if (mode == key) {
+                    Button(onClick = {}, contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)) {
+                        Text(label, maxLines = 1)
+                    }
+                } else {
+                    OutlinedButton(
+                        onClick = { onModeChange(key) },
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    ) { Text(label, maxLines = 1) }
+                }
+            }
+        }
+        if (mode == "subsonic") {
+            OutlinedTextField(
+                value = subsonicBaseUrl,
+                onValueChange = onSubsonicBaseUrlChange,
+                label = { Text("OpenSubsonic URL (например, https://host/rest)") },
+                singleLine = true,
+                enabled = !loading,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = subsonicUser,
+                    onValueChange = onSubsonicUserChange,
+                    label = { Text("Логин") },
+                    singleLine = true,
+                    enabled = !loading,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = subsonicPassword,
+                    onValueChange = onSubsonicPasswordChange,
+                    label = { Text("Пароль") },
+                    singleLine = true,
+                    enabled = !loading,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
         OutlinedTextField(
             value = query,
             onValueChange = onQueryChange,
-            label = { Text(stringResource(R.string.search_label)) },
+            label = {
+                Text(
+                    stringResource(
+                        if (mode ==
+                            "ytm"
+                        ) {
+                            R.string.search_label
+                        } else {
+                            R.string.search_label_generic
+                        },
+                    ),
+                )
+            },
             placeholder = { Text(stringResource(R.string.search_hint)) },
             singleLine = true,
             enabled = !loading,
@@ -1073,6 +1328,8 @@ private fun RadioTab(
     onQueryChange: (String) -> Unit,
     searching: Boolean,
     onSearch: () -> Unit,
+    recordingStationId: String?,
+    onToggleRecording: (RadioStation) -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -1162,6 +1419,11 @@ private fun RadioTab(
                                 explicit = false,
                                 enabled = controllerReady,
                                 onClick = { onPlay(station) },
+                                trailingContent = {
+                                    TextButton(onClick = { onToggleRecording(station) }) {
+                                        Text(if (recordingStationId == station.id) "Стоп" else "Запись")
+                                    }
+                                },
                             )
                         }
                     }
@@ -1248,10 +1510,17 @@ private fun rawTrackId(mediaId: String): String? =
 private fun ToolsTab(
     core: OmniCore,
     coreVersion: String?,
+    controller: MediaController?,
+    appVersion: String,
     onMessage: (String) -> Unit,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    var crashInfo by remember { mutableStateOf(AppDiagnostics.readCrashInfo(context)) }
+    var updateCheckData by remember { mutableStateOf<UpdateCheckData?>(null) }
+    var updateDownloading by remember { mutableStateOf(false) }
+    var downloadedUpdate by remember { mutableStateOf<UpdateDownloadData?>(null) }
 
     var lyricsTitle by rememberSaveable { mutableStateOf("") }
     var lyricsArtist by rememberSaveable { mutableStateOf("") }
@@ -1301,6 +1570,80 @@ private fun ToolsTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item(key = "tools-player") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Плеер и диагностика", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Версия приложения: $appVersion · ядро: ${coreVersion ?: "недоступно"}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            val sent =
+                                controller?.sendCustomCommand(
+                                    SessionCommand(PlaybackService.ACTION_SMART_REPLACE, Bundle.EMPTY),
+                                    Bundle.EMPTY,
+                                )
+                            if (sent == null) {
+                                onMessage(context.getString(R.string.player_not_connected))
+                            } else {
+                                sent.addListener(
+                                    {
+                                        runCatching { sent.get() }.onFailure {
+                                            onMessage(it.message ?: "Smart Replace failed")
+                                        }
+                                    },
+                                    ContextCompat.getMainExecutor(context),
+                                )
+                            }
+                        },
+                        enabled = controller != null,
+                        modifier = Modifier.weight(1f),
+                    ) { Text(stringResource(R.string.action_smart_replace)) }
+                    OutlinedButton(
+                        onClick = { controller?.pause() },
+                        enabled = controller != null,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Пауза") }
+                }
+                if (crashInfo != null) {
+                    Text(
+                        "Последний сбой (crash-last.log):",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                    Text(
+                        crashInfo!!.lineSequence().take(8).joinToString("\n"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(
+                        onClick = {
+                            AppDiagnostics.clearCrashInfo(context)
+                            crashInfo = null
+                        },
+                    ) { Text("Очистить отчёт о сбое") }
+                } else {
+                    Text(
+                        "Сбоев не зафиксировано",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+        item(key = "tools-radio") {
+            RadioToolsSection(
+                core = core,
+                onMessage = { onMessage(it) },
+                onPausePlayback = { controller?.pause() },
+            )
+        }
+        item(key = "tools-tags") {
+            TagsToolsSection(core = core, onMessage = { onMessage(it) })
+        }
         item(key = "tools-lyrics") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
@@ -1451,25 +1794,24 @@ private fun ToolsTab(
                         updateLoading = true
                         updateError = null
                         updateText = null
+                        updateCheckData = null
+                        downloadedUpdate = null
                         scope.launch {
                             core
                                 .updaterCheck(
                                     repo = repo,
                                     manifestUrl = null,
-                                    currentVersion = coreVersion ?: "0.0.0",
+                                    currentVersion = appVersion,
                                     platform = "android",
                                 ).fold(
                                     onSuccess = { raw ->
-                                        val check = runCatching { JSONObject(raw) }.getOrNull()
-                                        val latest = check?.optJSONObject("latest")
-                                        val detail = check?.optString("detail").orEmpty()
+                                        val check = parseUpdateCheck(raw)
+                                        updateCheckData = check
                                         updateText =
-                                            if (check?.optBoolean("update_available") == true && latest != null) {
-                                                "Доступно обновление: ${latest.optString(
-                                                    "version",
-                                                )} (${latest.optString("tag")})"
+                                            if (check.updateAvailable) {
+                                                "Доступно обновление: ${check.latestVersion.orEmpty()} (${check.tag.orEmpty()})"
                                             } else {
-                                                "Обновлений нет · $detail"
+                                                "Обновлений нет · ${check.detail}"
                                             }
                                     },
                                     onFailure = { updateError = it.message ?: "update check failed" },
@@ -1491,6 +1833,73 @@ private fun ToolsTab(
                 }
                 if (updateText != null) {
                     Text(text = updateText!!, style = MaterialTheme.typography.bodySmall)
+                }
+                updateCheckData?.takeIf { it.updateAvailable }?.let { check ->
+                    if (!check.changelog.isNullOrBlank()) {
+                        Text(
+                            check.changelog!!.take(400),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    val url = check.assetUrl
+                    Button(
+                        onClick = {
+                            if (url.isNullOrBlank() || updateDownloading) return@Button
+                            updateDownloading = true
+                            updateError = null
+                            scope.launch {
+                                val fileName = url.substringAfterLast('/').substringBefore('?').ifBlank { "update.apk" }
+                                val dest = File(AppDiagnostics.updatesDir(context), fileName)
+                                core.updaterDownloadJson(url, check.assetSha256.orEmpty(), dest.absolutePath).fold(
+                                    onSuccess = { raw ->
+                                        val downloaded = parseUpdateDownload(raw)
+                                        downloadedUpdate = downloaded
+                                        if (downloaded != null && downloaded.verified) {
+                                            AppDiagnostics.installApk(context, File(downloaded.path)).fold(
+                                                onSuccess = { onMessage("Установщик открыт") },
+                                                onFailure = { onMessage(it.message ?: "install failed") },
+                                            )
+                                        } else {
+                                            onMessage("Загрузка завершена, но SHA-256 не подтверждён")
+                                        }
+                                    },
+                                    onFailure = { updateError = it.message ?: "update download failed" },
+                                )
+                                updateDownloading = false
+                            }
+                        },
+                        enabled = !updateDownloading && !url.isNullOrBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(if (updateDownloading) "Загрузка обновления…" else "Скачать и установить APK")
+                    }
+                    if (url.isNullOrBlank()) {
+                        Text(
+                            "В релизе нет APK для Android",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    downloadedUpdate?.let { result ->
+                        Text(
+                            "Файл: ${result.path} · ${formatBytes(
+                                result.bytes,
+                            )} · SHA: ${if (result.verified) "OK" else "FAIL"}",
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                        if (result.verified) {
+                            OutlinedButton(
+                                onClick = {
+                                    AppDiagnostics.installApk(context, File(result.path)).fold(
+                                        onSuccess = { onMessage("Установщик открыт") },
+                                        onFailure = { onMessage(it.message ?: "install failed") },
+                                    )
+                                },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text("Открыть установщик") }
+                        }
+                    }
                 }
             }
         }

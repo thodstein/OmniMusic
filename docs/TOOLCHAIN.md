@@ -299,3 +299,20 @@ gh secret set ANDROID_KEYSTORE_BASE64 --repo <owner>/OmniMusic
   `navigation_test`); `flutter analyze --no-pub` и `flutter test --no-pub` входят в `check-all`.
 - **`check-all`:** 19 шагов (добавлены `rust:{fmt,clippy,test} (sync_server)` и расширенные
   `audit:*`).
+
+## 12. Доработки 2026-12-29 (toolchain)
+
+- **Flutter:** 35 тестов; добавлены `followup_test.dart` (10 тестов: миграция 0003 и repo,
+  настройки/Eco, анализ `track_features`, ducking/smart pause/sleep/lyrics, Android Auto browse
+  tree, импорт/главы/теги/QR/intents, радио ICY/распознавание/будильники, LAN/sync/clips,
+  VPN-прокси для media_kit, AutoEQ-кэш/preset) и `followup_ui_test.dart` (3 widget-теста:
+  `Ctrl+K`, Car Mode/Pocket Lock, lyrics panel).
+- **Rust:** `cargo test --manifest-path rust_core/Cargo.toml --workspace` — 17 крейтов + новые
+  тесты FFT/анализа/тегов/QR/fpcalc/AcoustID/UDP discovery; `sync_server` — 6 unit + 15 integration.
+- **Нативный Android:** `.github/workflows/ci.yml` job `native-android` (JDK 21, NDK 28.2,
+  `cargo ndk`, `gradlew :app:testDebugUnitTest :app:assembleDebug`); локальные JVM-тесты —
+  `CatalogAndMediaIdTest`, `MigrationScriptTest` (v1–v3), `NativeParsersTest`.
+- **Внешние утилиты:** `ffmpeg` (FLAC→Opus, анализ не-WAV/спектр), `fpcalc` + AcoustID key
+  (распознавание радио) — проверяются через `settings-ffmpeg-status`/`downloads-ffmpeg-status`
+  и явные ошибки; секреты только в secure storage.
+- **sync_server:** rate limiting и security headers; деплой — `docs/SYNC_SERVER_DEPLOY.md`.

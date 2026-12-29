@@ -29,6 +29,7 @@ class _DspPageState extends ConsumerState<DspPage> {
   final _deviceController = TextEditingController();
   final _abStartController = TextEditingController();
   final _abEndController = TextEditingController();
+  final _presetNameController = TextEditingController();
 
   @override
   void initState() {
@@ -51,6 +52,7 @@ class _DspPageState extends ConsumerState<DspPage> {
     _deviceController.dispose();
     _abStartController.dispose();
     _abEndController.dispose();
+    _presetNameController.dispose();
     super.dispose();
   }
 
@@ -564,6 +566,48 @@ class _DspPageState extends ConsumerState<DspPage> {
             ),
             label: Text(
               dsp.applied ? 'Применено к плееру' : 'Применить к плееру',
+            ),
+          ),
+          const SizedBox(height: 12),
+          _SectionCard(
+            title: 'Пресеты эквалайзера',
+            subtitle:
+                'Сохранение текущей 10-полосной кривой в таблицу eq_presets.',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('dsp-preset-name'),
+                        controller: _presetNameController,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          labelText: 'Название пресета',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      key: const ValueKey('dsp-preset-save'),
+                      onPressed: () => controller.saveCurrentPreset(
+                        _presetNameController.text,
+                      ),
+                      child: const Text('Сохранить'),
+                    ),
+                  ],
+                ),
+                if (dsp.info != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      dsp.info!,
+                      key: const ValueKey('dsp-info'),
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+              ],
             ),
           ),
         ],

@@ -479,6 +479,31 @@ impl LanServer {
         let stop = Arc::new(AtomicBool::new(false));
         let state_task = state.clone();
         let stop_task = stop.clone();
+        // UDP discovery responder on the same port; clients broadcast OMNIMUSIC_DISCOVER_V1.
+        let udp_stop = stop.clone();
+        let udp = tokio::net::UdpSocket::bind(("0.0.0.0", addr.port()))
+            .await
+            .ok();
+        if let Some(udp) = udp {
+            tokio::spawn(async move {
+                let mut buf = [0u8; 256];
+                loop {
+                    if udp_stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    match tokio::time::timeout(Duration::from_millis(500), udp.recv_from(&mut buf))
+                        .await
+                    {
+                        Ok(Ok((len, src))) => {
+                            if &buf[..len] == b"OMNIMUSIC_DISCOVER_V1" {
+                                let _ = udp.send_to(b"OMNIMUSIC_DISCOVER_V1", src).await;
+                            }
+                        }
+                        _ => continue,
+                    }
+                }
+            });
+        }
         let handle = tokio::spawn(async move {
             loop {
                 if stop_task.load(Ordering::SeqCst) {
@@ -632,6 +657,36 @@ pub async fn lan_ping(addr: &str) -> Result<ClockSync, String> {
     })
 }
 
+/// Discovers LAN peers on loopback in addition to broadcast (helpers for tests and same-host peers).
+pub async fn lan_discover_with_loopback(timeout_ms: u64, port: u16) -> Vec<String> {
+    let mut peers = lan_discover(timeout_ms, port).await;
+    let loopback = format!("127.0.0.1:{port}");
+    // Always probe loopback directly (same-host peers and tests do not depend on broadcast routing).
+    if let Ok(socket) = tokio::net::UdpSocket::bind("127.0.0.1:0").await {
+        if socket
+            .send_to(b"OMNIMUSIC_DISCOVER_V1", &loopback)
+            .await
+            .is_ok()
+        {
+            let mut buf = [0u8; 256];
+            if let Ok(Ok((len, src))) = tokio::time::timeout(
+                Duration::from_millis(timeout_ms.min(1000)),
+                socket.recv_from(&mut buf),
+            )
+            .await
+            {
+                if &buf[..len] == b"OMNIMUSIC_DISCOVER_V1"
+                    && src.ip().is_loopback()
+                    && !peers.iter().any(|p| p == "127.0.0.1")
+                {
+                    peers.push("127.0.0.1".to_string());
+                }
+            }
+        }
+    }
+    peers
+}
+
 /// Best-effort LAN peer discovery using UDP broadcast; returns responder addresses.
 pub async fn lan_discover(timeout_ms: u64, port: u16) -> Vec<String> {
     let socket = match tokio::net::UdpSocket::bind("0.0.0.0:0").await {
@@ -657,7 +712,12 @@ pub async fn lan_discover(timeout_ms: u64, port: u16) -> Vec<String> {
                     peers.push(src.ip().to_string());
                 }
             }
-            _ => break,
+            Ok(Err(_)) => {
+                // On Windows an ICMP port-unreachable can surface as ConnectionReset; keep
+                // collecting replies until the deadline instead of aborting discovery.
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            Err(_) => break,
         }
     }
     peers
@@ -771,6 +831,26 @@ mod tests {
         assert_eq!(pushed.position_ms, 42_000);
         let clock = lan_ping(&addr).await.unwrap();
         assert!(clock.server_time_ms > 0);
+        server.stop();
+    }
+
+    #[tokio::test]
+    async fn lan_server_answers_udp_discovery() {
+        let initial = LanPlaybackState {
+            track_id: None,
+            track: None,
+            position_ms: 0,
+            is_playing: false,
+            volume: 1.0,
+            queue: vec![],
+            updated_at_ms: now_ms(),
+            host_name: "Discover".into(),
+            jam_mode: false,
+        };
+        let server = LanServer::start(0, initial).await.unwrap();
+        let port = server.local_addr().port();
+        let peers = lan_discover_with_loopback(1200, port).await;
+        assert!(!peers.is_empty(), "peers={peers:?}");
         server.stop();
     }
 }

@@ -4,10 +4,12 @@
 Одно Rust-ядро (`rust_core/`) и два клиента: основной Flutter-клиент (`app/`) и резервный нативный
 Android-клиент (`app_android_native/`, Kotlin + Compose + Media3 + UniFFI).
 
-> Статус: **Спринт 0 завершён, Спринт 1 (P0) реализован**: каркас монорепозитория, 8 агентских навыков,
-> `cargo xtask`, Rust-ядро с локальным сканером (включая `.cue`), YTM InnerTube, In-App SOCKS5 VPN
-> (sing-box sidecar), Flutter-клиент с `media_kit`, Drift SQLite (WAL + FTS5), `crash_guard`, CI/CD.
-> Дорожная карта Спринтов 2–7 и точные границы реализации — в [docs/SPRINT_0_1_REPORT.md](docs/SPRINT_0_1_REPORT.md).
+> Статус: **Спринты 0–7 реализованы и локально проверены** (Rust-ядро из 17 крейтов + `sync_server`,
+> Flutter-клиент, нативный Android-клиент, SQLite v3, CI/CD-контуры). Подробности и фактические
+> доказательства — в [docs/SPRINT_0_1_REPORT.md](docs/SPRINT_0_1_REPORT.md),
+> [docs/SPRINT_2_7_REPORT.md](docs/SPRINT_2_7_REPORT.md), [docs/VERIFICATION.md](docs/VERIFICATION.md)
+> и [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md); честный список внешних ограничений и остатка —
+> в [docs/REMAINING_WORK_PLAN.md](docs/REMAINING_WORK_PLAN.md) и [PROGRESS.md](PROGRESS.md).
 
 ## Быстрый старт
 
@@ -43,7 +45,7 @@ cargo xtask apk-size-check
 | `.agents/skills/`       | 8 специализированных навыков агента                                                                                                                             |
 | `config/`, `assets/`    | Горячие override-эндпоинты и fallback-каталог радиостанций                                                                                                      |
 | `third_party/sing-box/` | Прекомпилированный sing-box с закреплённой версией и SHA-256                                                                                                    |
-| `docs/`                 | Отчёт аудита, архитектура, ADR, отчёт Спринта 0–1                                                                                                               |
+| `docs/`                 | Аудит, архитектура, ADR, отчёты спринтов, план остатка, верификация, релизные заметки, деплой sync-server                                                       |
 | `donors/`, `reference/` | Только для чтения; исключены из Git                                                                                                                             |
 
 ## Жёсткие инварианты

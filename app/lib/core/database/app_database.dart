@@ -18,7 +18,7 @@ part 'app_database.g.dart';
 
 /// Latest shared migration version understood by this build.
 /// Keep in sync with `shared/db_migrations/NNNN_*.sql` (verified by `cargo xtask db-migration-test`).
-const int kLatestSchemaVersion = 2;
+const int kLatestSchemaVersion = 3;
 
 /// A migration loaded from bundled assets or from disk in tests.
 class SqlMigration {
@@ -293,6 +293,22 @@ ON CONFLICT(id) DO UPDATE SET
           'INSERT OR REPLACE INTO track_sources(track_id, source_id, remote_id) VALUES (?,?,?)',
           [trackId, entry.key, entry.value],
         );
+      }
+      final artistText = track.artists.isEmpty ? '' : track.artists.first;
+      try {
+        await customStatement(
+          'INSERT INTO track_search_cache(track_key, title, artist, updated_at_ms) VALUES (?,?,?,?) '
+          'ON CONFLICT(track_key) DO UPDATE SET title=excluded.title, artist=excluded.artist, '
+          'updated_at_ms=excluded.updated_at_ms',
+          [
+            '${artistText.toLowerCase()}|${track.title.toLowerCase()}',
+            track.title,
+            artistText,
+            now,
+          ],
+        );
+      } catch (_) {
+        // Older schema snapshots (v1 only) do not have track_search_cache yet.
       }
     }
   }

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/app_settings.dart';
 import '../../core/core_bridge.dart';
 import '../../core/database/app_database_repo.dart';
 import '../../core/providers.dart';
@@ -31,6 +32,7 @@ class WaveState {
     this.loading = false,
     this.busy = false,
     this.error,
+    this.info,
   });
 
   final rust.WaveConfig config;
@@ -47,6 +49,7 @@ class WaveState {
   final bool loading;
   final bool busy;
   final String? error;
+  final String? info;
 
   WaveState copyWith({
     rust.WaveConfig? config,
@@ -64,6 +67,7 @@ class WaveState {
     bool? loading,
     bool? busy,
     String? error,
+    String? info,
   }) => WaveState(
     config: config ?? this.config,
     plan: clearPlan ? null : (plan ?? this.plan),
@@ -79,6 +83,7 @@ class WaveState {
     loading: loading ?? this.loading,
     busy: busy ?? this.busy,
     error: error,
+    info: info ?? this.info,
   );
 }
 
@@ -99,7 +104,8 @@ class WaveController extends Notifier<WaveState> {
     state = state.copyWith(loading: true, error: null);
     try {
       final db = ref.read(appDatabaseProvider);
-      final tracks = await db.recentTracks(limit: 2000);
+      final lowPower = ref.read(appSettingsProvider).lowPower;
+      final tracks = await db.recentTracks(limit: lowPower ? 200 : 2000);
       final weights = await db.allTasteWeights();
       final bans = await db.bannedWaveKeys();
       final history = await db.playHistory(limit: 1000);
@@ -128,7 +134,7 @@ class WaveController extends Notifier<WaveState> {
       final db = ref.read(appDatabaseProvider);
       final tracks = state.candidates;
       var pool = tracks;
-      if (pool.isEmpty) {
+      if (pool.isEmpty && !ref.read(appSettingsProvider).lowPower) {
         // Online candidate expansion: search a seed when the local library is empty.
         final (mode, proxy) = _route();
         final response = await _bridge.catalogSearch(
@@ -400,6 +406,48 @@ class WaveController extends Notifier<WaveState> {
       );
     } catch (error) {
       state = state.copyWith(error: '$error');
+    }
+  }
+
+  /// Analyzes BPM/Camelot/energy for every local track with `analyzeTrackFile`
+  /// (WAV natively, FLAC/MP3/Opus via external ffmpeg) and persists `track_features`.
+  Future<int> analyzeLocalTracks() async {
+    state = state.copyWith(busy: true, error: null, info: null);
+    var analyzed = 0;
+    final errors = <String>[];
+    try {
+      await refresh();
+      final db = ref.read(appDatabaseProvider);
+      final tracks = state.candidates
+          .where((t) => t.localPath != null && t.localPath!.isNotEmpty)
+          .toList();
+      for (final track in tracks) {
+        try {
+          final features = await _bridge.analyzeTrackFile(
+            path: track.localPath!,
+          );
+          await db.saveFeatures(
+            track.id,
+            bpm: features.bpm?.toDouble(),
+            camelot: features.camelot,
+            energy: features.energy?.toDouble(),
+          );
+          analyzed++;
+        } catch (error) {
+          errors.add('${track.title}: $error');
+        }
+      }
+      state = state.copyWith(
+        busy: false,
+        info: 'Проанализировано треков: $analyzed из ${tracks.length}',
+        error: errors.isEmpty
+            ? null
+            : 'Не проанализировано ${errors.length}: ${errors.first}',
+      );
+      return analyzed;
+    } catch (error) {
+      state = state.copyWith(busy: false, error: 'Анализ: $error');
+      return analyzed;
     }
   }
 

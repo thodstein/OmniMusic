@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="tab_dsp">DSP</string>
+    <string name="tab_downloads">Загрузки</string>
+    <string name="tab_sync">Синхр.</string>
+    <string name="tab_library">Медиатека</string>
+    <string name="app_core_version_format">v%1$s · ядро %2$s</string>
+    <string name="app_version_core_error_format">v%1$s · ядро недоступно</string>
+    <string name="app_version_core_loading_format">v%1$s · ядро…</string>
+    <string name="search_label_generic">Поиск по каталогу</string>
+</resources>

@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use axum::body::Body;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
-use axum::http::{Method, Request, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, Method, Request, StatusCode};
 use axum::Router;
 use chrono::Utc;
 use serde_json::{json, Value};
@@ -34,6 +34,7 @@ impl TestServer {
 
 struct TestResponse {
     status: StatusCode,
+    headers: HeaderMap,
     content_type: Option<String>,
     body: Vec<u8>,
 }
@@ -52,6 +53,7 @@ impl TestResponse {
 async fn send(app: &Router, request: Request<Body>) -> TestResponse {
     let response = app.clone().oneshot(request).await.expect("infallible");
     let status = response.status();
+    let headers = response.headers().clone();
     let content_type = response
         .headers()
         .get(CONTENT_TYPE)
@@ -63,6 +65,7 @@ async fn send(app: &Router, request: Request<Body>) -> TestResponse {
         .to_vec();
     TestResponse {
         status,
+        headers,
         content_type,
         body,
     }
@@ -721,4 +724,180 @@ async fn body_over_20_mib_is_rejected_with_413_json() {
     )
     .await;
     assert_error(&response, StatusCode::PAYLOAD_TOO_LARGE, "too large");
+}
+
+#[tokio::test]
+async fn register_rate_limit_returns_429_after_burst() {
+    let server = TestServer::new();
+    let limit = omnimusic_sync_server::DEFAULT_REGISTER_PER_IP_LIMIT.max_requests;
+
+    for _ in 0..limit {
+        // Invalid username still counts as a request to /api/register.
+        let response = register_user(&server.app, "ab", &hash('a')).await;
+        assert_error(&response, StatusCode::BAD_REQUEST, "username");
+    }
+
+    let limited = register_user(&server.app, "alice", &hash('a')).await;
+    assert_error(&limited, StatusCode::TOO_MANY_REQUESTS, "rate limit");
+    let retry_after = limited
+        .headers
+        .get("retry-after")
+        .and_then(|value| value.to_str().ok())
+        .expect("Retry-After header");
+    assert!(retry_after.parse::<u64>().expect("integer seconds") >= 1);
+}
+
+#[tokio::test]
+async fn login_rate_limit_returns_429_per_ip_and_per_username() {
+    let ip_server = TestServer::new();
+    let ip_limit = omnimusic_sync_server::DEFAULT_LOGIN_PER_IP_LIMIT.max_requests;
+    for index in 0..ip_limit {
+        let username = format!("user{index}");
+        let response = login_user(&ip_server.app, &username, &hash('a')).await;
+        assert_error(&response, StatusCode::UNAUTHORIZED, "invalid credentials");
+    }
+    let ip_limited = login_user(&ip_server.app, "late-user", &hash('a')).await;
+    assert_error(&ip_limited, StatusCode::TOO_MANY_REQUESTS, "rate limit");
+
+    let username_server = TestServer::new();
+    let username_limit = omnimusic_sync_server::DEFAULT_LOGIN_PER_USERNAME_LIMIT.max_requests;
+    for _ in 0..username_limit {
+        let response = login_user(&username_server.app, "victim", &hash('a')).await;
+        assert_error(&response, StatusCode::UNAUTHORIZED, "invalid credentials");
+    }
+    let username_limited = login_user(&username_server.app, "victim", &hash('a')).await;
+    assert_error(
+        &username_limited,
+        StatusCode::TOO_MANY_REQUESTS,
+        "rate limit",
+    );
+
+    // A different username from the same client IP is still allowed.
+    let other = login_user(&username_server.app, "bystander", &hash('a')).await;
+    assert_error(&other, StatusCode::UNAUTHORIZED, "invalid credentials");
+}
+
+#[tokio::test]
+async fn successful_login_resets_username_failure_budget() {
+    let server = TestServer::new();
+    let alice_hash = hash('a');
+    assert_eq!(
+        register_user(&server.app, "alice", &alice_hash)
+            .await
+            .status,
+        StatusCode::CREATED
+    );
+    let limit = omnimusic_sync_server::DEFAULT_LOGIN_PER_USERNAME_LIMIT.max_requests;
+
+    for _ in 0..limit - 1 {
+        let wrong = login_user(&server.app, "alice", &hash('f')).await;
+        assert_error(&wrong, StatusCode::UNAUTHORIZED, "invalid credentials");
+    }
+    let success = login_user(&server.app, "alice", &alice_hash).await;
+    assert_eq!(success.status, StatusCode::OK);
+
+    // Budget was reset by the successful login.
+    for _ in 0..limit - 1 {
+        let wrong = login_user(&server.app, "alice", &hash('f')).await;
+        assert_error(&wrong, StatusCode::UNAUTHORIZED, "invalid credentials");
+    }
+    let second_success = login_user(&server.app, "alice", &alice_hash).await;
+    assert_eq!(second_success.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn malformed_authorization_headers_are_rejected_with_401_json() {
+    let server = TestServer::new();
+    let valid_token = register_and_login(&server.app, "alice", &hash('a')).await;
+    let uri = "/api/snapshot/alice";
+
+    let cases: Vec<Vec<u8>> = vec![
+        b"".to_vec(),
+        b"Bearer".to_vec(),
+        b"Bearer ".to_vec(),
+        b"Basic abc".to_vec(),
+        format!("Token {valid_token}").into_bytes(),
+        format!("Bearer {}", "A".repeat(64)).into_bytes(),
+        format!("Bearer {}", "a".repeat(63)).into_bytes(),
+        format!("Bearer {valid_token} extra").into_bytes(),
+    ];
+    for raw in cases {
+        let response = send(
+            &server.app,
+            Request::builder()
+                .method(Method::GET)
+                .uri(uri)
+                .header(AUTHORIZATION, raw)
+                .body(Body::empty())
+                .expect("request"),
+        )
+        .await;
+        assert_eq!(response.status, StatusCode::UNAUTHORIZED);
+        assert!(response.json().get("error").is_some());
+    }
+
+    // Non-UTF-8 header bytes are also rejected as 401 JSON.
+    let non_utf8 = send(
+        &server.app,
+        Request::builder()
+            .method(Method::GET)
+            .uri(uri)
+            .header(AUTHORIZATION, HeaderValue::from_bytes(b"\xff\xfe").unwrap())
+            .body(Body::empty())
+            .expect("request"),
+    )
+    .await;
+    assert_error(&non_utf8, StatusCode::UNAUTHORIZED, "authorization");
+
+    // The real session still works after all malformed attempts.
+    let ok = send(
+        &server.app,
+        empty_request(Method::GET, uri, Some(&valid_token)),
+    )
+    .await;
+    assert_error(&ok, StatusCode::NOT_FOUND, "snapshot not found");
+}
+
+#[tokio::test]
+async fn correct_password_is_not_blocked_by_exhausted_username_failures() {
+    let server = TestServer::new();
+    let alice_hash = hash('a');
+    assert_eq!(
+        register_user(&server.app, "alice", &alice_hash)
+            .await
+            .status,
+        StatusCode::CREATED
+    );
+    let limit = omnimusic_sync_server::DEFAULT_LOGIN_PER_USERNAME_LIMIT.max_requests;
+    for _ in 0..limit {
+        let wrong = login_user(&server.app, "alice", &hash('f')).await;
+        assert_error(&wrong, StatusCode::UNAUTHORIZED, "invalid credentials");
+    }
+    let limited = login_user(&server.app, "alice", &hash('f')).await;
+    assert_error(&limited, StatusCode::TOO_MANY_REQUESTS, "rate limit");
+
+    // The legitimate user still logs in with the correct password (no lockout DoS).
+    let success = login_user(&server.app, "alice", &alice_hash).await;
+    assert_eq!(success.status, StatusCode::OK, "body: {:?}", success.body);
+}
+
+#[tokio::test]
+async fn responses_include_security_headers() {
+    let server = TestServer::new();
+    let response = send(&server.app, empty_request(Method::GET, "/health", None)).await;
+    assert_eq!(response.status, StatusCode::OK);
+
+    let header = |name: &str| {
+        response
+            .headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_owned()
+    };
+    assert_eq!(header("x-content-type-options"), "nosniff");
+    assert_eq!(header("x-frame-options"), "DENY");
+    assert_eq!(header("referrer-policy"), "no-referrer");
+    assert_eq!(header("cache-control"), "no-store");
+    assert!(header("content-security-policy").contains("default-src 'none'"));
 }

@@ -72,6 +72,24 @@ internal object LibraryStore {
                 }
             }
             p.edit().clear().apply()
+            if (db.canonicalFavoriteIds().isEmpty() && favorites.isNotEmpty()) {
+                favorites.values.forEach { item ->
+                    runCatching { db.setFavorite(mediaItemToTrackRecord(item), true) }
+                }
+            }
+        }
+    }
+
+    /** Re-reads persisted favorites/recent settings after a sync pull applied remote documents. */
+    fun reloadFromStorage() {
+        synchronized(lock) {
+            val db = database ?: return
+            val favoritesRaw = db.getSetting(KEY_FAVORITES)
+            favorites.clear()
+            decodeItems(favoritesRaw).forEach { favorites[it.mediaId] = it }
+            val recentRaw = db.getSetting(KEY_RECENT)
+            recent.clear()
+            recent.addAll(decodeItems(recentRaw).take(MAX_RECENT))
         }
     }
 
@@ -104,11 +122,13 @@ internal object LibraryStore {
         synchronized(lock) {
             if (favorites.remove(mediaId) != null) {
                 persistLocked()
+                runCatching { database?.setFavorite(mediaItemToTrackRecord(item), false) }
                 return false
             }
             favorites[mediaId] = item
             disliked.remove(mediaId)
             persistLocked()
+            runCatching { database?.setFavorite(mediaItemToTrackRecord(item), true) }
             return true
         }
     }
@@ -122,12 +142,51 @@ internal object LibraryStore {
         synchronized(lock) {
             if (dislikedNow) {
                 disliked.add(mediaId)
-                favorites.remove(mediaId)
+                if (favorites.remove(mediaId) != null) {
+                    runCatching { database?.setFavorite(mediaItemToTrackRecord(item), false) }
+                }
             } else {
                 disliked.remove(mediaId)
             }
             persistLocked()
         }
+    }
+
+    private fun mediaItemToTrackRecord(item: MediaItem): TrackRecord {
+        val meta = item.mediaMetadata
+        val artists =
+            meta.artist
+                ?.toString()
+                .orEmpty()
+                .split(",")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+        val localPath =
+            item.localConfiguration
+                ?.uri
+                ?.path
+                ?.takeIf { it.startsWith("/") }
+        val sourceHints =
+            MediaIds.ytmVideoId(item.mediaId)?.let { mapOf("youtube" to it) }.orEmpty()
+        return TrackRecord(
+            id = item.mediaId,
+            title =
+                meta.title
+                    ?.toString()
+                    ?.trim()
+                    .orEmpty()
+                    .ifEmpty { item.mediaId },
+            artists = artists,
+            album =
+                meta.albumTitle
+                    ?.toString()
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() },
+            durationMs = (meta.durationMs ?: 0L).coerceAtLeast(0L),
+            isExplicit = meta.extras?.getBoolean(EXTRA_IS_EXPLICIT, false) ?: false,
+            localPath = localPath,
+            sourceHints = sourceHints,
+        )
     }
 
     fun addRecent(item: MediaItem) {

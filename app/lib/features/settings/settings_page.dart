@@ -4,8 +4,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
+import '../../core/app_settings.dart';
 import '../../core/core_bridge.dart';
+import '../../core/platform_services.dart';
 import '../../core/providers.dart';
+import '../../core/secret_store.dart';
 import '../../src/rust/api.dart' as rust;
 import '../vpn/vpn_controller.dart';
 
@@ -21,6 +24,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   final _manifest = TextEditingController();
   final _endpointsUrl = TextEditingController();
   final _endpointsPath = TextEditingController();
+  final _acoustidKey = TextEditingController();
+  final _sleepFade = TextEditingController(text: '10');
 
   rust.UpdateCheck? _check;
   rust.UpdateDownload? _download;
@@ -35,6 +40,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     super.initState();
     final root = ref.read(storageRootProvider);
     _endpointsPath.text = p.join(root, 'endpoints_override.json');
+    Future.microtask(() async {
+      try {
+        final key = await ref.read(secretStoreProvider).read('acoustid.key');
+        if (!mounted) return;
+        if (key != null) _acoustidKey.text = key;
+        final settings = ref.read(appSettingsProvider);
+        _sleepFade.text = '${settings.sleepFadeSeconds}';
+      } catch (_) {}
+    });
   }
 
   @override
@@ -43,6 +57,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _manifest.dispose();
     _endpointsUrl.dispose();
     _endpointsPath.dispose();
+    _acoustidKey.dispose();
+    _sleepFade.dispose();
     super.dispose();
   }
 
@@ -360,6 +376,211 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ),
               ],
             ),
+          ),
+          Consumer(
+            builder: (context, ref, _) {
+              final settings = ref.watch(appSettingsProvider);
+              final settingsController = ref.read(appSettingsProvider.notifier);
+              return _Card(
+                title: 'Режимы и системные интеграции',
+                subtitle:
+                    'Eco/Travel снижают фоновые обновления, Ducking/Smart Pause управляют реакцией на звонки и уведомления, '
+                    'Pocket Lock и кнопки громкости работают на Android.',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SwitchListTile(
+                      key: const ValueKey('settings-eco-mode'),
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Eco Mode'),
+                      subtitle: const Text(
+                        'Реже обновления, меньше фоновых запросов',
+                      ),
+                      value: settings.ecoMode,
+                      onChanged: settingsController.setEcoMode,
+                    ),
+                    SwitchListTile(
+                      key: const ValueKey('settings-travel-mode'),
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Travel Mode'),
+                      subtitle: const Text(
+                        'Экономия трафика и батареи в поездке',
+                      ),
+                      value: settings.travelMode,
+                      onChanged: settingsController.setTravelMode,
+                    ),
+                    SwitchListTile(
+                      key: const ValueKey('settings-ducking'),
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Audio Ducking'),
+                      subtitle: const Text(
+                        'Приглушать музыку при уведомлениях',
+                      ),
+                      value: settings.duckingEnabled,
+                      onChanged: settingsController.setDucking,
+                    ),
+                    SwitchListTile(
+                      key: const ValueKey('settings-smart-pause'),
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Smart Pause'),
+                      subtitle: const Text(
+                        'Пауза при звонке/другом приложении и resume после',
+                      ),
+                      value: settings.smartPauseEnabled,
+                      onChanged: settingsController.setSmartPause,
+                    ),
+                    SwitchListTile(
+                      key: const ValueKey('settings-pocket-lock'),
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Pocket Lock'),
+                      subtitle: const Text(
+                        'Блокировка нажатий датчиком приближения',
+                      ),
+                      value: settings.pocketLockEnabled,
+                      onChanged: settingsController.setPocketLock,
+                    ),
+                    SwitchListTile(
+                      key: const ValueKey('settings-car-mode'),
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Car Mode'),
+                      subtitle: const Text('Крупные кнопки и упрощённый экран'),
+                      value: settings.carMode,
+                      onChanged: settingsController.setCarMode,
+                    ),
+                    SwitchListTile(
+                      key: const ValueKey('settings-volume-keys'),
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Кнопки громкости как медиа-клавиши'),
+                      subtitle: const Text(
+                        'При выключенном экране: громкость+ = следующий, − = предыдущий',
+                      ),
+                      value: settings.volumeKeysMedia,
+                      onChanged: settingsController.setVolumeKeysMedia,
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        const Text(
+                          'Затухание Sleep Timer, сек: ',
+                          style: TextStyle(fontSize: 12.5),
+                        ),
+                        SizedBox(
+                          width: 72,
+                          child: TextField(
+                            key: const ValueKey('settings-sleep-fade'),
+                            controller: _sleepFade,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(isDense: true),
+                            onSubmitted: (v) => settingsController.setSleepFade(
+                              int.tryParse(v) ?? 10,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton(
+                          key: const ValueKey('settings-sleep-fade-save'),
+                          onPressed: () => settingsController.setSleepFade(
+                            int.tryParse(_sleepFade.text.trim()) ?? 10,
+                          ),
+                          child: const Text('OK'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    DropdownButton<String>(
+                      key: const ValueKey('settings-visualizer'),
+                      value: settings.visualizerMode,
+                      items: const [
+                        DropdownMenuItem(
+                          value: 'off',
+                          child: Text('Визуализатор: выкл'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'economy',
+                          child: Text('Визуализатор: эконом'),
+                        ),
+                        DropdownMenuItem(
+                          value: 'full',
+                          child: Text('Визуализатор: полный'),
+                        ),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) {
+                          settingsController.setVisualizerMode(value);
+                        }
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      bridge.ffmpegAvailable()
+                          ? 'ffmpeg: найден (${bridge.ffmpegPath() ?? 'PATH'})'
+                          : 'ffmpeg: не найден — FLAC→Opus и анализ не-WAV файлов недоступны. Установите ffmpeg и добавьте его в PATH.',
+                      key: const ValueKey('settings-ffmpeg-status'),
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            key: const ValueKey('settings-acoustid-key'),
+                            controller: _acoustidKey,
+                            obscureText: true,
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              labelText: 'AcoustID application key (секрет)',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        OutlinedButton(
+                          key: const ValueKey('settings-acoustid-save'),
+                          onPressed: () => _run(() async {
+                            final store = ref.read(secretStoreProvider);
+                            final key = _acoustidKey.text.trim();
+                            if (key.isEmpty) {
+                              await store.delete('acoustid.key');
+                            } else {
+                              await store.write('acoustid.key', key);
+                            }
+                            await settingsController.update(
+                              settings.copyWith(acoustidKey: key),
+                            );
+                          }, 'AcoustID key сохранён в защищённом хранилище'),
+                          child: const Text('Сохранить'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Платформа: ${Platform.operatingSystem} · Car Mode включается вручную (или системным Car UI Mode).',
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    if (Platform.isWindows)
+                      TextButton.icon(
+                        key: const ValueKey('settings-open-hud'),
+                        onPressed: () => ref
+                            .read(platformServicesProvider)
+                            .setDesktopHud(enabled: true),
+                        icon: const Icon(
+                          Icons.picture_in_picture_alt_rounded,
+                          size: 18,
+                        ),
+                        label: const Text(
+                          'Открыть Mini-HUD (Ctrl+H в главном окне)',
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
           ),
           _Card(
             title: 'Учётные данные',

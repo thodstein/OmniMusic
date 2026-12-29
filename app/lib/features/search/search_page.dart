@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/app_intents.dart';
 import '../../core/core_bridge.dart';
 import '../../core/secret_store.dart';
 import '../../src/rust/api.dart' as rust;
@@ -186,6 +187,14 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   @override
   Widget build(BuildContext context) {
     final vpn = ref.watch(vpnControllerProvider);
+    ref.listen<String?>(pendingSearchQueryProvider, (previous, next) {
+      if (next == null || next.trim().isEmpty) return;
+      _controller.text = next.trim();
+      ref.read(pendingSearchQueryProvider.notifier).consume();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _search();
+      });
+    });
     return CustomScrollView(
       key: const PageStorageKey('search-scroll'),
       slivers: [

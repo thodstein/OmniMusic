@@ -11,6 +11,84 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.UUID
+
+internal data class TrackRecord(
+    val id: String,
+    val title: String,
+    val artists: List<String>,
+    val album: String? = null,
+    val durationMs: Long = 0L,
+    val isrc: String? = null,
+    val isExplicit: Boolean = false,
+    val localPath: String? = null,
+    val coverUrl: String? = null,
+    val sourceHints: Map<String, String> = emptyMap(),
+)
+
+internal data class DownloadRecord(
+    val id: String,
+    val trackId: String?,
+    val title: String,
+    val artists: List<String>,
+    val format: String,
+    val status: String,
+    val progressBytes: Long,
+    val totalBytes: Long,
+    val outputPath: String?,
+    val error: String?,
+    val createdAtMs: Long,
+)
+
+internal data class PlaylistRecord(
+    val id: String,
+    val name: String,
+    val description: String?,
+    val trackCount: Int,
+    val updatedAtMs: Long,
+)
+
+internal data class PlaylistTrackRecord(
+    val id: String,
+    val title: String,
+    val artists: List<String>,
+    val album: String?,
+    val durationMs: Long,
+    val localPath: String?,
+    val youtubeId: String?,
+)
+
+internal data class RadioRecordingRecord(
+    val id: String,
+    val stationId: String,
+    val path: String,
+    val startedAtMs: Long,
+    val endedAtMs: Long?,
+    val sizeBytes: Long,
+    val format: String,
+)
+
+internal data class NowPlayingRecord(
+    val id: Long,
+    val title: String,
+    val artist: String?,
+    val source: String,
+    val recognizedAtMs: Long,
+    val metadataJson: String,
+)
+
+internal data class AlarmRecord(
+    val id: String,
+    val label: String,
+    val hour: Int,
+    val minute: Int,
+    val daysMask: Int,
+    val sourceType: String,
+    val sourceRef: String?,
+    val fadeSeconds: Int,
+    val enabled: Boolean,
+    val lastFiredDate: String?,
+)
 
 /**
  * SQLite database for the native client, built strictly from the shared SQL migrations.
@@ -217,6 +295,766 @@ internal class OmniDatabase private constructor(
                 }
             out
         }
+
+    // ---- Canonical tracks / favorites --------------------------------------------------------
+
+    private fun ensureTrackLocked(
+        db: SQLiteDatabase,
+        track: TrackRecord,
+    ) {
+        val now = System.currentTimeMillis()
+        val artistsJson = JSONArray(track.artists).toString()
+        val safeLocalPath = track.localPath?.takeIf { it.isNotBlank() && !it.startsWith("http", ignoreCase = true) }
+        val values =
+            ContentValues().apply {
+                put("id", track.id)
+                put("title", track.title.ifBlank { track.id })
+                put("artists_json", artistsJson)
+                put("artists_text", track.artists.joinToString(", "))
+                put("album", track.album)
+                put("duration_ms", track.durationMs.coerceAtLeast(0L))
+                put("isrc", track.isrc)
+                put("is_explicit", if (track.isExplicit) 1 else 0)
+                put("cover_url", track.coverUrl)
+                put("local_path", safeLocalPath)
+                put("added_at_ms", now)
+                put("updated_at_ms", now)
+            }
+        db.insertWithOnConflict("tracks", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+        for ((sourceId, remoteId) in track.sourceHints) {
+            if (sourceId.isBlank() || remoteId.isBlank() || remoteId.contains("://")) continue
+            val hint =
+                ContentValues().apply {
+                    put("track_id", track.id)
+                    put("source_id", sourceId)
+                    put("remote_id", remoteId)
+                }
+            db.insertWithOnConflict("track_sources", null, hint, SQLiteDatabase.CONFLICT_IGNORE)
+        }
+    }
+
+    fun setFavorite(
+        track: TrackRecord,
+        favorite: Boolean,
+    ) {
+        if (track.id.isBlank()) return
+        synchronized(lock) {
+            val db = helper.writableDatabase
+            if (favorite) {
+                ensureTrackLocked(db, track)
+                val values =
+                    ContentValues().apply {
+                        put("track_id", track.id)
+                        put("created_at_ms", System.currentTimeMillis())
+                    }
+                db.insertWithOnConflict("favorites", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+            } else {
+                db.delete("favorites", "track_id = ?", arrayOf(track.id))
+            }
+        }
+    }
+
+    fun canonicalFavoriteIds(): List<String> =
+        synchronized(lock) {
+            val out = ArrayList<String>()
+            helper.readableDatabase
+                .rawQuery("SELECT track_id FROM favorites ORDER BY created_at_ms DESC", null)
+                .use { cursor ->
+                    while (cursor.moveToNext()) {
+                        cursor.getString(0)?.takeIf { it.isNotBlank() }?.let { out.add(it) }
+                    }
+                }
+            out
+        }
+
+    // ---- Radio stations (canonical table) ----------------------------------------------------
+
+    fun upsertRadioStations(stations: List<RadioStation>) {
+        if (stations.isEmpty()) return
+        synchronized(lock) {
+            val db = helper.writableDatabase
+            val now = System.currentTimeMillis()
+            for (station in stations) {
+                if (station.id.isBlank() ||
+                    !(station.streamUrl.startsWith("http://") || station.streamUrl.startsWith("https://"))
+                ) {
+                    continue
+                }
+                val route =
+                    when (station.regionRoute) {
+                        "DirectRF", "ProxyEU", "Auto" -> station.regionRoute
+                        else -> "Auto"
+                    }
+                val existingFavorite =
+                    db
+                        .rawQuery(
+                            "SELECT is_favorite FROM radio_stations WHERE id = ? LIMIT 1",
+                            arrayOf(station.id),
+                        ).use { c ->
+                            if (c.moveToFirst()) c.getInt(0) else null
+                        }
+                val values =
+                    ContentValues().apply {
+                        put("id", station.id)
+                        put("name", station.name.ifBlank { station.id })
+                        put("stream_url", station.streamUrl)
+                        put("homepage", station.homepage)
+                        put("favicon_url", station.faviconUrl)
+                        put("country_code", station.countryCode)
+                        put("tags_json", JSONArray(station.tags).toString())
+                        put("codec", station.codec)
+                        put("bitrate_kbps", station.bitrateKbps.coerceAtLeast(0))
+                        put("region_route", route)
+                        put("is_custom", if (station.isCustom) 1 else 0)
+                        put("is_favorite", existingFavorite ?: 0)
+                        put("created_at_ms", now)
+                        put("updated_at_ms", now)
+                    }
+                if (existingFavorite == null) {
+                    db.insertWithOnConflict("radio_stations", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+                } else {
+                    // Preserve created_at_ms and is_favorite on catalog refresh.
+                    db.update("radio_stations", values, "id = ?", arrayOf(station.id))
+                }
+            }
+        }
+    }
+
+    fun setRadioFavorite(
+        stationId: String,
+        favorite: Boolean,
+    ) {
+        if (stationId.isBlank()) return
+        synchronized(lock) {
+            val db = helper.writableDatabase
+            val values =
+                ContentValues().apply {
+                    put("is_favorite", if (favorite) 1 else 0)
+                    put("updated_at_ms", System.currentTimeMillis())
+                }
+            db.update("radio_stations", values, "id = ?", arrayOf(stationId))
+        }
+    }
+
+    fun favoriteRadioIds(): List<String> =
+        synchronized(lock) {
+            val out = ArrayList<String>()
+            helper.readableDatabase
+                .rawQuery("SELECT id FROM radio_stations WHERE is_favorite = 1 ORDER BY name", null)
+                .use { cursor ->
+                    while (cursor.moveToNext()) {
+                        cursor.getString(0)?.let { out.add(it) }
+                    }
+                }
+            out
+        }
+
+    // ---- Downloads ---------------------------------------------------------------------------
+
+    fun insertDownload(
+        trackId: String?,
+        title: String,
+        artists: List<String>,
+        format: String = "auto",
+        quality: String = "auto",
+    ): String {
+        val id = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            val values =
+                ContentValues().apply {
+                    put("id", id)
+                    put("track_id", trackId)
+                    put("title", title.take(500))
+                    put("artists_json", JSONArray(artists).toString())
+                    putNull("source_id")
+                    put("quality", quality)
+                    put("format", format)
+                    put("status", "pending")
+                    put("progress_bytes", 0L)
+                    put("total_bytes", 0L)
+                    put("created_at_ms", now)
+                    put("updated_at_ms", now)
+                }
+            helper.writableDatabase.insertOrThrow("downloads", null, values)
+        }
+        return id
+    }
+
+    fun updateDownload(
+        id: String,
+        status: String? = null,
+        progressBytes: Long? = null,
+        totalBytes: Long? = null,
+        outputPath: String? = null,
+        error: String? = null,
+    ) {
+        synchronized(lock) {
+            val values =
+                ContentValues().apply {
+                    status?.let { put("status", it) }
+                    progressBytes?.let { put("progress_bytes", it.coerceAtLeast(0L)) }
+                    totalBytes?.let { put("total_bytes", it.coerceAtLeast(0L)) }
+                    outputPath?.let { put("output_path", it) }
+                    put("error", error)
+                    put("updated_at_ms", System.currentTimeMillis())
+                }
+            helper.writableDatabase.update("downloads", values, "id = ?", arrayOf(id))
+        }
+    }
+
+    fun deleteDownload(id: String) {
+        synchronized(lock) {
+            helper.writableDatabase.delete("downloads", "id = ?", arrayOf(id))
+        }
+    }
+
+    fun listDownloads(limit: Int = 100): List<DownloadRecord> =
+        synchronized(lock) {
+            val out = ArrayList<DownloadRecord>()
+            helper.readableDatabase
+                .rawQuery(
+                    "SELECT id, track_id, title, artists_json, format, status, progress_bytes, total_bytes, " +
+                        "output_path, error, created_at_ms FROM downloads ORDER BY created_at_ms DESC LIMIT ?",
+                    arrayOf(limit.coerceAtLeast(1).toString()),
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val artists = ArrayList<String>()
+                        runCatching {
+                            val array = JSONArray(c.getString(3) ?: "[]")
+                            for (i in 0 until array.length()) {
+                                array.optString(i).takeIf { it.isNotBlank() }?.let { artists.add(it) }
+                            }
+                        }
+                        out.add(
+                            DownloadRecord(
+                                id = c.getString(0),
+                                trackId = if (c.isNull(1)) null else c.getString(1),
+                                title = c.getString(2) ?: "",
+                                artists = artists,
+                                format = c.getString(4) ?: "auto",
+                                status = c.getString(5) ?: "pending",
+                                progressBytes = c.getLong(6),
+                                totalBytes = c.getLong(7),
+                                outputPath = if (c.isNull(8)) null else c.getString(8),
+                                error = if (c.isNull(9)) null else c.getString(9),
+                                createdAtMs = c.getLong(10),
+                            ),
+                        )
+                    }
+                }
+            out
+        }
+
+    // ---- Playlists / import ------------------------------------------------------------------
+
+    fun createPlaylist(
+        name: String,
+        description: String? = null,
+    ): String {
+        val id = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            val values =
+                ContentValues().apply {
+                    put("id", id)
+                    put("name", name.take(300))
+                    put("description", description)
+                    put("is_smart", 0)
+                    put("created_at_ms", now)
+                    put("updated_at_ms", now)
+                }
+            helper.writableDatabase.insertOrThrow("playlists", null, values)
+        }
+        return id
+    }
+
+    fun deletePlaylist(id: String) {
+        synchronized(lock) {
+            // playlist_tracks cascades via foreign keys.
+            helper.writableDatabase.delete("playlists", "id = ?", arrayOf(id))
+        }
+    }
+
+    fun listPlaylists(): List<PlaylistRecord> =
+        synchronized(lock) {
+            val out = ArrayList<PlaylistRecord>()
+            helper.readableDatabase
+                .rawQuery(
+                    "SELECT p.id, p.name, p.description, p.updated_at_ms, " +
+                        "(SELECT COUNT(*) FROM playlist_tracks pt WHERE pt.playlist_id = p.id) AS cnt " +
+                        "FROM playlists p WHERE p.is_smart = 0 ORDER BY p.updated_at_ms DESC",
+                    null,
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        out.add(
+                            PlaylistRecord(
+                                id = c.getString(0),
+                                name = c.getString(1) ?: "",
+                                description = if (c.isNull(2)) null else c.getString(2),
+                                updatedAtMs = c.getLong(3),
+                                trackCount = c.getInt(4),
+                            ),
+                        )
+                    }
+                }
+            out
+        }
+
+    fun addTrackToPlaylist(
+        playlistId: String,
+        track: TrackRecord,
+    ): Boolean {
+        if (playlistId.isBlank() || track.id.isBlank()) return false
+        synchronized(lock) {
+            val db = helper.writableDatabase
+            ensureTrackLocked(db, track)
+            val exists =
+                db
+                    .rawQuery(
+                        "SELECT 1 FROM playlist_tracks WHERE playlist_id = ? AND track_id = ? LIMIT 1",
+                        arrayOf(playlistId, track.id),
+                    ).use { c -> c.moveToFirst() }
+            if (exists) return false
+            val nextPosition =
+                db
+                    .rawQuery(
+                        "SELECT COALESCE(MAX(position) + 1, 0) FROM playlist_tracks WHERE playlist_id = ?",
+                        arrayOf(playlistId),
+                    ).use { c -> if (c.moveToFirst()) c.getLong(0) else 0L }
+            val now = System.currentTimeMillis()
+            val values =
+                ContentValues().apply {
+                    put("playlist_id", playlistId)
+                    put("track_id", track.id)
+                    put("position", nextPosition)
+                    put("added_at_ms", now)
+                }
+            val inserted = db.insertWithOnConflict("playlist_tracks", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+            if (inserted != -1L) {
+                val update = ContentValues().apply { put("updated_at_ms", now) }
+                db.update("playlists", update, "id = ?", arrayOf(playlistId))
+                return true
+            }
+            return false
+        }
+    }
+
+    fun playlistTracks(playlistId: String): List<PlaylistTrackRecord> =
+        synchronized(lock) {
+            val out = ArrayList<PlaylistTrackRecord>()
+            helper.readableDatabase
+                .rawQuery(
+                    "SELECT t.id, t.title, t.artists_json, t.album, t.duration_ms, t.local_path, " +
+                        "(SELECT ts.remote_id FROM track_sources ts WHERE ts.track_id = t.id " +
+                        "AND ts.source_id = 'youtube' LIMIT 1) AS youtube_id " +
+                        "FROM playlist_tracks pt JOIN tracks t ON t.id = pt.track_id " +
+                        "WHERE pt.playlist_id = ? ORDER BY pt.position ASC",
+                    arrayOf(playlistId),
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val artists = ArrayList<String>()
+                        runCatching {
+                            val array = JSONArray(c.getString(2) ?: "[]")
+                            for (i in 0 until array.length()) {
+                                array.optString(i).takeIf { it.isNotBlank() }?.let { artists.add(it) }
+                            }
+                        }
+                        out.add(
+                            PlaylistTrackRecord(
+                                id = c.getString(0),
+                                title = c.getString(1) ?: "",
+                                artists = artists,
+                                album = if (c.isNull(3)) null else c.getString(3),
+                                durationMs = c.getLong(4),
+                                localPath = if (c.isNull(5)) null else c.getString(5),
+                                youtubeId = if (c.isNull(6)) null else c.getString(6),
+                            ),
+                        )
+                    }
+                }
+            out
+        }
+
+    fun saveImportJob(
+        source: String,
+        input: String,
+        status: String,
+        total: Int,
+        matched: Int,
+        reportJson: String,
+    ): String {
+        val id = UUID.randomUUID().toString()
+        val now = System.currentTimeMillis()
+        synchronized(lock) {
+            val values =
+                ContentValues().apply {
+                    put("id", id)
+                    put("source", source)
+                    put("input", input.take(4096))
+                    put("status", status)
+                    put("total_items", total)
+                    put("matched_items", matched)
+                    put("report_json", reportJson)
+                    put("created_at_ms", now)
+                    put("updated_at_ms", now)
+                }
+            helper.writableDatabase.insertWithOnConflict("import_jobs", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+        }
+        return id
+    }
+
+    // ---- Radio recordings / now playing log / alarms -----------------------------------------
+
+    fun addRadioRecording(
+        stationId: String,
+        path: String,
+        startedAtMs: Long,
+        endedAtMs: Long?,
+        sizeBytes: Long,
+        format: String = "stream",
+    ) {
+        synchronized(lock) {
+            val values =
+                ContentValues().apply {
+                    put("id", UUID.randomUUID().toString())
+                    put("station_id", stationId)
+                    put("path", path)
+                    put("started_at_ms", startedAtMs)
+                    put("ended_at_ms", endedAtMs)
+                    put("size_bytes", sizeBytes.coerceAtLeast(0L))
+                    put("format", format)
+                }
+            helper.writableDatabase.insertWithOnConflict(
+                "radio_recordings",
+                null,
+                values,
+                SQLiteDatabase.CONFLICT_IGNORE,
+            )
+        }
+    }
+
+    fun listRadioRecordings(limit: Int = 50): List<RadioRecordingRecord> =
+        synchronized(lock) {
+            val out = ArrayList<RadioRecordingRecord>()
+            helper.readableDatabase
+                .rawQuery(
+                    "SELECT id, station_id, path, started_at_ms, ended_at_ms, size_bytes, format " +
+                        "FROM radio_recordings ORDER BY started_at_ms DESC LIMIT ?",
+                    arrayOf(limit.coerceAtLeast(1).toString()),
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        out.add(
+                            RadioRecordingRecord(
+                                id = c.getString(0),
+                                stationId = c.getString(1),
+                                path = c.getString(2),
+                                startedAtMs = c.getLong(3),
+                                endedAtMs = if (c.isNull(4)) null else c.getLong(4),
+                                sizeBytes = c.getLong(5),
+                                format = c.getString(6),
+                            ),
+                        )
+                    }
+                }
+            out
+        }
+
+    fun latestNowPlaying(limit: Int = 50): List<NowPlayingRecord> =
+        synchronized(lock) {
+            val out = ArrayList<NowPlayingRecord>()
+            helper.readableDatabase
+                .rawQuery(
+                    "SELECT id, title, artist, source, recognized_at_ms, metadata_json " +
+                        "FROM now_playing_log ORDER BY recognized_at_ms DESC LIMIT ?",
+                    arrayOf(limit.coerceAtLeast(1).toString()),
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        out.add(
+                            NowPlayingRecord(
+                                id = c.getLong(0),
+                                title = c.getString(1) ?: "",
+                                artist = if (c.isNull(2)) null else c.getString(2),
+                                source = c.getString(3) ?: "radio",
+                                recognizedAtMs = c.getLong(4),
+                                metadataJson = c.getString(5) ?: "{}",
+                            ),
+                        )
+                    }
+                }
+            out
+        }
+
+    fun listAlarms(): List<AlarmRecord> =
+        synchronized(lock) {
+            val out = ArrayList<AlarmRecord>()
+            helper.readableDatabase
+                .rawQuery(
+                    "SELECT id, label, hour, minute, days_mask, source_type, source_ref, fade_seconds, " +
+                        "enabled, last_fired_date FROM alarms ORDER BY hour, minute",
+                    null,
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        out.add(
+                            AlarmRecord(
+                                id = c.getString(0),
+                                label = c.getString(1) ?: "",
+                                hour = c.getInt(2),
+                                minute = c.getInt(3),
+                                daysMask = c.getInt(4),
+                                sourceType = c.getString(5) ?: "wave",
+                                sourceRef = if (c.isNull(6)) null else c.getString(6),
+                                fadeSeconds = c.getInt(7),
+                                enabled = c.getInt(8) == 1,
+                                lastFiredDate = if (c.isNull(9)) null else c.getString(9),
+                            ),
+                        )
+                    }
+                }
+            out
+        }
+
+    fun upsertAlarm(alarm: AlarmRecord) {
+        synchronized(lock) {
+            val sourceType =
+                when (alarm.sourceType) {
+                    "wave", "playlist", "track", "radio" -> alarm.sourceType
+                    else -> "wave"
+                }
+            val values =
+                ContentValues().apply {
+                    put("id", alarm.id)
+                    put("label", alarm.label.take(200))
+                    put("hour", alarm.hour.coerceIn(0, 23))
+                    put("minute", alarm.minute.coerceIn(0, 59))
+                    put("days_mask", alarm.daysMask and 0x7F)
+                    put("source_type", sourceType)
+                    put("source_ref", alarm.sourceRef)
+                    put("fade_seconds", alarm.fadeSeconds.coerceAtLeast(0))
+                    put("enabled", if (alarm.enabled) 1 else 0)
+                    put("last_fired_date", alarm.lastFiredDate)
+                }
+            helper.writableDatabase.insertWithOnConflict("alarms", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+    }
+
+    fun deleteAlarm(id: String) {
+        synchronized(lock) {
+            helper.writableDatabase.delete("alarms", "id = ?", arrayOf(id))
+        }
+    }
+
+    fun markAlarmFired(
+        id: String,
+        date: String,
+    ) {
+        synchronized(lock) {
+            val values = ContentValues().apply { put("last_fired_date", date) }
+            helper.writableDatabase.update("alarms", values, "id = ?", arrayOf(id))
+        }
+    }
+
+    // ---- Sync documents ----------------------------------------------------------------------
+
+    /** Builds local LWW documents from canonical favorites and non-secret settings. */
+    fun localSyncDocumentsJson(nowMs: Long = System.currentTimeMillis()): String {
+        val docs = ArrayList<SyncDocumentData>()
+        synchronized(lock) {
+            val db = helper.readableDatabase
+            db
+                .rawQuery(
+                    "SELECT f.track_id, t.title, t.artists_text, t.album, t.duration_ms, t.updated_at_ms " +
+                        "FROM favorites f JOIN tracks t ON t.id = f.track_id ORDER BY f.created_at_ms DESC",
+                    null,
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val trackId = c.getString(0) ?: continue
+                        val payload =
+                            JSONObject().apply {
+                                put("mediaId", trackId)
+                                put("title", c.getString(1) ?: "")
+                                put("artist", c.getString(2) ?: "")
+                                if (!c.isNull(3)) put("album", c.getString(3))
+                                put("durationMs", c.getLong(4))
+                                put("updatedAtMs", c.getLong(5))
+                            }
+                        docs.add(
+                            SyncDocumentData(
+                                "favorites",
+                                trackId,
+                                payload.toString(),
+                                c.getLong(5).coerceAtLeast(1L),
+                                false,
+                            ),
+                        )
+                    }
+                }
+            db
+                .rawQuery(
+                    "SELECT key, value_json, updated_at_ms FROM settings " +
+                        "WHERE key NOT IN ('favorites_v1', 'recent_v1', 'disliked_v1') ORDER BY key",
+                    null,
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        val key = c.getString(0) ?: continue
+                        if (key.startsWith("secret", ignoreCase = true)) continue
+                        docs.add(
+                            SyncDocumentData(
+                                "settings",
+                                key,
+                                c.getString(1) ?: "",
+                                c.getLong(2).coerceAtLeast(1L),
+                                false,
+                            ),
+                        )
+                    }
+                }
+        }
+        return buildSyncDocumentsJson(docs)
+    }
+
+    fun readSyncDocumentsJson(): String {
+        val docs = ArrayList<SyncDocumentData>()
+        synchronized(lock) {
+            helper.readableDatabase
+                .rawQuery(
+                    "SELECT collection, entity_id, payload_json, updated_at_ms, deleted FROM sync_documents",
+                    null,
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        docs.add(
+                            SyncDocumentData(
+                                collection = c.getString(0) ?: "",
+                                entityId = c.getString(1) ?: "",
+                                payloadJson = c.getString(2) ?: "",
+                                updatedAtMs = c.getLong(3),
+                                deleted = c.getInt(4) == 1,
+                            ),
+                        )
+                    }
+                }
+        }
+        return buildSyncDocumentsJson(docs)
+    }
+
+    /**
+     * Persists merged sync documents and applies the LWW winners to canonical tables
+     * (favorites and settings). Payloads never contain secrets.
+     */
+    fun applySyncDocuments(docsJson: String) {
+        val docs = parseSyncDocuments(docsJson)
+        if (docs.isEmpty()) return
+        synchronized(lock) {
+            val db = helper.writableDatabase
+            for (doc in docs) {
+                val values =
+                    ContentValues().apply {
+                        put("collection", doc.collection)
+                        put("entity_id", doc.entityId)
+                        put("payload_json", doc.payloadJson)
+                        put("updated_at_ms", doc.updatedAtMs)
+                        put("deleted", if (doc.deleted) 1 else 0)
+                    }
+                db.insertWithOnConflict("sync_documents", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+                when (doc.collection) {
+                    "settings" -> {
+                        if (!doc.deleted) putSetting(doc.entityId, doc.payloadJson)
+                    }
+                    "favorites" -> {
+                        if (doc.deleted) {
+                            db.delete("favorites", "track_id = ?", arrayOf(doc.entityId))
+                        } else {
+                            runCatching {
+                                val payload = JSONObject(doc.payloadJson)
+                                val mediaId =
+                                    payload.optString("mediaId").takeIf { it.isNotBlank() } ?: doc.entityId
+                                val artists =
+                                    payload
+                                        .optString("artist")
+                                        .split(",")
+                                        .map { it.trim() }
+                                        .filter { it.isNotEmpty() }
+                                ensureTrackLocked(
+                                    db,
+                                    TrackRecord(
+                                        id = mediaId,
+                                        title = payload.optString("title").ifBlank { mediaId },
+                                        artists = artists,
+                                        album = payload.optString("album").takeIf { it.isNotBlank() && it != "null" },
+                                        durationMs = payload.optLong("durationMs", 0L),
+                                        sourceHints =
+                                            if (MediaIds.ytmVideoId(mediaId) != null) {
+                                                mapOf("youtube" to MediaIds.ytmVideoId(mediaId)!!)
+                                            } else {
+                                                emptyMap()
+                                            },
+                                    ),
+                                )
+                                val fav =
+                                    ContentValues().apply {
+                                        put("track_id", mediaId)
+                                        put("created_at_ms", doc.updatedAtMs)
+                                    }
+                                db.insertWithOnConflict("favorites", null, fav, SQLiteDatabase.CONFLICT_IGNORE)
+                            }
+                        }
+                    }
+                }
+            }
+            // Keep legacy favorites JSON in sync with canonical favorites for LibraryStore.
+            refreshLegacyFavoritesLocked(db)
+        }
+    }
+
+    private fun refreshLegacyFavoritesLocked(db: SQLiteDatabase) {
+        val array = JSONArray()
+        db
+            .rawQuery(
+                "SELECT f.track_id, t.title, t.artists_text, t.album, t.duration_ms " +
+                    "FROM favorites f JOIN tracks t ON t.id = f.track_id ORDER BY f.created_at_ms DESC",
+                null,
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val obj =
+                        JSONObject().apply {
+                            put("mediaId", c.getString(0) ?: "")
+                            put("title", c.getString(1) ?: "")
+                            val artist = c.getString(2) ?: ""
+                            if (artist.isNotBlank()) put("artist", artist)
+                            if (!c.isNull(3) && !c.getString(3).isNullOrBlank()) put("album", c.getString(3))
+                            val duration = c.getLong(4)
+                            if (duration > 0L) put("durationMs", duration)
+                        }
+                    array.put(obj)
+                }
+            }
+        val values =
+            ContentValues().apply {
+                put("key", "favorites_v1")
+                put("value_json", array.toString())
+                put("updated_at_ms", System.currentTimeMillis())
+            }
+        db.insertWithOnConflict("settings", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun saveChordCache(sheet: ChordSheetData) {
+        if (sheet.title.isBlank() && sheet.content.isBlank()) return
+        val key = "${sheet.artist.trim().lowercase()}::${sheet.title.trim().lowercase()}"
+        synchronized(lock) {
+            val values =
+                ContentValues().apply {
+                    put("track_key", key)
+                    put("title", sheet.title)
+                    put("artist", sheet.artist)
+                    put("original_key", sheet.originalKey)
+                    put("content", sheet.content)
+                    put("format", sheet.format)
+                    put("source", sheet.source)
+                    put("updated_at_ms", System.currentTimeMillis())
+                }
+            helper.writableDatabase.insertWithOnConflict("chords_cache", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+        }
+    }
 
     companion object {
         const val DATABASE_NAME = "omnimusic_native.sqlite"

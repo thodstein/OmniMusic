@@ -434,8 +434,9 @@ sequenceDiagram
   определённые формат и sample rate из `PlayerStream`), `audio_service` (`OmniMusicAudioHandler` +
   `AudioService.init` на Android), `smtc_windows` на Windows, `audio_session` для аудиофокуса;
   `PlayerController` управляет очередью и резолвом (`local`/`youtube`/`radio`), `setSkipCallbacks` для
-  кнопок гарнитуры/SMTC. DSP-эффекты, ReplayGain, EQ, crossfade, Audio Ducking, Android Auto
-  Browse Tree и т.д. не реализованы (Спринты 2/5).
+  кнопок гарнитуры/SMTC. DSP/ReplayGain/EQ/crossfade/Audio Ducking/Smart Pause, Android Auto
+  Browse Tree/поиск/кастомные кнопки, Sleep fade-out и Shake-to-extend реализованы в Спринтах 2/5
+  (см. §11–12); media_kit получает `http-proxy` активного VPN sidecar.
 - **Секреты:** `VpnSecretStore` абстрагирует `flutter_secure_storage` (ключи `omnimusic.vpn.*`); локальный
   патч `app/packages/flutter_secure_storage_windows` (4.2.2) заменяет ATL-макросы на Win32-конверсии,
   формат хранения не меняется.
@@ -511,3 +512,30 @@ instance.onError`; `runZonedGuarded` в `main.dart` ловит ошибки boot
   перегенерированные UniFFI-биндинги и `libomnimusic_uniffi.so` для `arm64-v8a`.
 - **Апдейтер:** `updater` проверяет `latest.json`/GitHub Releases, сверяет SHA-256, готовит
   Windows atomic-replace скрипт и обновляет `endpoints_override.json` с hot-reload в `core_api`.
+
+## 12. Доработки 2026-12-29 (закрытие остатка Спринтов 2–7)
+
+- **Rust:** `dsp` — FFT/спектр (`fft_magnitudes`, `spectrum_bands`); `wave_engine` — офлайн-анализ
+  BPM/тональности/энергии; `downloader` — декодирование WAV/ffmpeg, чтение/запись тегов существующих
+  файлов (`lofty`), поиск `ffmpeg`; `radio_engine` — парсеры `fpcalc`/AcoustID; `sync_engine` —
+  UDP discovery responder; `core_api`/`uniffi_bridge` — обёртки анализа, FFT, тегов, QR, LAN
+  discovery, AcoustID, синхронизации, OpenSubsonic, импорта, ringtone/audit/updater.
+- **БД:** `shared/db_migrations/0003_sprint_extensions.sql` (`clips` + индексы), runtime-цикл для
+  `track_features`, `track_chapters`, `eq_presets`, `auto_eq_cache`, `track_search_cache`,
+  `now_playing_log`, `sync_peers`, `radio_recordings`, `alarms`, `import_jobs`.
+- **Flutter:** `core/app_settings.dart` (Eco/Travel/Ducking/Smart Pause/Sleep fade/Visualizer/
+  Pocket Lock/Car Mode/Volume keys), `core/platform_services.dart` (MethodChannel/EventChannel
+  абстракция), `core/app_intents.dart` (deep links + CLI), `features/player/{lyrics_panel,
+audio_visualizer,hud_page,car_mode_page}.dart`, `features/clips/*`, `features/tools/qr_page.dart`;
+  Android Auto browse tree + кастомные действия в `audio_engine.dart`/`player_controller.dart`;
+  Android-натив `MainActivity.kt` + `AlarmReceiver.kt` + `OmniWidgetProvider.kt` + `ArtworkProvider.kt`
+  - `shortcuts.xml`/widget layout/drawables; Windows runner — MethodChannel `dev.thodstein.omnimusic/desktop`
+    (`setHud`).
+- **Нативный Android:** расширенный `OmniCore.kt`, `OmniDatabase.kt` (канонические таблицы,
+  v1–v3), `PlaybackService.kt` (DSP/Equalizer), `NativeScreens.kt`/`NativeParsers.kt`/`AppDiagnostics.kt`;
+  JVM-тесты парсеров и миграций.
+- **Синхронизация:** `sync_server` — token-bucket rate limiting (per-IP/per-username, 429 +
+  `Retry-After`), security-заголовки, 21 тест, `docs/SYNC_SERVER_DEPLOY.md`.
+- **Ограничения:** LAN без TLS/mTLS (только TCP/UDP discovery, состояние без секретов); внешние
+  `ffmpeg`/`fpcalc`/AcoustID key опциональны; GitHub Actions в аккаунте не запускает шаги
+  (инфраструктура); ручная приёмка Android/DHU/AVRCP и бенчмарки на устройстве — внешние шаги.

@@ -807,6 +807,524 @@ impl NativeCore {
         })?;
         serde_json::to_string(&check).map_err(|e| bridge_err(e.to_string()))
     }
+
+    // ---- Sprint 5-7 follow-up: analysis, FFT, tags, QR, radio fingerprint, sync, LAN, -------
+    // ---- OpenSubsonic, updater download/endpoints (JSON-string boundary for simple Kotlin) ----
+
+    /// Decodes audio (WAV natively, others via ffmpeg) and returns TrackFeatures JSON.
+    pub fn analyze_track_file_json(&self, path: String) -> Result<String, BridgeError> {
+        let (samples, rate) = downloader::decode_audio_mono(Path::new(&path), Some(22_050 * 180))
+            .map_err(bridge_err)?;
+        let features = wave_engine::analyze_samples(&samples, rate);
+        serde_json::to_string(&features).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    /// Returns normalized FFT bands at `position_ms` for the given audio file.
+    pub fn spectrum_frame(
+        &self,
+        path: String,
+        position_ms: u64,
+        window_ms: u32,
+        bands: u32,
+    ) -> Result<Vec<f32>, BridgeError> {
+        let (samples, rate) = downloader::decode_audio_mono(Path::new(&path), Some(22_050 * 600))
+            .map_err(bridge_err)?;
+        let rate = rate.max(1);
+        let window = ((window_ms.clamp(10, 5000) as u64) * rate as u64 / 1000).max(64) as usize;
+        let start = ((position_ms * rate as u64 / 1000) as usize).min(samples.len());
+        let end = (start + window).min(samples.len());
+        let mut slice = if start < end {
+            samples[start..end].to_vec()
+        } else {
+            vec![0.0; window.min(2048)]
+        };
+        if slice.len() < window {
+            slice.resize(window.min(4096), 0.0);
+        }
+        Ok(dsp::spectrum_bands(&slice, rate, bands.max(1) as usize))
+    }
+
+    pub fn tags_read_json(&self, path: String) -> Result<String, BridgeError> {
+        downloader::read_track_tags_json(Path::new(&path)).map_err(bridge_err)
+    }
+
+    pub fn tags_write_json(
+        &self,
+        path: String,
+        tags_json: String,
+        cover_path: Option<String>,
+    ) -> Result<String, BridgeError> {
+        let cover = cover_path
+            .filter(|p| !p.trim().is_empty())
+            .map(PathBuf::from);
+        downloader::edit_track_tags_json(Path::new(&path), &tags_json, cover.as_deref())
+            .map_err(bridge_err)
+    }
+
+    pub fn qr_encode_json(&self, text: String) -> Result<String, BridgeError> {
+        if text.trim().is_empty() {
+            return Err(bridge_err("QR payload is empty"));
+        }
+        let code = qrcode::QrCode::new(text.as_bytes())
+            .map_err(|e| bridge_err(format!("QR encode failed: {e}")))?;
+        let size = code.width();
+        let modules: Vec<u8> = code
+            .to_colors()
+            .into_iter()
+            .map(|c| {
+                if matches!(c, qrcode::Color::Dark) {
+                    1
+                } else {
+                    0
+                }
+            })
+            .collect();
+        Ok(serde_json::json!({"size": size, "modules": modules}).to_string())
+    }
+
+    pub fn qr_decode_gray(
+        &self,
+        gray: Vec<u8>,
+        width: u32,
+        height: u32,
+    ) -> Result<String, BridgeError> {
+        let (w, h) = (width as usize, height as usize);
+        if w == 0 || h == 0 || gray.len() < w * h {
+            return Err(bridge_err("invalid grayscale image buffer"));
+        }
+        let mut image = rqrr::PreparedImage::prepare_from_greyscale(w, h, |x, y| gray[y * w + x]);
+        for grid in image.detect_grids() {
+            if let Ok((_meta, content)) = grid.decode() {
+                return Ok(content);
+            }
+        }
+        Err(bridge_err("QR code not found in image"))
+    }
+
+    pub fn radio_fpcalc_json(&self, path: String) -> Result<String, BridgeError> {
+        if !Path::new(&path).is_file() {
+            return Err(bridge_err(format!("recording not found: {path}")));
+        }
+        let fpcalc = which_binary("fpcalc")
+            .ok_or_else(|| bridge_err("fpcalc (Chromaprint) is not installed"))?;
+        let output = std::process::Command::new(fpcalc)
+            .args(["-json"])
+            .arg(&path)
+            .output()
+            .map_err(|e| bridge_err(format!("failed to run fpcalc: {e}")))?;
+        if !output.status.success() {
+            return Err(bridge_err(format!(
+                "fpcalc failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            )));
+        }
+        let (fingerprint, duration) =
+            radio_engine::parse_fpcalc_output(&String::from_utf8_lossy(&output.stdout))
+                .map_err(bridge_err)?;
+        Ok(serde_json::json!({"fingerprint": fingerprint, "duration": duration}).to_string())
+    }
+
+    pub fn acoustid_lookup_json(
+        &self,
+        fingerprint: String,
+        duration_s: u32,
+        client_key: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        if client_key.trim().is_empty() {
+            return Err(bridge_err("AcoustID application key is not configured"));
+        }
+        if fingerprint.trim().is_empty() || duration_s == 0 {
+            return Err(bridge_err("fingerprint and positive duration are required"));
+        }
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        let url = reqwest_url_with_params(
+            "https://api.acoustid.org/v2/lookup",
+            &[
+                ("client", client_key.trim()),
+                ("duration", &duration_s.to_string()),
+                ("meta", "recordings releasegroups"),
+                ("fingerprint", fingerprint.trim()),
+            ],
+        )?;
+        let value = block_on(client.get_json(&url))
+            .map_err(|e| bridge_err(format!("AcoustID request failed: {e}")))?;
+        let matches =
+            radio_engine::parse_acoustid_response(&value.to_string()).map_err(bridge_err)?;
+        serde_json::to_string(&matches).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    /// Discovers LAN peers (HTTP-less discovery responder).
+    pub fn lan_discover(&self, timeout_ms: u64, port: u16) -> Vec<String> {
+        block_on(sync_engine::lan_discover_with_loopback(timeout_ms, port))
+    }
+
+    pub fn sync_derive_keys_json(
+        &self,
+        username: String,
+        password: String,
+    ) -> Result<String, BridgeError> {
+        let keys = sync_engine::derive_key_material(&username, &password).map_err(bridge_err)?;
+        serde_json::to_string(&keys).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    pub fn sync_encrypt_snapshot_json(
+        &self,
+        key_hex: String,
+        documents_json: String,
+        device_id: String,
+    ) -> Result<String, BridgeError> {
+        let docs: Vec<core_models::SyncDocument> =
+            serde_json::from_str(&documents_json).map_err(|e| bridge_err(e.to_string()))?;
+        let snapshot =
+            sync_engine::encrypt_snapshot(&key_hex, &docs, &device_id).map_err(bridge_err)?;
+        serde_json::to_string(&snapshot).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    pub fn sync_decrypt_snapshot_json(
+        &self,
+        key_hex: String,
+        snapshot_json: String,
+    ) -> Result<String, BridgeError> {
+        let snapshot: core_models::EncryptedSnapshot =
+            serde_json::from_str(&snapshot_json).map_err(|e| bridge_err(e.to_string()))?;
+        let docs = sync_engine::decrypt_snapshot(&key_hex, &snapshot).map_err(bridge_err)?;
+        serde_json::to_string(&docs).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    pub fn sync_merge_documents_json(
+        &self,
+        local_json: String,
+        remote_json: String,
+    ) -> Result<String, BridgeError> {
+        let local: Vec<core_models::SyncDocument> =
+            serde_json::from_str(&local_json).map_err(|e| bridge_err(e.to_string()))?;
+        let remote: Vec<core_models::SyncDocument> =
+            serde_json::from_str(&remote_json).map_err(|e| bridge_err(e.to_string()))?;
+        let merged = sync_engine::merge_documents(&local, &remote);
+        serde_json::to_string(&merged).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    pub fn sync_register(
+        &self,
+        server_url: String,
+        username: String,
+        password: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<(), BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        let keys = sync_engine::derive_key_material(&username, &password).map_err(bridge_err)?;
+        let sync = sync_engine::SyncClient::new(client, server_url);
+        block_on(sync.register(&username, &keys.auth_hash_hex)).map_err(bridge_err)
+    }
+
+    pub fn sync_login_json(
+        &self,
+        server_url: String,
+        username: String,
+        password: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        let sync = sync_engine::SyncClient::new(client, server_url);
+        let session = block_on(sync.login(&username, &password)).map_err(bridge_err)?;
+        serde_json::to_string(&session).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    pub fn sync_push_json(
+        &self,
+        session_json: String,
+        snapshot_json: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<(), BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        let session: core_models::SyncSession =
+            serde_json::from_str(&session_json).map_err(|e| bridge_err(e.to_string()))?;
+        let snapshot: core_models::EncryptedSnapshot =
+            serde_json::from_str(&snapshot_json).map_err(|e| bridge_err(e.to_string()))?;
+        let sync = sync_engine::SyncClient::new(client, session.server_url.clone());
+        block_on(sync.push(&session, &snapshot)).map_err(bridge_err)
+    }
+
+    pub fn sync_pull_json(
+        &self,
+        session_json: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<Option<String>, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        let session: core_models::SyncSession =
+            serde_json::from_str(&session_json).map_err(|e| bridge_err(e.to_string()))?;
+        let sync = sync_engine::SyncClient::new(client, session.server_url.clone());
+        match block_on(sync.pull(&session)).map_err(bridge_err)? {
+            Some(snapshot) => Ok(Some(
+                serde_json::to_string(&snapshot).map_err(|e| bridge_err(e.to_string()))?,
+            )),
+            None => Ok(None),
+        }
+    }
+
+    pub fn sync_logout_json(
+        &self,
+        session_json: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<(), BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        let session: core_models::SyncSession =
+            serde_json::from_str(&session_json).map_err(|e| bridge_err(e.to_string()))?;
+        let sync = sync_engine::SyncClient::new(client, session.server_url.clone());
+        block_on(sync.logout(&session)).map_err(bridge_err)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn opensubsonic_search_json(
+        &self,
+        base_url: String,
+        username: String,
+        password: String,
+        query: String,
+        limit: u32,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        let source = sources::OpenSubsonicSource::new(client, base_url, username, password);
+        let filter = core_models::SearchFilter {
+            limit,
+            include_explicit: true,
+            country: None,
+        };
+        let tracks =
+            block_on(source.search(&query, &filter)).map_err(|e| bridge_err(e.to_string()))?;
+        serde_json::to_string(&tracks).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    pub fn opensubsonic_album_json(
+        &self,
+        base_url: String,
+        username: String,
+        password: String,
+        album_id: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        let source = sources::OpenSubsonicSource::new(client, base_url, username, password);
+        let tracks =
+            block_on(source.fetch_album(&album_id)).map_err(|e| bridge_err(e.to_string()))?;
+        serde_json::to_string(&tracks).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    pub fn storage_compress_flac(
+        &self,
+        source_path: String,
+        output_dir: String,
+    ) -> Result<String, BridgeError> {
+        downloader::compress_flac_to_opus(Path::new(&source_path), Path::new(&output_dir))
+            .map(|p| p.to_string_lossy().to_string())
+            .map_err(bridge_err)
+    }
+
+    pub fn library_audit_json(&self, tracks_json: String) -> Result<String, BridgeError> {
+        let tracks: Vec<CanonicalTrack> =
+            serde_json::from_str(&tracks_json).map_err(|e| bridge_err(e.to_string()))?;
+        let report = downloader::audit_library(&tracks);
+        serde_json::to_string(&report).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    pub fn ringtone_waveform(&self, path: String, points: u32) -> Result<Vec<f32>, BridgeError> {
+        downloader::waveform_peaks(Path::new(&path), points.max(1) as usize).map_err(bridge_err)
+    }
+
+    pub fn ringtone_cut_wav(
+        &self,
+        source_path: String,
+        output_path: String,
+        start_ms: u64,
+        end_ms: u64,
+        fade_in_ms: u64,
+        fade_out_ms: u64,
+    ) -> Result<u64, BridgeError> {
+        downloader::cut_wav_ringtone(
+            Path::new(&source_path),
+            Path::new(&output_path),
+            start_ms,
+            end_ms,
+            fade_in_ms,
+            fade_out_ms,
+        )
+        .map_err(bridge_err)
+    }
+
+    pub fn import_match_json(
+        &self,
+        parsed_json: String,
+        mode: String,
+        socks_port: Option<u16>,
+        limit: u32,
+    ) -> Result<String, BridgeError> {
+        let parsed: core_models::ImportParseResult =
+            serde_json::from_str(&parsed_json).map_err(|e| bridge_err(e.to_string()))?;
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        let cfg = endpoints();
+        let aggregator = meta_aggregator::MetaAggregator::new(client, cfg);
+        let entries: Vec<_> = parsed
+            .entries
+            .into_iter()
+            .take(limit.max(1) as usize * 100)
+            .collect();
+        let mut items = Vec::new();
+        let mut matched_count = 0u32;
+        let mut source_errors: Vec<String> = Vec::new();
+        for entry in &entries {
+            let query = format!("{} {}", entry.artist, entry.title);
+            let search = block_on(aggregator.search(query.trim(), 8));
+            for err in &search.provider_errors {
+                if !source_errors.contains(err) {
+                    source_errors.push(err.clone());
+                }
+            }
+            let target = {
+                let mut t = CanonicalTrack::new(
+                    entry.title.clone(),
+                    if entry.artist.trim().is_empty() {
+                        vec!["Unknown artist".into()]
+                    } else {
+                        vec![entry.artist.clone()]
+                    },
+                );
+                t.album = entry.album.clone();
+                t.duration_ms = entry.duration_ms.unwrap_or(0);
+                t.isrc = entry.isrc.clone();
+                t
+            };
+            let ranked = resolver::rank_smart_replace(&target, &search.tracks);
+            let (matched, score) = ranked
+                .first()
+                .map(|(t, s)| (Some((*t).clone()), *s))
+                .unwrap_or((None, 0));
+            let accepted = matched.filter(|_| score >= 40);
+            if accepted.is_some() {
+                matched_count += 1;
+            }
+            items.push(core_models::ImportMatch {
+                entry: entry.clone(),
+                matched: accepted,
+                score,
+                attempted_sources: search.providers_ok,
+            });
+        }
+        let report = core_models::ImportReport {
+            source: parsed.source,
+            playlist_name: parsed.playlist_name,
+            total: entries.len() as u32,
+            matched: matched_count,
+            items,
+            source_errors,
+        };
+        serde_json::to_string(&report).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    pub fn updater_download_json(
+        &self,
+        url: String,
+        expected_sha256: String,
+        dest_path: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        let result = block_on(updater::download_update(
+            &client,
+            &url,
+            &expected_sha256,
+            &dest_path,
+        ))
+        .map_err(bridge_err)?;
+        serde_json::to_string(&result).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    pub fn updater_prepare_windows(
+        &self,
+        zip_path: String,
+        install_dir: String,
+        script_path: String,
+    ) -> Result<String, BridgeError> {
+        updater::prepare_windows_update(&zip_path, &install_dir, &script_path).map_err(bridge_err)
+    }
+
+    pub fn vpn_fetch_subscription(&self, subscription_url: String) -> Result<String, BridgeError> {
+        let parsed = reqwest::Url::parse(subscription_url.trim())
+            .map_err(|_| bridge_err("invalid subscription URL"))?;
+        if !matches!(parsed.scheme(), "http" | "https") {
+            return Err(bridge_err("subscription URL must use http or https"));
+        }
+        let client = reqwest::Client::builder()
+            .user_agent(USER_AGENT)
+            .timeout(std::time::Duration::from_secs(20))
+            .build()
+            .map_err(|e| bridge_err(format!("cannot build HTTP client: {e}")))?;
+        block_on(async move {
+            let response = client
+                .get(parsed)
+                .send()
+                .await
+                .map_err(|e| format!("subscription request failed: {}", e.without_url()))?;
+            if !response.status().is_success() {
+                return Err(format!(
+                    "subscription URL returned HTTP {}",
+                    response.status()
+                ));
+            }
+            if let Some(len) = response.content_length() {
+                if len > 2 * 1024 * 1024 {
+                    return Err("subscription body exceeds 2 MiB limit".into());
+                }
+            }
+            let bytes = response
+                .bytes()
+                .await
+                .map_err(|e| format!("subscription body failed: {}", e.without_url()))?;
+            if bytes.len() > 2 * 1024 * 1024 {
+                return Err("subscription body exceeds 2 MiB limit".into());
+            }
+            String::from_utf8(bytes.to_vec())
+                .map_err(|_| "subscription body is not valid UTF-8".to_string())
+        })
+        .map_err(bridge_err)
+    }
+}
+
+fn which_binary(name: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn reqwest_url_with_params(base: &str, params: &[(&str, &str)]) -> Result<String, BridgeError> {
+    let mut url = reqwest::Url::parse(base).map_err(|e| bridge_err(e.to_string()))?;
+    url.query_pairs_mut().extend_pairs(params.iter().copied());
+    Ok(url.to_string())
 }
 
 fn base_for(group: &str, fallback: &str) -> String {

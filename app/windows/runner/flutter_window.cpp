@@ -1,10 +1,12 @@
 #include "flutter_window.h"
 
+#include <flutter/standard_method_codec.h>
+
 #include <optional>
 
 #include "flutter/generated_plugin_registrant.h"
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
+FlutterWindow::FlutterWindow(const flutter::DartProject &project)
     : project_(project) {}
 
 FlutterWindow::~FlutterWindow() {}
@@ -27,9 +29,53 @@ bool FlutterWindow::OnCreate() {
   RegisterPlugins(flutter_controller_->engine());
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
-  });
+  HWND hwnd = GetHandle();
+  desktop_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(),
+          "dev.thodstein.omnimusic/desktop",
+          &flutter::StandardMethodCodec::GetInstance());
+  desktop_channel_->SetMethodCallHandler(
+      [this,
+       hwnd](const flutter::MethodCall<flutter::EncodableValue> &call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        if (call.method_name() == "setHud") {
+          bool enabled = false;
+          if (const auto *args =
+                  std::get_if<flutter::EncodableMap>(call.arguments())) {
+            auto it = args->find(flutter::EncodableValue("enabled"));
+            if (it != args->end()) {
+              if (const auto *value = std::get_if<bool>(&it->second)) {
+                enabled = *value;
+              }
+            }
+          }
+          if (enabled) {
+            if (!has_saved_rect_) {
+              GetWindowRect(hwnd, &saved_rect_);
+              has_saved_rect_ = true;
+            }
+            SetWindowPos(hwnd, HWND_TOPMOST, 80, 80, 380, 190, SWP_SHOWWINDOW);
+          } else {
+            if (has_saved_rect_) {
+              SetWindowPos(
+                  hwnd, HWND_NOTOPMOST, saved_rect_.left, saved_rect_.top,
+                  saved_rect_.right - saved_rect_.left,
+                  saved_rect_.bottom - saved_rect_.top, SWP_SHOWWINDOW);
+              has_saved_rect_ = false;
+            } else {
+              SetWindowPos(hwnd, HWND_NOTOPMOST, 10, 10, 1280, 720,
+                           SWP_SHOWWINDOW);
+            }
+          }
+          result->Success();
+        } else {
+          result->NotImplemented();
+        }
+      });
+
+  flutter_controller_->engine()->SetNextFrameCallback([&]() { this->Show(); });
 
   // Flutter can complete the first frame before the "show window" callback is
   // registered. The following call ensures a frame is pending to ensure the
@@ -62,9 +108,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
-    case WM_FONTCHANGE:
-      flutter_controller_->engine()->ReloadSystemFonts();
-      break;
+  case WM_FONTCHANGE:
+    flutter_controller_->engine()->ReloadSystemFonts();
+    break;
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);

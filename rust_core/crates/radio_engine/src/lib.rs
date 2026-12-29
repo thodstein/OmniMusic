@@ -995,6 +995,127 @@ impl RadioProvider for RadioEngine {
     }
 }
 
+// ---------------------------------------------------------------------------------------------
+// AcoustID / Chromaprint helpers (external `fpcalc` produces the fingerprint; lookups are real
+// AcoustID API calls, and fail explicitly when the tool/key is absent — no fake recognition).
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct AcoustIdMatch {
+    pub recording_id: String,
+    pub title: String,
+    pub artists: Vec<String>,
+    pub score: f32,
+    pub release: Option<String>,
+}
+
+/// Parses `fpcalc` output in either `-json` form (`{"duration":..,"fingerprint":".."}`) or the
+/// classic `DURATION=..\nFINGERPRINT=..` form.
+pub fn parse_fpcalc_output(text: &str) -> Result<(String, u32), String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err("fpcalc produced no output".into());
+    }
+    if trimmed.starts_with('{') {
+        let value: Value =
+            serde_json::from_str(trimmed).map_err(|e| format!("invalid fpcalc JSON: {e}"))?;
+        let fingerprint = value
+            .get("fingerprint")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "fpcalc JSON has no fingerprint".to_string())?;
+        let duration = value
+            .get("duration")
+            .and_then(Value::as_f64)
+            .unwrap_or(0.0)
+            .round()
+            .max(0.0) as u32;
+        return Ok((fingerprint.to_string(), duration));
+    }
+    let mut duration = 0u32;
+    let mut fingerprint: Option<String> = None;
+    for line in trimmed.lines() {
+        if let Some(rest) = line.strip_prefix("DURATION=") {
+            duration = rest.trim().parse::<f64>().unwrap_or(0.0).round().max(0.0) as u32;
+        } else if let Some(rest) = line.strip_prefix("FINGERPRINT=") {
+            fingerprint = Some(rest.trim().to_string());
+        }
+    }
+    let fingerprint = fingerprint
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "fpcalc output has no FINGERPRINT line".to_string())?;
+    Ok((fingerprint, duration))
+}
+
+/// Parses an AcoustID `/v2/lookup` response, keeping matches with recordings sorted by score.
+pub fn parse_acoustid_response(json: &str) -> Result<Vec<AcoustIdMatch>, String> {
+    let value: Value =
+        serde_json::from_str(json).map_err(|e| format!("invalid AcoustID JSON: {e}"))?;
+    if let Some(error) = value.get("error") {
+        return Err(format!("AcoustID error: {}", error));
+    }
+    let mut matches = Vec::new();
+    for result in value
+        .get("results")
+        .and_then(Value::as_array)
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+    {
+        let score = result.get("score").and_then(Value::as_f64).unwrap_or(0.0) as f32;
+        for recording in result
+            .get("recordings")
+            .and_then(Value::as_array)
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+        {
+            let id = recording
+                .get("id")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            let title = recording
+                .get("title")
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_string();
+            if id.is_empty() || title.is_empty() {
+                continue;
+            }
+            let artists: Vec<String> = recording
+                .get("artists")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(|a| a.get("name").and_then(Value::as_str))
+                        .map(ToString::to_string)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let release = recording
+                .get("releases")
+                .and_then(Value::as_array)
+                .and_then(|r| r.first())
+                .and_then(|r| r.get("title"))
+                .and_then(Value::as_str)
+                .map(ToString::to_string);
+            matches.push(AcoustIdMatch {
+                recording_id: id,
+                title,
+                artists,
+                score,
+                release,
+            });
+        }
+    }
+    matches.sort_by(|a, b| {
+        b.score
+            .partial_cmp(&a.score)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    Ok(matches)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1153,5 +1274,48 @@ mod tests {
             route_mode_for_station(RegionRoute::Auto, core_models::VpnMode::Auto),
             core_models::VpnMode::Auto
         );
+    }
+
+    #[test]
+    fn parses_fpcalc_output_and_acoustid_response() {
+        let (fp, dur) =
+            parse_fpcalc_output(r#"{"duration": 214.52, "fingerprint": "AQADtM..."}"#).unwrap();
+        assert_eq!(fp, "AQADtM...");
+        assert_eq!(dur, 215);
+        let (fp2, dur2) = parse_fpcalc_output("DURATION=12\nFINGERPRINT=ABC123\n").unwrap();
+        assert_eq!((fp2.as_str(), dur2), ("ABC123", 12));
+        assert!(parse_fpcalc_output("{}").is_err());
+        assert!(parse_fpcalc_output("").is_err());
+
+        let matches = parse_acoustid_response(
+            r#"{
+              "status": "ok",
+              "results": [
+                {
+                  "score": 0.87,
+                  "recordings": [
+                    {
+                      "id": "rec-1",
+                      "title": "Around The World",
+                      "artists": [{"name": "Daft Punk"}],
+                      "releases": [{"title": "Homework"}]
+                    }
+                  ]
+                },
+                {
+                  "score": 0.42,
+                  "recordings": [
+                    {"id": "rec-2", "title": "Other", "artists": [{"name": "X"}]}
+                  ]
+                }
+              ]
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(matches.len(), 2);
+        assert_eq!(matches[0].recording_id, "rec-1");
+        assert_eq!(matches[0].artists, vec!["Daft Punk"]);
+        assert_eq!(matches[0].release.as_deref(), Some("Homework"));
+        assert!(parse_acoustid_response(r#"{"error":{"message":"bad key"}}"#).is_err());
     }
 }

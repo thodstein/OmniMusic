@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'app.dart';
 import 'audio/audio_engine.dart';
+import 'core/app_intents.dart';
 import 'core/core_bridge.dart';
 import 'core/crash_guard.dart';
 import 'core/database/app_database.dart';
@@ -16,11 +17,11 @@ import 'core/providers.dart';
 import 'core/theme.dart';
 import 'src/rust/frb_generated.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   await runZonedGuarded(() async {
     try {
-      await _bootstrap();
+      await _bootstrap(args);
     } catch (error, stack) {
       CrashGuard.recordZoneError(error, stack);
       runApp(StartupErrorApp(error: error.toString()));
@@ -28,7 +29,7 @@ Future<void> main() async {
   }, CrashGuard.recordZoneError);
 }
 
-Future<void> _bootstrap() async {
+Future<void> _bootstrap(List<String> args) async {
   final supportDir = await getApplicationSupportDirectory();
   final crashDir = Directory(p.join(supportDir.path, 'crashes'));
   await CrashGuard.install(crashDir.path);
@@ -64,6 +65,7 @@ Future<void> _bootstrap() async {
         audioEngineProvider.overrideWithValue(engine),
         crashLogDirProvider.overrideWithValue(crashDir.path),
         storageRootProvider.overrideWithValue(supportDir.path),
+        startupArgsProvider.overrideWithValue(args),
       ],
       child: const OmniMusicApp(),
     ),

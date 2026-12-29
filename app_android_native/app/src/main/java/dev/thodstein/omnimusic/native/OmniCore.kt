@@ -1,6 +1,8 @@
 package dev.thodstein.omnimusic.native
 
 import android.content.Context
+import dev.thodstein.omnimusic.core.NativeAutoEqModel
+import dev.thodstein.omnimusic.core.NativeCatalogResult
 import dev.thodstein.omnimusic.core.NativeCore
 import dev.thodstein.omnimusic.core.NativeRadioStation
 import dev.thodstein.omnimusic.core.NativeRouteDecision
@@ -289,6 +291,304 @@ class OmniCore private constructor(
         password: String,
         envelopeJson: String,
     ): Result<String> = call { nativeCore().backupDecrypt(password, envelopeJson) }
+
+    // ---- Sprint 5-7 parity wrappers (JSON string boundary) ---------------------------------
+
+    suspend fun analyzeTrackFile(path: String): Result<String> = call { nativeCore().analyzeTrackFileJson(path) }
+
+    suspend fun spectrumFrame(
+        path: String,
+        positionMs: ULong,
+        windowMs: UInt = 2048u,
+        bands: UInt = 32u,
+    ): Result<List<Float>> = call { nativeCore().spectrumFrame(path, positionMs, windowMs, bands) }
+
+    suspend fun tagsReadJson(path: String): Result<String> = call { nativeCore().tagsReadJson(path) }
+
+    suspend fun tagsWriteJson(
+        path: String,
+        tagsJson: String,
+        coverPath: String? = null,
+    ): Result<String> = call { nativeCore().tagsWriteJson(path, tagsJson, coverPath) }
+
+    suspend fun qrEncodeJson(text: String): Result<String> = call { nativeCore().qrEncodeJson(text) }
+
+    suspend fun qrDecodeGray(
+        gray: ByteArray,
+        width: UInt,
+        height: UInt,
+    ): Result<String> = call { nativeCore().qrDecodeGray(gray, width, height) }
+
+    suspend fun radioFpcalcJson(path: String): Result<String> = call { nativeCore().radioFpcalcJson(path) }
+
+    suspend fun acoustidLookupJson(
+        fingerprint: String,
+        durationS: UInt,
+        clientKey: String,
+    ): Result<String> =
+        call {
+            val route = currentRoute()
+            nativeCore().acoustidLookupJson(fingerprint, durationS, clientKey, route.mode, route.socksPort)
+        }
+
+    suspend fun lanDiscover(
+        timeoutMs: ULong = 1500uL,
+        port: UShort = 8765u,
+    ): Result<List<String>> = call { nativeCore().lanDiscover(timeoutMs, port) }
+
+    suspend fun syncDeriveKeysJson(
+        username: String,
+        password: String,
+    ): Result<String> = call { nativeCore().syncDeriveKeysJson(username, password) }
+
+    suspend fun syncEncryptSnapshotJson(
+        keyHex: String,
+        documentsJson: String,
+        deviceId: String,
+    ): Result<String> = call { nativeCore().syncEncryptSnapshotJson(keyHex, documentsJson, deviceId) }
+
+    suspend fun syncDecryptSnapshotJson(
+        keyHex: String,
+        snapshotJson: String,
+    ): Result<String> = call { nativeCore().syncDecryptSnapshotJson(keyHex, snapshotJson) }
+
+    suspend fun syncMergeDocumentsJson(
+        localJson: String,
+        remoteJson: String,
+    ): Result<String> = call { nativeCore().syncMergeDocumentsJson(localJson, remoteJson) }
+
+    suspend fun syncRegister(
+        serverUrl: String,
+        username: String,
+        password: String,
+    ): Result<Unit> =
+        call {
+            val route = currentRoute()
+            nativeCore().syncRegister(serverUrl, username, password, route.mode, route.socksPort)
+        }
+
+    suspend fun syncLoginJson(
+        serverUrl: String,
+        username: String,
+        password: String,
+    ): Result<String> =
+        call {
+            val route = currentRoute()
+            nativeCore().syncLoginJson(serverUrl, username, password, route.mode, route.socksPort)
+        }
+
+    suspend fun syncPushJson(
+        sessionJson: String,
+        snapshotJson: String,
+    ): Result<Unit> =
+        call {
+            val route = currentRoute()
+            nativeCore().syncPushJson(sessionJson, snapshotJson, route.mode, route.socksPort)
+        }
+
+    suspend fun syncPullJson(sessionJson: String): Result<String?> =
+        call {
+            val route = currentRoute()
+            nativeCore().syncPullJson(sessionJson, route.mode, route.socksPort)
+        }
+
+    suspend fun syncLogoutJson(sessionJson: String): Result<Unit> =
+        call {
+            val route = currentRoute()
+            nativeCore().syncLogoutJson(sessionJson, route.mode, route.socksPort)
+        }
+
+    suspend fun opensubsonicSearchJson(
+        baseUrl: String,
+        username: String,
+        password: String,
+        query: String,
+        limit: UInt = 50u,
+    ): Result<String> =
+        call {
+            val route = currentRoute()
+            nativeCore().opensubsonicSearchJson(
+                baseUrl,
+                username,
+                password,
+                query,
+                limit,
+                route.mode,
+                route.socksPort,
+            )
+        }
+
+    suspend fun opensubsonicAlbumJson(
+        baseUrl: String,
+        username: String,
+        password: String,
+        albumId: String,
+    ): Result<String> =
+        call {
+            val route = currentRoute()
+            nativeCore().opensubsonicAlbumJson(
+                baseUrl,
+                username,
+                password,
+                albumId,
+                route.mode,
+                route.socksPort,
+            )
+        }
+
+    suspend fun searchCatalog(
+        query: String,
+        limit: UInt = DEFAULT_SEARCH_LIMIT,
+    ): Result<NativeCatalogResult> =
+        call {
+            val route = currentRoute()
+            nativeCore().searchCatalog(query, limit, route.mode, route.socksPort)
+        }
+
+    suspend fun storagePruneLru(
+        root: String,
+        quotaBytes: ULong,
+    ): Result<List<String>> = call { nativeCore().storagePruneLru(root, quotaBytes) }
+
+    suspend fun storageCompressFlac(
+        sourcePath: String,
+        outputDir: String,
+    ): Result<String> = call { nativeCore().storageCompressFlac(sourcePath, outputDir) }
+
+    suspend fun libraryAuditJson(tracksJson: String): Result<String> =
+        call { nativeCore().libraryAuditJson(tracksJson) }
+
+    suspend fun ringtoneWaveform(
+        path: String,
+        points: UInt = 256u,
+    ): Result<List<Float>> = call { nativeCore().ringtoneWaveform(path, points) }
+
+    suspend fun ringtoneCutWav(
+        sourcePath: String,
+        outputPath: String,
+        startMs: ULong,
+        endMs: ULong,
+        fadeInMs: ULong,
+        fadeOutMs: ULong,
+    ): Result<ULong> =
+        call {
+            nativeCore().ringtoneCutWav(sourcePath, outputPath, startMs, endMs, fadeInMs, fadeOutMs)
+        }
+
+    suspend fun importParseJson(
+        input: String,
+        sourceHint: String? = null,
+    ): Result<String> = call { nativeCore().importParseJson(input, sourceHint) }
+
+    suspend fun importMatchJson(
+        parsedJson: String,
+        limit: UInt = 10u,
+    ): Result<String> =
+        call {
+            val route = currentRoute()
+            nativeCore().importMatchJson(parsedJson, route.mode, route.socksPort, limit)
+        }
+
+    suspend fun updaterDownloadJson(
+        url: String,
+        expectedSha256: String,
+        destPath: String,
+    ): Result<String> =
+        call {
+            val route = currentRoute()
+            nativeCore().updaterDownloadJson(url, expectedSha256, destPath, route.mode, route.socksPort)
+        }
+
+    suspend fun updaterPrepareWindows(
+        zipPath: String,
+        installDir: String,
+        scriptPath: String,
+    ): Result<String> = call { nativeCore().updaterPrepareWindows(zipPath, installDir, scriptPath) }
+
+    suspend fun vpnFetchSubscription(subscriptionUrl: String): Result<String> =
+        call { nativeCore().vpnFetchSubscription(subscriptionUrl) }
+
+    suspend fun buildDspFilter(configJson: String): Result<String> = call { nativeCore().buildDspFilter(configJson) }
+
+    suspend fun dspDefaultConfigJson(): Result<String> = call { nativeCore().dspDefaultConfigJson() }
+
+    suspend fun dspBuildPropertiesJson(configJson: String): Result<List<String>> =
+        call { nativeCore().dspBuildPropertiesJson(configJson) }
+
+    suspend fun autoeqSearch(
+        query: String,
+        limit: UInt = 20u,
+    ): Result<List<NativeAutoEqModel>> = call { nativeCore().autoeqSearch(query, limit) }
+
+    suspend fun autoeqFetchProfileJson(modelId: String): Result<String> =
+        call {
+            val route = currentRoute()
+            nativeCore().autoeqFetchProfileJson(modelId, route.mode, route.socksPort)
+        }
+
+    suspend fun autoeqParseProfileJson(
+        modelId: String,
+        text: String,
+    ): Result<String> = call { nativeCore().autoeqParseProfileJson(modelId, text) }
+
+    suspend fun chordsParseJson(
+        input: String,
+        source: String = "plain",
+    ): Result<String> = call { nativeCore().chordsParseJson(input, source) }
+
+    suspend fun chordsTransposeJson(
+        sheetJson: String,
+        semitones: Int,
+    ): Result<String> = call { nativeCore().chordsTransposeJson(sheetJson, semitones) }
+
+    suspend fun lyricsParseLrcJson(text: String): Result<String> = call { nativeCore().lyricsParseLrcJson(text) }
+
+    suspend fun radioParseIcyJson(
+        raw: String,
+        stationName: String? = null,
+    ): Result<String> = call { nativeCore().radioParseIcyJson(raw, stationName) }
+
+    suspend fun radioParsePlaylist(
+        content: String,
+        baseUrl: String? = null,
+    ): Result<String> = call { nativeCore().radioParsePlaylist(content, baseUrl) }
+
+    suspend fun radioResolvePlaylist(
+        url: String,
+        regionRoute: String = "Auto",
+    ): Result<String> =
+        call {
+            val route = currentRoute()
+            nativeCore().radioResolvePlaylist(url, regionRoute, route.mode, route.socksPort)
+        }
+
+    suspend fun radioRecordingStart(
+        stationId: String,
+        outputDirectory: String,
+        streamUrl: String,
+        stationName: String?,
+        regionRoute: String = "Auto",
+        splitByTrack: Boolean = false,
+    ): Result<Unit> =
+        call {
+            val route = currentRoute()
+            nativeCore().radioRecordingStart(
+                stationId,
+                outputDirectory,
+                streamUrl,
+                stationName,
+                regionRoute,
+                route.mode,
+                route.socksPort,
+                splitByTrack,
+            )
+        }
+
+    suspend fun radioRecordingStatusJson(stationId: String): Result<String> =
+        call { nativeCore().radioRecordingStatusJson(stationId) }
+
+    suspend fun radioRecordingStop(stationId: String): Result<String> =
+        call { nativeCore().radioRecordingStop(stationId) }
 
     private suspend fun <T> call(block: () -> T): Result<T> =
         withContext(Dispatchers.IO) {

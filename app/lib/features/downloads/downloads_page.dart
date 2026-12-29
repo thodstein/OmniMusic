@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/core_bridge.dart';
 import 'downloads_controller.dart';
 
 class DownloadsPage extends ConsumerStatefulWidget {
@@ -191,6 +192,14 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                         ),
                   icon: const Icon(Icons.compress_rounded, size: 18),
                   label: const Text('Сжать'),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  ref.watch(coreBridgeProvider).ffmpegAvailable()
+                      ? 'ffmpeg: найден (${ref.read(coreBridgeProvider).ffmpegPath() ?? 'PATH'})'
+                      : 'ffmpeg: не найден — установите ffmpeg и добавьте в PATH (транскодирование FLAC→Opus невозможно без него).',
+                  key: const ValueKey('downloads-ffmpeg-status'),
+                  style: const TextStyle(fontSize: 11),
                 ),
                 if (state.compressedPath != null)
                   Text(

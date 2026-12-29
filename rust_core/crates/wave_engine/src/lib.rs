@@ -618,6 +618,184 @@ pub fn incognito_should_record(until_ms: Option<i64>, now_ms: i64) -> bool {
     !until_ms.is_some_and(|until| now_ms < until)
 }
 
+// ---------------------------------------------------------------------------------------------
+// Offline audio analysis: energy, tempo (BPM) and tonal key (Camelot) from mono PCM samples.
+// ---------------------------------------------------------------------------------------------
+
+fn goertzel_power(samples: &[f32], sample_rate: u32, freq_hz: f32) -> f32 {
+    if samples.is_empty() || sample_rate == 0 || freq_hz <= 0.0 {
+        return 0.0;
+    }
+    let omega = 2.0 * std::f32::consts::PI * freq_hz / sample_rate as f32;
+    let coeff = 2.0 * omega.cos();
+    let (mut s1, mut s2) = (0.0f32, 0.0f32);
+    for &sample in samples {
+        let s0 = sample + coeff * s1 - s2;
+        s2 = s1;
+        s1 = s0;
+    }
+    s1 * s1 + s2 * s2 - coeff * s1 * s2
+}
+
+const KRUMHANSL_MAJOR: [f32; 12] = [
+    6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88,
+];
+const KRUMHANSL_MINOR: [f32; 12] = [
+    6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17,
+];
+const PITCH_CLASSES: [&str; 12] = [
+    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+];
+
+fn pearson(a: &[f32; 12], b: &[f32; 12]) -> f32 {
+    let mean_a = a.iter().sum::<f32>() / 12.0;
+    let mean_b = b.iter().sum::<f32>() / 12.0;
+    let mut num = 0.0f32;
+    let mut den_a = 0.0f32;
+    let mut den_b = 0.0f32;
+    for i in 0..12 {
+        let da = a[i] - mean_a;
+        let db = b[i] - mean_b;
+        num += da * db;
+        den_a += da * da;
+        den_b += db * db;
+    }
+    if den_a <= 1e-12 || den_b <= 1e-12 {
+        0.0
+    } else {
+        num / (den_a.sqrt() * den_b.sqrt())
+    }
+}
+
+/// Estimates the tonal key as a Camelot code from mono PCM by correlating a Goertzel chroma
+/// vector with the Krumhansl-Kessler major/minor profiles.
+pub fn estimate_camelot(samples: &[f32], sample_rate: u32) -> Option<String> {
+    if samples.len() < 256 || sample_rate == 0 {
+        return None;
+    }
+    let window = &samples[..samples.len().min(16_384)];
+    let base_midi: i32 = 48; // C3
+    let mut chroma = [0.0f32; 12];
+    for midi in base_midi..base_midi + 36 {
+        let freq = 440.0 * 2.0f32.powf((midi as f32 - 69.0) / 12.0);
+        if freq >= sample_rate as f32 / 2.0 {
+            continue;
+        }
+        let power = goertzel_power(window, sample_rate, freq);
+        chroma[(midi % 12) as usize] += power;
+    }
+    let total: f32 = chroma.iter().sum();
+    if total <= 1e-6 {
+        return None;
+    }
+    for c in &mut chroma {
+        *c /= total;
+    }
+    let mut best: Option<(f32, usize, bool)> = None;
+    for tonic in 0..12 {
+        let mut major = [0.0f32; 12];
+        let mut minor = [0.0f32; 12];
+        for i in 0..12 {
+            major[(i + tonic) % 12] = KRUMHANSL_MAJOR[i];
+            minor[(i + tonic) % 12] = KRUMHANSL_MINOR[i];
+        }
+        for (is_major, profile) in [(true, major), (false, minor)] {
+            let score = pearson(&chroma, &profile);
+            if best.map(|(s, _, _)| score > s).unwrap_or(true) {
+                best = Some((score, tonic, is_major));
+            }
+        }
+    }
+    let (score, tonic, is_major) = best?;
+    if score < 0.05 {
+        return None;
+    }
+    let root = PITCH_CLASSES[tonic];
+    let key = if is_major {
+        root.to_string()
+    } else {
+        format!("{root}m")
+    };
+    camelot_from_key(&key)
+}
+
+/// Estimates tempo (BPM) from a 10 ms RMS onset envelope via autocorrelation over 60..200 BPM.
+pub fn estimate_bpm(samples: &[f32], sample_rate: u32) -> Option<f32> {
+    if samples.len() < 1024 || sample_rate == 0 {
+        return None;
+    }
+    let frame = ((sample_rate as usize) / 100).max(1); // 10 ms
+    let frames: Vec<f32> = samples
+        .chunks(frame)
+        .map(|chunk| {
+            let rms = (chunk.iter().map(|s| s * s).sum::<f32>() / chunk.len() as f32).sqrt();
+            rms
+        })
+        .collect();
+    if frames.len() < 100 {
+        return None;
+    }
+    let peak = frames.iter().copied().fold(0.0f32, f32::max);
+    if peak < 1e-4 {
+        return None;
+    }
+    let onset: Vec<f32> = frames.windows(2).map(|w| (w[1] - w[0]).max(0.0)).collect();
+    let onset_energy: f32 = onset.iter().map(|v| v * v).sum();
+    if onset_energy <= 1e-9 {
+        return None;
+    }
+    // Lags 30..=100 frames correspond to 200..60 BPM.
+    let mut best_lag = 0usize;
+    let mut best_score = 0.0f32;
+    for lag in 30..=100 {
+        if lag >= onset.len() {
+            break;
+        }
+        let mut score = 0.0f32;
+        let mut count = 0usize;
+        for i in 0..onset.len() - lag {
+            score += onset[i] * onset[i + lag];
+            count += 1;
+        }
+        if count == 0 {
+            continue;
+        }
+        let normalized = score / count as f32;
+        if normalized > best_score {
+            best_score = normalized;
+            best_lag = lag;
+        }
+    }
+    if best_lag == 0 || best_score <= 0.0 {
+        return None;
+    }
+    let confidence = best_score / (onset_energy / onset.len() as f32).max(1e-9);
+    if confidence < 0.05 {
+        return None;
+    }
+    let bpm = 6000.0 / best_lag as f32;
+    if (40.0..=220.0).contains(&bpm) {
+        Some((bpm * 10.0).round() / 10.0)
+    } else {
+        None
+    }
+}
+
+/// Analyzes mono PCM samples and returns BPM, Camelot key and normalized energy (`0..1`).
+pub fn analyze_samples(samples: &[f32], sample_rate: u32) -> TrackFeatures {
+    let energy = if samples.is_empty() {
+        0.0
+    } else {
+        let rms = (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt();
+        (rms * 2.0).clamp(0.0, 1.0)
+    };
+    TrackFeatures {
+        bpm: estimate_bpm(samples, sample_rate),
+        camelot: estimate_camelot(samples, sample_rate),
+        energy: Some((energy * 1000.0).round() / 1000.0),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -805,5 +983,43 @@ mod tests {
         assert_eq!(time_bucket_for_hour(14), "day");
         assert_eq!(time_bucket_for_hour(20), "evening");
         assert_eq!(time_bucket_for_hour(2), "night");
+    }
+
+    #[test]
+    fn analyze_samples_detects_bpm_key_and_energy() {
+        let rate = 22_050u32;
+        let mut clicks = vec![0.0f32; rate as usize * 4];
+        // 120 BPM click track: 30 ms 1 kHz bursts every 0.5 s.
+        for beat in 0..8 {
+            let start = (beat as f32 * 0.5 * rate as f32) as usize;
+            for i in 0..(rate as usize * 30 / 1000) {
+                if start + i < clicks.len() {
+                    let t = i as f32 / rate as f32;
+                    clicks[start + i] = (2.0 * std::f32::consts::PI * 1000.0 * t).sin() * 0.8;
+                }
+            }
+        }
+        let bpm = estimate_bpm(&clicks, rate).expect("bpm detected");
+        assert!((bpm - 120.0).abs() <= 2.0, "bpm={bpm}");
+
+        // C major chord: C4 + E4 + G4.
+        let chord: Vec<f32> = (0..rate as usize * 2)
+            .map(|i| {
+                let t = i as f32 / rate as f32;
+                let two_pi = 2.0 * std::f32::consts::PI;
+                (two_pi * 261.63 * t).sin() * 0.25
+                    + (two_pi * 329.63 * t).sin() * 0.25
+                    + (two_pi * 392.0 * t).sin() * 0.25
+            })
+            .collect();
+        let camelot = estimate_camelot(&chord, rate).expect("key detected");
+        assert_eq!(camelot, "8B");
+        let features = analyze_samples(&chord, rate);
+        assert!(features.energy.unwrap_or(0.0) > 0.1);
+        assert_eq!(features.camelot.as_deref(), Some("8B"));
+        let silence = analyze_samples(&[0.0; 2048], rate);
+        assert_eq!(silence.bpm, None);
+        assert_eq!(silence.camelot, None);
+        assert_eq!(silence.energy, Some(0.0));
     }
 }

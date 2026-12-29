@@ -1,5 +1,9 @@
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import '../../src/rust/api.dart' as rust;
 import '../player/player_controller.dart';
@@ -22,6 +26,12 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
   final _chordsInput = TextEditingController();
   final _importInput = TextEditingController();
   final _deepLinkInput = TextEditingController();
+  final _chapterInput = TextEditingController();
+  final _tagPath = TextEditingController();
+  final _tagTitle = TextEditingController();
+  final _tagArtist = TextEditingController();
+  final _tagAlbum = TextEditingController();
+  final _tagCover = TextEditingController();
 
   @override
   void dispose() {
@@ -34,6 +44,12 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
     _chordsInput.dispose();
     _importInput.dispose();
     _deepLinkInput.dispose();
+    _chapterInput.dispose();
+    _tagPath.dispose();
+    _tagTitle.dispose();
+    _tagArtist.dispose();
+    _tagAlbum.dispose();
+    _tagCover.dispose();
     super.dispose();
   }
 
@@ -419,6 +435,245 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                     ),
                   ],
                 ),
+              ],
+            ),
+          ),
+          _Card(
+            title: 'Главы трека (track_chapters)',
+            subtitle: 'Строки вида «00:00 Intro» / «1:02:15 Solo» сохраняются для текущего трека и используются для навигации.',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(
+                  key: const ValueKey('tools-chapters-input'),
+                  controller: _chapterInput,
+                  maxLines: 4,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    hintText: '00:00 Intro\n03:20 Verse\n04:45 Chorus',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    FilledButton(
+                      key: const ValueKey('tools-chapters-save'),
+                      onPressed: () {
+                        final track = player.current?.track;
+                        if (track == null) return;
+                        controller.saveChapters(track.id, _chapterInput.text);
+                      },
+                      child: const Text('Сохранить главы'),
+                    ),
+                    OutlinedButton(
+                      key: const ValueKey('tools-chapters-load'),
+                      onPressed: () {
+                        final track = player.current?.track;
+                        if (track == null) return;
+                        controller.loadChapters(track.id);
+                      },
+                      child: Text('Загрузить (${state.chapters.length})'),
+                    ),
+                  ],
+                ),
+                if (state.chapters.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        for (final c in state.chapters.take(8))
+                          Text(
+                            '${(c.startMs / 1000).floor() ~/ 60}:${((c.startMs / 1000).floor() % 60).toString().padLeft(2, '0')} · ${c.title}',
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          _Card(
+            title: 'Редактор тегов и обложек (lofty)',
+            subtitle: 'Чтение и запись тегов/обложки существующего файла на месте. Cover — JPEG/PNG.',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('tools-tag-path'),
+                        controller: _tagPath,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          labelText: 'Путь к аудиофайлу',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton(
+                      key: const ValueKey('tools-tag-pick'),
+                      onPressed: () async {
+                        final result = await FilePicker.pickFile(
+                          type: FileType.audio,
+                        );
+                        final path = result?.path;
+                        if (path != null) _tagPath.text = path;
+                      },
+                      child: const Text('Выбрать'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    FilledButton(
+                      key: const ValueKey('tools-tag-load'),
+                      onPressed: state.busy
+                          ? null
+                          : () async {
+                              final path = _tagPath.text.trim();
+                              if (path.isEmpty) return;
+                              await controller.loadTags(path);
+                              final snap = ref
+                                  .read(toolsControllerProvider)
+                                  .tagSnapshot;
+                              if (snap == null) return;
+                              _tagTitle.text = snap['title']?.toString() ?? '';
+                              _tagArtist.text =
+                                  snap['artist']?.toString() ?? '';
+                              _tagAlbum.text = snap['album']?.toString() ?? '';
+                            },
+                      child: const Text('Прочитать теги'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('tools-tag-title'),
+                        controller: _tagTitle,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          labelText: 'Название',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('tools-tag-artist'),
+                        controller: _tagArtist,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          labelText: 'Исполнитель',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('tools-tag-album'),
+                        controller: _tagAlbum,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          labelText: 'Альбом',
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: TextField(
+                        key: const ValueKey('tools-tag-cover'),
+                        controller: _tagCover,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          labelText: 'Путь к обложке (JPEG/PNG)',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    FilledButton.icon(
+                      key: const ValueKey('tools-tag-save'),
+                      onPressed: state.busy
+                          ? null
+                          : () async {
+                              final path = _tagPath.text.trim();
+                              if (path.isEmpty) return;
+                              final current = ref.read(toolsControllerProvider);
+                              if (current.tagPath != path ||
+                                  current.tagSnapshot == null) {
+                                // Never inherit year/track/ISRC from a different file.
+                                await controller.loadTags(path);
+                                return;
+                              }
+                              final orig =
+                                  current.tagSnapshot ??
+                                  const <String, dynamic>{};
+                              final tags = <String, dynamic>{
+                                'title': _tagTitle.text.trim(),
+                                'artist': _tagArtist.text.trim(),
+                                'album': _tagAlbum.text.trim(),
+                                if (orig['year'] != null) 'year': orig['year'],
+                                if (orig['track_number'] != null)
+                                  'track_number': orig['track_number'],
+                                if (orig['isrc'] != null) 'isrc': orig['isrc'],
+                              };
+                              await controller.saveTags(
+                                path,
+                                tags,
+                                coverPath: _tagCover.text.trim().isEmpty
+                                    ? null
+                                    : _tagCover.text.trim(),
+                              );
+                            },
+                      icon: const Icon(Icons.save_rounded, size: 18),
+                      label: const Text('Записать теги'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('tools-open-qr'),
+                      onPressed: () => context.push('/qr'),
+                      icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                      label: const Text('QR-перенос'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('tools-open-clips'),
+                      onPressed: () => context.push('/clips'),
+                      icon: const Icon(Icons.movie_rounded, size: 18),
+                      label: const Text('Клипы и PiP'),
+                    ),
+                  ],
+                ),
+                if (state.tagSnapshot != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: SelectableText(
+                      const JsonEncoder.withIndent('  ')
+                          .convert(state.tagSnapshot),
+                      key: const ValueKey('tools-tag-snapshot'),
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 10.5,
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),

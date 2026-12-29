@@ -203,8 +203,25 @@ class _WavePageState extends ConsumerState<WavePage> {
                       icon: const Icon(Icons.shuffle_rounded),
                       label: const Text('Harmonic automix'),
                     ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('wave-analyze'),
+                      onPressed: wave.busy
+                          ? null
+                          : controller.analyzeLocalTracks,
+                      icon: const Icon(Icons.analytics_rounded),
+                      label: const Text('Анализ BPM/тональности'),
+                    ),
                   ],
                 ),
+                if (wave.info != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      wave.info!,
+                      key: const ValueKey('wave-info'),
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                  ),
               ],
             ),
           ),

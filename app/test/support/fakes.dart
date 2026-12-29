@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:audio_service/audio_service.dart' show MediaItem;
 import 'package:omnimusic/audio/audio_engine.dart';
 import 'package:omnimusic/core/core_bridge.dart';
+import 'package:omnimusic/core/platform_services.dart';
 import 'package:omnimusic/core/secret_store.dart';
 import 'package:omnimusic/core/vpn_secret_store.dart';
 import 'package:omnimusic/src/rust/api.dart' as rust;
@@ -1320,6 +1323,102 @@ class FakeCoreBridge extends CoreBridge {
 
   @override
   String endpointsCurrentJson() => '{"schema_version":2}';
+
+  // ---- Sprint 5-7 follow-up test doubles ------------------------------------------------
+  @override
+  bool ffmpegAvailable() => true;
+  @override
+  String? ffmpegPath() => r'C:\Tools\ffmpeg.exe';
+
+  final List<String> analyzedPaths = [];
+  @override
+  Future<rust.TrackFeatures> analyzeTrackFile({required String path}) async {
+    analyzedPaths.add(path);
+    return const rust.TrackFeatures(bpm: 128.0, camelot: '8B', energy: 0.75);
+  }
+
+  @override
+  Future<Float32List> spectrumFrame({
+    required String path,
+    required int positionMs,
+    int windowMs = 120,
+    int bands = 32,
+  }) async =>
+      Float32List.fromList(List.generate(bands, (i) => (i + 1) / bands));
+
+  Map<String, dynamic> tagSnapshot = {
+    'title': 'Around The World',
+    'artist': 'Daft Punk',
+    'album': 'Homework',
+    'year': 1997,
+    'track_number': 1,
+  };
+  final List<Map<String, String>> tagWrites = [];
+
+  @override
+  Future<String> tagsReadJson({required String path}) async =>
+      jsonEncode({'path': path, ...tagSnapshot});
+
+  @override
+  Future<String> tagsWriteJson({
+    required String path,
+    required String tagsJson,
+    String? coverPath,
+  }) async {
+    final decoded = (jsonDecode(tagsJson) as Map).cast<String, dynamic>();
+    tagWrites.add({'path': path, 'tags': tagsJson, 'cover': coverPath ?? ''});
+    tagSnapshot = {...tagSnapshot, ...decoded};
+    return jsonEncode({'path': path, ...tagSnapshot});
+  }
+
+  int qrEncodes = 0;
+  String qrDecodeResult = 'omnimusic://pair?addr=192.168.1.5&port=8765';
+  String? lastQrDecodedPayload;
+
+  @override
+  String qrEncodeJson({required String text}) {
+    qrEncodes++;
+    // Deterministic fake matrix (size 21) for widget tests.
+    final modules = List<int>.generate(21 * 21, (i) => i % 3 == 0 ? 1 : 0);
+    return jsonEncode({'size': 21, 'modules': modules});
+  }
+
+  @override
+  String qrDecodeGray({
+    required Uint8List gray,
+    required int width,
+    required int height,
+  }) {
+    lastQrDecodedPayload = '${width}x$height:${gray.length}';
+    return qrDecodeResult;
+  }
+
+  List<String> discoveredHosts = ['192.168.1.10'];
+  @override
+  Future<List<String>> lanDiscoverHosts({
+    int timeoutMs = 1500,
+    int port = 8765,
+  }) async => discoveredHosts;
+
+  String fpcalcResult = '{"fingerprint":"AQADtest","duration":215}';
+  String acoustidResult =
+      '[{"recording_id":"rec-1","title":"Around The World","artists":["Daft Punk"],"score":0.92,"release":"Homework"}]';
+  int acoustidCalls = 0;
+
+  @override
+  Future<String> radioFpcalcJson({required String path}) async => fpcalcResult;
+
+  @override
+  Future<String> acoustidLookupJson({
+    required String fingerprint,
+    required int durationS,
+    required String clientKey,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async {
+    acoustidCalls++;
+    return acoustidResult;
+  }
 }
 
 class FakeSecretStore implements SecretStore {
@@ -1374,17 +1473,63 @@ class FakeVpnSecretStore implements VpnSecretStore {
 class FakeAudioEngine implements AudioEngine {
   final StreamController<AudioSnapshot> _controller =
       StreamController<AudioSnapshot>.broadcast();
+  final StreamController<AudioInterruption> _interruptions =
+      StreamController<AudioInterruption>.broadcast();
   final List<PlaybackRequest> requests = [];
   AudioSnapshot _snapshot = const AudioSnapshot();
   double volume = 1.0;
+  double duckFactor = 1.0;
   Future<void> Function()? onNext;
   Future<void> Function()? onPrevious;
+  Future<List<MediaItem>> Function(
+    String parentMediaId,
+    int page,
+    int pageSize,
+  )?
+  browseCallback;
+  Future<void> Function(MediaItem item)? onPlayMediaItem;
+  Future<void> Function(String mediaId)? onPlayFromMediaId;
+  Future<void> Function(String query)? onSearch;
+  Future<void> Function(String action)? onCustomAction;
 
   @override
   AudioSnapshot get snapshot => _snapshot;
 
   @override
   Stream<AudioSnapshot> get snapshots => _controller.stream;
+
+  @override
+  Stream<AudioInterruption> get interruptions => _interruptions.stream;
+
+  void emitInterruption(AudioInterruption event) {
+    if (!_interruptions.isClosed) _interruptions.add(event);
+  }
+
+  @override
+  Future<void> setDuckFactor(double factor) async => duckFactor = factor;
+
+  @override
+  void setBrowseCallback(
+    Future<List<MediaItem>> Function(
+      String parentMediaId,
+      int page,
+      int pageSize,
+    )?
+    callback,
+  ) => browseCallback = callback;
+
+  @override
+  void setMediaItemCallbacks({
+    Future<void> Function(MediaItem item)? onPlayMediaItem,
+    Future<void> Function(String mediaId)? onPlayFromMediaId,
+    Future<void> Function(String query)? onSearch,
+    Future<void> Function(String action)? onCustomAction,
+  }) {
+    this.onPlayMediaItem = onPlayMediaItem;
+    this.onPlayFromMediaId = onPlayFromMediaId;
+    this.onSearch = onSearch;
+    this.onCustomAction = onCustomAction;
+  }
 
   void _emit(AudioSnapshot next) {
     _snapshot = next;
@@ -1451,5 +1596,107 @@ class FakeAudioEngine implements AudioEngine {
   @override
   Future<void> dispose() async {
     await _controller.close();
+    await _interruptions.close();
+  }
+}
+
+/// In-memory platform glue for widget/controller tests (widgets, alarms, PiP, sensors, HUD).
+class FakePlatformServices implements PlatformServices {
+  final List<Map<String, dynamic>> widgetUpdates = [];
+  final List<List<AppShortcutEntry>> shortcutSets = [];
+  final Map<String, Map<String, dynamic>> scheduledAlarms = {};
+  final List<String> cancelledAlarms = [];
+  int pipCalls = 0;
+  bool carMode = false;
+  bool? volumeKeysEnabled;
+  bool hudEnabled = false;
+  final Map<String, String> artworkCache = {};
+  String? initialLink;
+  final StreamController<bool> proximityController =
+      StreamController<bool>.broadcast();
+  final StreamController<void> shakeController =
+      StreamController<void>.broadcast();
+  final StreamController<String> deepLinkController =
+      StreamController<String>.broadcast();
+
+  @override
+  Future<void> updateWidget({
+    required String title,
+    required String artist,
+    required bool playing,
+    String? coverUrl,
+  }) async {
+    widgetUpdates.add({
+      'title': title,
+      'artist': artist,
+      'playing': playing,
+      'coverUrl': coverUrl,
+    });
+  }
+
+  @override
+  Future<void> setDynamicShortcuts(List<AppShortcutEntry> shortcuts) async =>
+      shortcutSets.add(shortcuts);
+
+  @override
+  Future<void> scheduleAlarm({
+    required String id,
+    required String label,
+    required int hour,
+    required int minute,
+    int daysMask = 127,
+    String? payload,
+  }) async {
+    scheduledAlarms[id] = {
+      'label': label,
+      'hour': hour,
+      'minute': minute,
+      'daysMask': daysMask,
+      'payload': payload,
+    };
+  }
+
+  @override
+  Future<void> cancelAlarm(String id) async => cancelledAlarms.add(id);
+
+  @override
+  Future<void> enterPictureInPicture() async => pipCalls++;
+
+  @override
+  Future<bool> isCarMode() async => carMode;
+
+  @override
+  Future<void> setVolumeKeyControls(bool enabled) async =>
+      volumeKeysEnabled = enabled;
+
+  @override
+  Stream<bool> get proximityNear => proximityController.stream;
+
+  @override
+  Stream<void> get shakeEvents => shakeController.stream;
+
+  @override
+  Stream<String> get deepLinks => deepLinkController.stream;
+
+  @override
+  Future<String?> initialDeepLink() async => initialLink;
+
+  @override
+  Future<void> setDesktopHud({required bool enabled}) async =>
+      hudEnabled = enabled;
+
+  @override
+  Future<String?> cacheArtwork({
+    required Uint8List bytes,
+    required String id,
+  }) async {
+    artworkCache[id] = '${bytes.length}';
+    return 'content://dev.thodstein.omnimusic.artwork/$id';
+  }
+
+  Future<void> dispose() async {
+    await proximityController.close();
+    await shakeController.close();
+    await deepLinkController.close();
   }
 }

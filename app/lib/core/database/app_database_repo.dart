@@ -1,4 +1,4 @@
-// Repository helpers for the shared SQLite schema (migrations 0001 + 0002).
+// Repository helpers for the shared SQLite schema (migrations 0001 + 0002 + 0003).
 // All SQL is parameterized; stream URLs are never stored for tracks (radio stations excepted).
 import 'dart:convert';
 
@@ -113,6 +113,72 @@ class DbDspProfile {
   final bool drcEnabled;
   final int crossfadeMs;
   final bool bitPerfect;
+}
+
+class DbClip {
+  const DbClip({
+    required this.id,
+    required this.trackId,
+    required this.title,
+    required this.sourcePath,
+    required this.videoUrl,
+    required this.startMs,
+    required this.endMs,
+    required this.coverUrl,
+    required this.createdAtMs,
+  });
+  final String id;
+  final String? trackId;
+  final String title;
+  final String? sourcePath;
+  final String? videoUrl;
+  final int startMs;
+  final int? endMs;
+  final String? coverUrl;
+  final int createdAtMs;
+}
+
+class DbChapter {
+  const DbChapter({
+    required this.id,
+    required this.trackId,
+    required this.title,
+    required this.startMs,
+    required this.endMs,
+  });
+  final int id;
+  final String trackId;
+  final String title;
+  final int startMs;
+  final int? endMs;
+}
+
+class DbEqPreset {
+  const DbEqPreset({
+    required this.id,
+    required this.name,
+    required this.bandsJson,
+    required this.outputDeviceId,
+  });
+  final String id;
+  final String name;
+  final String bandsJson;
+  final String? outputDeviceId;
+}
+
+class DbNowPlaying {
+  const DbNowPlaying({
+    required this.title,
+    required this.artist,
+    required this.source,
+    required this.recognizedAtMs,
+    required this.metadataJson,
+  });
+  final String title;
+  final String? artist;
+  final String source;
+  final int recognizedAtMs;
+  final String metadataJson;
 }
 
 class DbChord {
@@ -1053,6 +1119,199 @@ extension AppDatabaseRepo on AppDatabase {
         ),
     };
   }
+
+  // ---- Sprint 5-7 extensions (clips, chapters, EQ presets, autoEQ cache, now-playing) ------
+  Future<String> saveClip({
+    String? id,
+    String? trackId,
+    required String title,
+    String? sourcePath,
+    String? videoUrl,
+    int startMs = 0,
+    int? endMs,
+    String? coverUrl,
+  }) async {
+    final clipId = id ?? _uuid.v4();
+    final now = _now();
+    await customStatement(
+      'INSERT INTO clips(id, track_id, title, source_path, video_url, start_ms, end_ms, cover_url, '
+      'created_at_ms, updated_at_ms) VALUES (?,?,?,?,?,?,?,?,?,?) '
+      'ON CONFLICT(id) DO UPDATE SET title=excluded.title, source_path=excluded.source_path, '
+      'video_url=excluded.video_url, start_ms=excluded.start_ms, end_ms=excluded.end_ms, '
+      'cover_url=excluded.cover_url, updated_at_ms=excluded.updated_at_ms',
+      [
+        clipId,
+        trackId,
+        title,
+        sourcePath,
+        videoUrl,
+        startMs,
+        endMs,
+        coverUrl,
+        now,
+        now,
+      ],
+    );
+    return clipId;
+  }
+
+  Future<List<DbClip>> clips() async {
+    final rows = await selectRows(
+      'SELECT * FROM clips ORDER BY created_at_ms DESC',
+    );
+    return rows
+        .map(
+          (r) => DbClip(
+            id: r.read<String>('id'),
+            trackId: r.readNullable<String>('track_id'),
+            title: r.read<String>('title'),
+            sourcePath: r.readNullable<String>('source_path'),
+            videoUrl: r.readNullable<String>('video_url'),
+            startMs: r.read<int>('start_ms'),
+            endMs: r.readNullable<int>('end_ms'),
+            coverUrl: r.readNullable<String>('cover_url'),
+            createdAtMs: r.read<int>('created_at_ms'),
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> deleteClip(String id) =>
+      customStatement('DELETE FROM clips WHERE id = ?', [id]);
+
+  Future<void> saveChapter({
+    required String trackId,
+    required String title,
+    required int startMs,
+    int? endMs,
+  }) => customStatement(
+    'INSERT INTO track_chapters(track_id, title, start_ms, end_ms) VALUES (?,?,?,?)',
+    [trackId, title, startMs, endMs],
+  );
+
+  Future<void> replaceChapters(
+    String trackId,
+    List<({String title, int startMs, int? endMs})> chapters,
+  ) async {
+    await customStatement('DELETE FROM track_chapters WHERE track_id = ?', [
+      trackId,
+    ]);
+    for (final c in chapters) {
+      await saveChapter(
+        trackId: trackId,
+        title: c.title,
+        startMs: c.startMs,
+        endMs: c.endMs,
+      );
+    }
+  }
+
+  Future<List<DbChapter>> chapters(String trackId) async {
+    final rows = await selectRows(
+      'SELECT * FROM track_chapters WHERE track_id = ? ORDER BY start_ms ASC',
+      [Variable<String>(trackId)],
+    );
+    return rows
+        .map(
+          (r) => DbChapter(
+            id: r.read<int>('id'),
+            trackId: r.read<String>('track_id'),
+            title: r.read<String>('title'),
+            startMs: r.read<int>('start_ms'),
+            endMs: r.readNullable<int>('end_ms'),
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> saveEqPreset({
+    String? id,
+    required String name,
+    required String bandsJson,
+    String? outputDeviceId,
+  }) async {
+    var presetId = id;
+    if (presetId == null) {
+      final rows = await selectRows(
+        'SELECT id FROM eq_presets WHERE name = ? LIMIT 1',
+        [Variable<String>(name)],
+      );
+      presetId = rows.isEmpty ? _uuid.v4() : rows.first.read<String>('id');
+    }
+    await customStatement(
+      'INSERT INTO eq_presets(id, name, bands_json, output_device_id, created_at_ms, updated_at_ms) '
+      'VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET name=excluded.name, '
+      'bands_json=excluded.bands_json, output_device_id=excluded.output_device_id, '
+      'updated_at_ms=excluded.updated_at_ms',
+      [presetId, name, bandsJson, outputDeviceId, _now(), _now()],
+    );
+  }
+
+  Future<List<DbEqPreset>> eqPresets() async {
+    final rows = await selectRows(
+      'SELECT * FROM eq_presets ORDER BY created_at_ms ASC',
+    );
+    return rows
+        .map(
+          (r) => DbEqPreset(
+            id: r.read<String>('id'),
+            name: r.read<String>('name'),
+            bandsJson: r.read<String>('bands_json'),
+            outputDeviceId: r.readNullable<String>('output_device_id'),
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> saveAutoEqCache({
+    required String modelId,
+    required String name,
+    required String source,
+    required String bandsJson,
+  }) => customStatement(
+    'INSERT INTO auto_eq_cache(model_id, name, source, bands_json, updated_at_ms) VALUES (?,?,?,?,?) '
+    'ON CONFLICT(model_id) DO UPDATE SET name=excluded.name, source=excluded.source, '
+    'bands_json=excluded.bands_json, updated_at_ms=excluded.updated_at_ms',
+    [modelId, name, source, bandsJson, _now()],
+  );
+
+  Future<String?> autoEqCache(String modelId) async {
+    final rows = await selectRows(
+      'SELECT bands_json FROM auto_eq_cache WHERE model_id = ? LIMIT 1',
+      [Variable<String>(modelId)],
+    );
+    return rows.isEmpty ? null : rows.first.read<String>('bands_json');
+  }
+
+  Future<List<DbNowPlaying>> nowPlayingEntries({int limit = 100}) async {
+    final rows = await selectRows(
+      'SELECT title, artist, source, recognized_at_ms, metadata_json FROM now_playing_log '
+      'ORDER BY recognized_at_ms DESC LIMIT ?',
+      [Variable<int>(limit)],
+    );
+    return rows
+        .map(
+          (r) => DbNowPlaying(
+            title: r.read<String>('title'),
+            artist: r.readNullable<String>('artist'),
+            source: r.read<String>('source'),
+            recognizedAtMs: r.read<int>('recognized_at_ms'),
+            metadataJson: r.read<String>('metadata_json'),
+          ),
+        )
+        .toList();
+  }
+
+  Future<void> saveTrackSearchCache({
+    required String trackKey,
+    required String title,
+    required String artist,
+  }) => customStatement(
+    'INSERT INTO track_search_cache(track_key, title, artist, updated_at_ms) VALUES (?,?,?,?) '
+    'ON CONFLICT(track_key) DO UPDATE SET title=excluded.title, artist=excluded.artist, '
+    'updated_at_ms=excluded.updated_at_ms',
+    [trackKey, title, artist, _now()],
+  );
 
   // ---- offline queue -----------------------------------------------------------------------
   Future<List<Map<String, Object?>>> pendingOfflineActions({

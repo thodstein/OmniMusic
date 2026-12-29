@@ -95,6 +95,8 @@ Base URL: `http://<host>:<port>`
   `413` with a JSON error.
 - Request handling has a **30 second** timeout; a timed-out request receives `408` with a JSON
   error.
+- `/api/register` and `/api/login` are rate limited per client IP and (for login) per username;
+  see `docs/SYNC_SERVER_DEPLOY.md` for limits and `429`/`Retry-After` behavior.
 - Authenticated endpoints require `Authorization: Bearer <token>`.
 - `204 No Content` responses have an empty body.
 
@@ -237,6 +239,7 @@ All error responses are `{"error":"<message>"}`:
 | `409`  | Duplicate username on registration, or stale snapshot on `PUT` |
 | `413`  | Request body exceeds 20 MiB                                    |
 | `415`  | JSON endpoint called without `Content-Type: application/json`  |
+| `429`  | Rate limit exceeded (JSON error + `Retry-After` header)        |
 | `500`  | Internal error (details are logged server-side, not returned)  |
 
 ### Example session with curl

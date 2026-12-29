@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OmniMusic</string>
+    <string name="shortcut_wave_short">Волна</string>
+    <string name="shortcut_wave_long">Моя волна</string>
+    <string name="shortcut_radio_short">Радио</string>
+    <string name="shortcut_radio_long">Интернет-радио</string>
+    <string name="shortcut_sync_short">Синхрон</string>
+    <string name="shortcut_sync_long">Синхронизация и LAN</string>
+</resources>

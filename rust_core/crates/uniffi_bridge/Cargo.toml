@@ -21,7 +21,10 @@ lyrics = { path = "../lyrics" }
 meta_aggregator = { path = "../meta_aggregator" }
 network = { path = "../network" }
 plugin_traits = { path = "../plugin_traits" }
+qrcode.workspace = true
 radio_engine = { path = "../radio_engine" }
+reqwest.workspace = true
+rqrr.workspace = true
 resolver = { path = "../resolver" }
 serde_json.workspace = true
 sources = { path = "../sources" }

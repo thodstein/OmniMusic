@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:shortcutId="wave"
+        android:shortcutLongLabel="@string/shortcut_wave_long"
+        android:shortcutShortLabel="@string/shortcut_wave_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="omnimusic://wave"
+            android:targetClass="dev.thodstein.omnimusic.MainActivity"
+            android:targetPackage="dev.thodstein.omnimusic" />
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:shortcutId="radio"
+        android:shortcutLongLabel="@string/shortcut_radio_long"
+        android:shortcutShortLabel="@string/shortcut_radio_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="omnimusic://radio"
+            android:targetClass="dev.thodstein.omnimusic.MainActivity"
+            android:targetPackage="dev.thodstein.omnimusic" />
+    </shortcut>
+    <shortcut
+        android:enabled="true"
+        android:shortcutId="sync"
+        android:shortcutLongLabel="@string/shortcut_sync_long"
+        android:shortcutShortLabel="@string/shortcut_sync_short">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="omnimusic://sync"
+            android:targetClass="dev.thodstein.omnimusic.MainActivity"
+            android:targetPackage="dev.thodstein.omnimusic" />
+    </shortcut>
+</shortcuts>

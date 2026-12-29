@@ -185,6 +185,7 @@ class DspState {
     this.loading = false,
     this.applied = false,
     this.error,
+    this.info,
   });
 
   final rust.DspConfig config;
@@ -195,6 +196,7 @@ class DspState {
   final bool loading;
   final bool applied;
   final String? error;
+  final String? info;
 
   DspState copyWith({
     rust.DspConfig? config,
@@ -205,6 +207,7 @@ class DspState {
     bool? loading,
     bool? applied,
     String? error,
+    String? info,
   }) => DspState(
     config: config ?? this.config,
     filter: filter ?? this.filter,
@@ -214,6 +217,7 @@ class DspState {
     loading: loading ?? this.loading,
     applied: applied ?? this.applied,
     error: error,
+    info: info ?? this.info,
   );
 }
 
@@ -309,13 +313,58 @@ class DspController extends Notifier<DspState> {
 
   Future<void> selectAutoEq(rust.AutoEqModel model) async {
     state = state.copyWith(loading: true, error: null);
+    final db = ref.read(appDatabaseProvider);
     try {
-      final (mode, proxyPort) = _route();
-      final profile = await _bridge.autoeqFetchProfile(
-        modelId: model.modelId,
-        mode: mode,
-        socksPort: proxyPort,
-      );
+      rust.AutoEqProfile profile;
+      try {
+        final (mode, proxyPort) = _route();
+        profile = await _bridge.autoeqFetchProfile(
+          modelId: model.modelId,
+          mode: mode,
+          socksPort: proxyPort,
+        );
+        await db.saveAutoEqCache(
+          modelId: model.modelId,
+          name: model.name,
+          source: model.source,
+          bandsJson: jsonEncode({
+            'preampDb': profile.preampDb,
+            'raw': profile.raw,
+            'bands': [
+              for (final b in profile.bands)
+                {
+                  'freqHz': b.freqHz,
+                  'gainDb': b.gainDb,
+                  'q': b.q,
+                  'kind': b.kind,
+                },
+            ],
+          }),
+        );
+      } catch (networkError) {
+        final cached = await db.autoEqCache(model.modelId);
+        if (cached == null) rethrow;
+        final decoded = jsonDecode(cached) as Map<String, dynamic>;
+        final bands = <rust.AutoEqBand>[
+          for (final raw in (decoded['bands'] as List? ?? const []))
+            rust.AutoEqBand(
+              freqHz: ((raw as Map)['freqHz'] as num).toDouble(),
+              gainDb: (raw['gainDb'] as num).toDouble(),
+              q: (raw['q'] as num).toDouble(),
+              kind: raw['kind'] as String,
+            ),
+        ];
+        profile = rust.AutoEqProfile(
+          modelId: model.modelId,
+          preampDb: (decoded['preampDb'] as num?)?.toDouble() ?? 0,
+          bands: bands,
+          raw: decoded['raw'] as String? ?? '',
+        );
+        state = state.copyWith(
+          autoEqModelName: '${model.name} (кэш)',
+          info: 'AutoEQ из кэша (сеть: $networkError)',
+        );
+      }
       final config = state.config.copyDsp(
         autoEqModel: model.modelId,
         autoEqBands: profile.bands,
@@ -324,7 +373,9 @@ class DspController extends Notifier<DspState> {
       _setConfig(config, applied: false);
       state = state.copyWith(
         loading: false,
-        autoEqModelName: model.name,
+        autoEqModelName: state.autoEqModelName?.endsWith('(кэш)') == true
+            ? state.autoEqModelName
+            : model.name,
         autoEqResults: const [],
       );
       await apply();
@@ -333,6 +384,24 @@ class DspController extends Notifier<DspState> {
         loading: false,
         error: 'AutoEQ ${model.name}: $error',
       );
+    }
+  }
+
+  /// Persists the current 10-band EQ curve as a named preset in `eq_presets`.
+  Future<void> saveCurrentPreset(String name) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return;
+    try {
+      await ref
+          .read(appDatabaseProvider)
+          .saveEqPreset(
+            name: trimmed,
+            bandsJson: jsonEncode(state.config.eqBandsDb.toList()),
+            outputDeviceId: state.config.outputDeviceId,
+          );
+      state = state.copyWith(info: 'Пресет сохранён: $trimmed');
+    } catch (error) {
+      state = state.copyWith(error: 'Сохранение пресета: $error');
     }
   }
 

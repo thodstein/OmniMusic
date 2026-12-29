@@ -1,0 +1,2242 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+
+package dev.thodstein.omnimusic.native
+
+import android.net.Uri
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Slider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.session.MediaController
+import dev.thodstein.omnimusic.core.NativeTrack
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.util.Locale
+
+internal const val SECRET_SYNC_SERVER = "sync.serverUrl"
+internal const val SECRET_SYNC_USER = "sync.username"
+internal const val SECRET_SYNC_PASSWORD = "sync.password"
+internal const val SECRET_SYNC_SESSION = "sync.session"
+internal const val SECRET_SUBSONIC_BASE = "subsonic.baseUrl"
+internal const val SECRET_SUBSONIC_USER = "subsonic.username"
+internal const val SECRET_SUBSONIC_PASSWORD = "subsonic.password"
+
+internal suspend fun performCatalogDownload(
+    context: android.content.Context,
+    core: OmniCore,
+    title: String,
+    artists: List<String>,
+    album: String?,
+    durationMs: ULong,
+    youtubeId: String?,
+    format: String,
+): Result<String> {
+    val appContext = context.applicationContext
+    val db = OmniDatabase.get(appContext)
+    val downloadId =
+        withContext(Dispatchers.IO) {
+            db.insertDownload(
+                trackId = youtubeId?.takeIf { it.isNotBlank() }?.let { MediaIds.ytmTrack(it) },
+                title = title,
+                artists = artists,
+                format = format,
+            )
+        }
+    withContext(Dispatchers.IO) { db.updateDownload(downloadId, status = "downloading") }
+    val outputDir =
+        File(appContext.getExternalFilesDir(null) ?: appContext.filesDir, "downloads")
+            .apply { mkdirs() }
+            .absolutePath
+    val result =
+        core.downloadCatalogTrack(
+            title = title,
+            artists = artists,
+            album = album,
+            durationMs = durationMs,
+            youtubeId = youtubeId,
+            outputDirectory = outputDir,
+            format = format,
+        )
+    withContext(Dispatchers.IO) {
+        result.fold(
+            onSuccess = { raw ->
+                val outcome = parseDownloadOutcome(raw)
+                db.updateDownload(
+                    downloadId,
+                    status = "done",
+                    progressBytes = outcome?.bytes ?: 0L,
+                    totalBytes = outcome?.bytes ?: 0L,
+                    outputPath = outcome?.outputPath ?: raw.trim(),
+                )
+            },
+            onFailure = { error ->
+                db.updateDownload(downloadId, status = "failed", error = error.message ?: "download failed")
+            },
+        )
+    }
+    return result
+}
+
+internal fun importedToNativeTrack(track: ImportedTrack): NativeTrack =
+    NativeTrack(
+        id = track.id ?: track.title,
+        title = track.title,
+        artists = track.artists,
+        album = track.album,
+        durationMs = track.durationMs.coerceAtLeast(0L).toULong(),
+        isrc = track.isrc,
+        isExplicit = track.isExplicit,
+        coverUrl = null,
+        localPath = track.localPath,
+        youtubeId = track.youtubeId,
+        cueStartMs = null,
+        cueEndMs = null,
+    )
+
+// ---------------------------------------------------------------------------------------------
+// DSP tab
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+internal fun DspTab(
+    core: OmniCore,
+    onMessage: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var settings by remember { mutableStateOf(EqDefaults.flat()) }
+    var defaultConfig by remember { mutableStateOf("{}") }
+    var filterPreview by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var selectedPreset by remember { mutableStateOf("flat") }
+
+    LaunchedEffect(Unit) {
+        val default = core.dspDefaultConfigJson().getOrNull() ?: "{}"
+        defaultConfig = default
+        val stored = PlaybackService.storedDspConfig(context)
+        settings = EqDefaults.parseConfig(stored ?: default)
+        selectedPreset =
+            EqDefaults.presets
+                .firstOrNull { preset ->
+                    preset.bandsDb.zip(settings.bandsDb).all { (a, b) -> kotlin.math.abs(a - b) < 0.05f }
+                }?.id ?: "custom"
+        loading = false
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(key = "dsp-header") {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("Эквалайзер и усиление", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "10 полос (31 Гц – 16 кГц) через системный AudioEffect на аудиосессии ExoPlayer. " +
+                        "Конфиг хранится в SQLite и объединяется с dsp_default_config_json ядра.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (loading) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                }
+            }
+        }
+        item(key = "dsp-presets") {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                EqDefaults.presets.forEach { preset ->
+                    val active = preset.id == selectedPreset
+                    if (active) {
+                        Button(onClick = {}) { Text(preset.name) }
+                    } else {
+                        OutlinedButton(
+                            onClick = {
+                                selectedPreset = preset.id
+                                settings = settings.copy(bandsDb = preset.bandsDb)
+                            },
+                        ) { Text(preset.name) }
+                    }
+                }
+            }
+        }
+        itemsIndexed(EqDefaults.bandFreqsHz) { index, freq ->
+            val gain = settings.bandsDb.getOrElse(index) { 0f }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val label =
+                    if (freq >= 1000f) {
+                        String.format(Locale.US, "%.0fк", freq / 1000f)
+                    } else {
+                        String.format(Locale.US, "%.0f", freq)
+                    }
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    modifier = Modifier.width(44.dp),
+                )
+                Slider(
+                    value = gain,
+                    onValueChange = { value ->
+                        selectedPreset = "custom"
+                        val bands = settings.bandsDb.toMutableList()
+                        while (bands.size < EqDefaults.BAND_COUNT) bands.add(0f)
+                        bands[index] = value.coerceIn(EqDefaults.MIN_GAIN_DB, EqDefaults.MAX_GAIN_DB)
+                        settings = settings.copy(bandsDb = bands)
+                    },
+                    valueRange = EqDefaults.MIN_GAIN_DB..EqDefaults.MAX_GAIN_DB,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = String.format(Locale.US, "%+.1f дБ", gain),
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.width(64.dp),
+                )
+            }
+        }
+        item(key = "dsp-preamp") {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = String.format(Locale.US, "Предусиление: %+.1f дБ (LoudnessEnhancer)", settings.preampDb),
+                    style = MaterialTheme.typography.labelLarge,
+                )
+                Slider(
+                    value = settings.preampDb,
+                    onValueChange = { value ->
+                        settings = settings.copy(preampDb = value.coerceIn(-12f, 12f))
+                    },
+                    valueRange = -12f..12f,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+        item(key = "dsp-apply") {
+            Button(
+                onClick = {
+                    val fullConfig = EqDefaults.mergeIntoDspConfig(defaultConfig, settings)
+                    if (!EqDefaults.isActive(settings)) {
+                        PlaybackService.applyDspConfig(context, fullConfig)
+                        filterPreview = null
+                        onMessage("Эквалайзер выключен (Flat)")
+                    } else {
+                        scope.launch {
+                            val preview = core.buildDspFilter(fullConfig).getOrNull()
+                            PlaybackService.applyDspConfig(context, fullConfig)
+                            filterPreview = preview
+                            onMessage("DSP применён")
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Применить к воспроизведению") }
+        }
+        if (filterPreview != null) {
+            item(key = "dsp-filter-preview") {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("MPV-фильтр ядра:", style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        text = filterPreview!!.ifBlank { "(пусто — flat)" },
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Downloads / storage / audit / ringtone tab
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+internal fun DownloadsTab(
+    core: OmniCore,
+    onMessage: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val db = remember { OmniDatabase.get(context) }
+
+    var title by rememberSaveable { mutableStateOf("") }
+    var artists by rememberSaveable { mutableStateOf("") }
+    var album by rememberSaveable { mutableStateOf("") }
+    var durationText by rememberSaveable { mutableStateOf("") }
+    var format by rememberSaveable { mutableStateOf("auto") }
+    var downloading by remember { mutableStateOf(false) }
+    var downloads by remember { mutableStateOf<List<DownloadRecord>>(emptyList()) }
+
+    var storageReport by remember { mutableStateOf<StorageReportData?>(null) }
+    var storageBusy by remember { mutableStateOf(false) }
+    var lastPruned by remember { mutableStateOf<Int?>(null) }
+
+    var flacPath by rememberSaveable { mutableStateOf("") }
+    var flacOutDir by rememberSaveable { mutableStateOf("") }
+    var compressResult by remember { mutableStateOf<String?>(null) }
+
+    var audit by remember { mutableStateOf<AuditReportData?>(null) }
+    var auditError by remember { mutableStateOf<String?>(null) }
+
+    var ringtoneSource by rememberSaveable { mutableStateOf("") }
+    var ringtoneOut by rememberSaveable { mutableStateOf("") }
+    var ringtoneStart by rememberSaveable { mutableStateOf("0") }
+    var ringtoneEnd by rememberSaveable { mutableStateOf("30000") }
+    var ringtoneFadeIn by rememberSaveable { mutableStateOf("500") }
+    var ringtoneFadeOut by rememberSaveable { mutableStateOf("1000") }
+    var ringtonePeaks by remember { mutableStateOf<List<Float>>(emptyList()) }
+    var ringtoneBytes by remember { mutableStateOf<Long?>(null) }
+
+    fun refreshDownloads() {
+        downloads = runCatching { db.listDownloads(100) }.getOrDefault(emptyList())
+    }
+
+    fun scanStorage() {
+        if (storageBusy) return
+        storageBusy = true
+        val root = File(context.filesDir, "storage").apply { mkdirs() }.absolutePath
+        scope.launch {
+            core.storageScan(root, 2uL * 1024uL * 1024uL * 1024uL).fold(
+                onSuccess = { storageReport = parseStorageReport(it) },
+                onFailure = { onMessage(it.message ?: "storage scan failed") },
+            )
+            storageBusy = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        refreshDownloads()
+        scanStorage()
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(key = "downloads-form") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Загрузки", style = MaterialTheme.typography.titleMedium)
+                OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Название") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = artists,
+                    onValueChange = { artists = it },
+                    label = { Text("Исполнители (через запятую)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = album,
+                    onValueChange = { album = it },
+                    label = { Text("Альбом (необязательно)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = durationText,
+                    onValueChange = { durationText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Длительность, сек (необязательно)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    listOf("auto", "flac", "opus", "mp3").forEach { option ->
+                        if (format == option) {
+                            Button(onClick = {}) { Text(option) }
+                        } else {
+                            OutlinedButton(onClick = { format = option }) { Text(option) }
+                        }
+                    }
+                }
+                Button(
+                    onClick = {
+                        val cleanTitle = title.trim()
+                        if (cleanTitle.isEmpty() || downloading) return@Button
+                        downloading = true
+                        val artistList = artists.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                        val durationMs = (durationText.toLongOrNull() ?: 0L).coerceAtLeast(0L) * 1000L
+                        scope.launch {
+                            performCatalogDownload(
+                                context = context,
+                                core = core,
+                                title = cleanTitle,
+                                artists = artistList,
+                                album = album.trim().takeIf { it.isNotEmpty() },
+                                durationMs = durationMs.toULong(),
+                                youtubeId = null,
+                                format = format,
+                            ).fold(
+                                onSuccess = { raw ->
+                                    val outcome = parseDownloadOutcome(raw)
+                                    onMessage("Скачано: ${outcome?.outputPath ?: raw}")
+                                },
+                                onFailure = { onMessage(it.message ?: "download failed") },
+                            )
+                            refreshDownloads()
+                            downloading = false
+                        }
+                    },
+                    enabled = !downloading && title.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (downloading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(if (downloading) "Загрузка…" else "Скачать")
+                }
+            }
+        }
+        item(key = "downloads-list-header") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Очередь / история (${downloads.size})", style = MaterialTheme.typography.titleSmall)
+                Spacer(Modifier.width(8.dp))
+                TextButton(onClick = { refreshDownloads() }) { Text("Обновить") }
+            }
+        }
+        if (downloads.isEmpty()) {
+            item(key = "downloads-empty") {
+                Text(
+                    "Записей о загрузках пока нет",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        items(downloads, key = { it.id }) { record ->
+            Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(record.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "${record.artists.joinToString(", ")} · ${record.format} · ${record.status}" +
+                                (record.outputPath?.let { " · $it" } ?: ""),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        record.error?.takeIf { it.isNotBlank() }?.let {
+                            Text(
+                                it,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                    }
+                    TextButton(
+                        onClick = {
+                            db.deleteDownload(record.id)
+                            refreshDownloads()
+                        },
+                    ) { Text("Удалить") }
+                }
+            }
+        }
+        item(key = "storage-tools") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                HorizontalDivider()
+                Text("Хранилище и обслуживание", style = MaterialTheme.typography.titleMedium)
+                val report = storageReport
+                if (report != null) {
+                    Text(
+                        "Кэш ${formatBytes(report.cacheBytes)} · Загрузки ${formatBytes(report.downloadsBytes)} · " +
+                            "Записи ${formatBytes(
+                                report.recordingsBytes,
+                            )} · Обложки ${formatBytes(report.coversBytes)} · " +
+                            "БД ${formatBytes(report.dbBytes)} · файлов ${report.entryCount}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+                lastPruned?.let { count ->
+                    Text("LRU-очистка удалила файлов: $count", style = MaterialTheme.typography.bodySmall)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { scanStorage() },
+                        enabled = !storageBusy,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Сканировать") }
+                    OutlinedButton(
+                        onClick = {
+                            val root = File(context.filesDir, "storage").apply { mkdirs() }.absolutePath
+                            scope.launch {
+                                core.storagePruneLru(root, 2uL * 1024uL * 1024uL * 1024uL).fold(
+                                    onSuccess = { removed ->
+                                        lastPruned = removed.size
+                                        onMessage("Удалено файлов: ${removed.size}")
+                                    },
+                                    onFailure = { onMessage(it.message ?: "prune failed") },
+                                )
+                                scanStorage()
+                            }
+                        },
+                        enabled = !storageBusy,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Очистить LRU") }
+                }
+            }
+        }
+        item(key = "compress-flac") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("FLAC → Opus", style = MaterialTheme.typography.titleSmall)
+                OutlinedTextField(
+                    value = flacPath,
+                    onValueChange = { flacPath = it },
+                    label = { Text("Путь к FLAC") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = flacOutDir,
+                    onValueChange = { flacOutDir = it },
+                    label = { Text("Папка результата") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedButton(
+                    onClick = {
+                        if (flacPath.isBlank() || flacOutDir.isBlank()) return@OutlinedButton
+                        scope.launch {
+                            core.storageCompressFlac(flacPath.trim(), flacOutDir.trim()).fold(
+                                onSuccess = {
+                                    compressResult = it
+                                    onMessage("FLAC → Opus: $it")
+                                },
+                                onFailure = { onMessage(it.message ?: "compress failed") },
+                            )
+                        }
+                    },
+                    enabled = flacPath.isNotBlank() && flacOutDir.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Сжать FLAC в Opus") }
+                compressResult?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+        item(key = "library-audit") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Аудит библиотеки", style = MaterialTheme.typography.titleSmall)
+                OutlinedButton(
+                    onClick = {
+                        val scanned = LibraryStore.localTracks()
+                        val tracks =
+                            scanned.map { track ->
+                                ImportedTrack(
+                                    id = track.id,
+                                    title = track.title,
+                                    artists = track.artists,
+                                    album = track.album,
+                                    durationMs = track.durationMs.toLong(),
+                                    isrc = track.isrc,
+                                    youtubeId = track.youtubeId,
+                                    localPath = track.localPath,
+                                    isExplicit = track.isExplicit,
+                                )
+                            }
+                        scope.launch {
+                            val tracksJson = buildCanonicalTracksJson(tracks)
+                            core.libraryAuditJson(tracksJson).fold(
+                                onSuccess = {
+                                    audit = parseAuditReport(it)
+                                    auditError = null
+                                },
+                                onFailure = { auditError = it.message ?: "audit failed" },
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Проверить библиотеку (${LibraryStore.localTracks().size} треков)") }
+                auditError?.let { ScreenErrorText(it) }
+                audit?.let { report ->
+                    Text(
+                        "Треков: ${report.totalTracks} · дублей: ${report.duplicateGroups.size} · замечаний: ${report.issueLines.size}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    report.duplicateGroups.take(5).forEach {
+                        Text(
+                            "Дубль: $it",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    report.issueLines.take(5).forEach {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        item(key = "ringtone") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Рингтон (WAV)", style = MaterialTheme.typography.titleSmall)
+                OutlinedTextField(
+                    value = ringtoneSource,
+                    onValueChange = { ringtoneSource = it },
+                    label = { Text("Исходный WAV") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = ringtoneOut,
+                    onValueChange = { ringtoneOut = it },
+                    label = { Text("Выходной WAV") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    NumberField("Старт мс", ringtoneStart, { ringtoneStart = it }, Modifier.weight(1f))
+                    NumberField("Конец мс", ringtoneEnd, { ringtoneEnd = it }, Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    NumberField("Fade in", ringtoneFadeIn, { ringtoneFadeIn = it }, Modifier.weight(1f))
+                    NumberField("Fade out", ringtoneFadeOut, { ringtoneFadeOut = it }, Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            if (ringtoneSource.isBlank()) return@OutlinedButton
+                            scope.launch {
+                                core.ringtoneWaveform(ringtoneSource.trim(), 64u).fold(
+                                    onSuccess = { peaks ->
+                                        ringtonePeaks = peaks
+                                        onMessage("Waveform: ${peaks.size} точек")
+                                    },
+                                    onFailure = { onMessage(it.message ?: "waveform failed") },
+                                )
+                            }
+                        },
+                        enabled = ringtoneSource.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Waveform") }
+                    Button(
+                        onClick = {
+                            if (ringtoneSource.isBlank() || ringtoneOut.isBlank()) return@Button
+                            scope.launch {
+                                core
+                                    .ringtoneCutWav(
+                                        sourcePath = ringtoneSource.trim(),
+                                        outputPath = ringtoneOut.trim(),
+                                        startMs = (ringtoneStart.toLongOrNull() ?: 0L).coerceAtLeast(0L).toULong(),
+                                        endMs = (ringtoneEnd.toLongOrNull() ?: 0L).coerceAtLeast(0L).toULong(),
+                                        fadeInMs = (ringtoneFadeIn.toLongOrNull() ?: 0L).coerceAtLeast(0L).toULong(),
+                                        fadeOutMs = (ringtoneFadeOut.toLongOrNull() ?: 0L).coerceAtLeast(0L).toULong(),
+                                    ).fold(
+                                        onSuccess = { bytes ->
+                                            ringtoneBytes = bytes.toLong()
+                                            onMessage("Рингтон сохранён: $bytes байт")
+                                        },
+                                        onFailure = { onMessage(it.message ?: "ringtone cut failed") },
+                                    )
+                            }
+                        },
+                        enabled = ringtoneSource.isNotBlank() && ringtoneOut.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Нарезать") }
+                }
+                if (ringtonePeaks.isNotEmpty()) {
+                    WaveformBars(ringtonePeaks)
+                }
+                ringtoneBytes?.let {
+                    Text("Сохранено байт: $it", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NumberField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = { onValueChange(it.filter { ch -> ch.isDigit() }) },
+        label = { Text(label, maxLines = 1) },
+        singleLine = true,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun WaveformBars(peaks: List<Float>) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.Bottom,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        peaks.take(64).forEach { peak ->
+            val fraction = peak.coerceIn(0f, 1f)
+            Box(
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .height((48f * fraction).coerceAtLeast(2f).dp)
+                        .padding(0.dp),
+            ) {
+                Box(
+                    modifier =
+                        Modifier
+                            .fillMaxSize()
+                            .padding(0.dp),
+                ) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primary),
+                        shape = RoundedCornerShape(2.dp),
+                        modifier = Modifier.fillMaxSize(),
+                    ) {}
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Sync tab
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+internal fun SyncTab(
+    core: OmniCore,
+    onMessage: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val db = remember { OmniDatabase.get(context) }
+
+    var serverUrl by rememberSaveable { mutableStateOf("") }
+    var username by rememberSaveable { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var sessionJson by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var statusText by remember { mutableStateOf<String?>(null) }
+
+    var backupPassword by remember { mutableStateOf("") }
+    var backupPlain by remember { mutableStateOf("") }
+    var backupEnvelope by remember { mutableStateOf("") }
+
+    var peers by remember { mutableStateOf<List<String>>(emptyList()) }
+    var lanBusy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        serverUrl = SecureSecretStore.get(context, SECRET_SYNC_SERVER).orEmpty()
+        username = SecureSecretStore.get(context, SECRET_SYNC_USER).orEmpty()
+        password = SecureSecretStore.get(context, SECRET_SYNC_PASSWORD).orEmpty()
+        sessionJson = SecureSecretStore.get(context, SECRET_SYNC_SESSION)
+    }
+
+    fun rememberCreds() {
+        SecureSecretStore.put(context, SECRET_SYNC_SERVER, serverUrl.trim())
+        SecureSecretStore.put(context, SECRET_SYNC_USER, username.trim())
+        SecureSecretStore.put(context, SECRET_SYNC_PASSWORD, password)
+    }
+
+    fun saveSession(raw: String) {
+        sessionJson = raw
+        SecureSecretStore.put(context, SECRET_SYNC_SESSION, raw)
+    }
+
+    suspend fun ensureSession(): Result<String> {
+        val current = sessionJson
+        val parsed = parseSyncSession(current)
+        if (parsed != null &&
+            parsed.username == username.trim() &&
+            parsed.serverUrl == serverUrl.trim()
+        ) {
+            return Result.success(current!!)
+        }
+        return core.syncLoginJson(serverUrl.trim(), username.trim(), password).onSuccess {
+            saveSession(it)
+            rememberCreds()
+        }
+    }
+
+    fun push() {
+        if (busy) return
+        val url = serverUrl.trim()
+        val user = username.trim()
+        if (url.isEmpty() || user.isEmpty() || password.isEmpty()) {
+            onMessage("Укажите сервер, логин и пароль")
+            return
+        }
+        busy = true
+        scope.launch {
+            val sessionResult = ensureSession()
+            val session = sessionResult.getOrNull()
+            if (session == null) {
+                onMessage(sessionResult.exceptionOrNull()?.message ?: "login failed")
+                busy = false
+                return@launch
+            }
+            val keys = core.syncDeriveKeysJson(user, password).getOrNull()?.let { parseSyncKeys(it) }
+            if (keys == null) {
+                onMessage("Не удалось получить ключ шифрования")
+                busy = false
+                return@launch
+            }
+            val localDocsJson = withContext(Dispatchers.IO) { db.localSyncDocumentsJson() }
+            val snapshot =
+                core
+                    .syncEncryptSnapshotJson(keys.encryptionKeyHex, localDocsJson, "omnimusic-android")
+                    .getOrNull()
+            if (snapshot == null) {
+                onMessage("Не удалось зашифровать снимок")
+                busy = false
+                return@launch
+            }
+            core.syncPushJson(session, snapshot).fold(
+                onSuccess = {
+                    val count = parseSyncDocuments(localDocsJson).size
+                    statusText = "Отправлено документов: $count"
+                    onMessage(statusText!!)
+                },
+                onFailure = {
+                    statusText = "Ошибка push: ${it.message}"
+                    onMessage(statusText!!)
+                },
+            )
+            busy = false
+        }
+    }
+
+    fun pull() {
+        if (busy) return
+        val url = serverUrl.trim()
+        val user = username.trim()
+        if (url.isEmpty() || user.isEmpty() || password.isEmpty()) {
+            onMessage("Укажите сервер, логин и пароль")
+            return
+        }
+        busy = true
+        scope.launch {
+            val sessionResult = ensureSession()
+            val session = sessionResult.getOrNull()
+            if (session == null) {
+                onMessage(sessionResult.exceptionOrNull()?.message ?: "login failed")
+                busy = false
+                return@launch
+            }
+            val keys = core.syncDeriveKeysJson(user, password).getOrNull()?.let { parseSyncKeys(it) }
+            if (keys == null) {
+                onMessage("Не удалось получить ключ шифрования")
+                busy = false
+                return@launch
+            }
+            val remoteSnapshot =
+                core.syncPullJson(session).fold(
+                    onSuccess = { it },
+                    onFailure = {
+                        onMessage("Ошибка pull: ${it.message}")
+                        null
+                    },
+                )
+            if (remoteSnapshot == null) {
+                if (statusText == null) statusText = "На сервере нет снимка"
+                busy = false
+                return@launch
+            }
+            val remoteDocsJson =
+                core.syncDecryptSnapshotJson(keys.encryptionKeyHex, remoteSnapshot).getOrNull()
+            if (remoteDocsJson == null) {
+                onMessage("Не удалось расшифровать снимок")
+                busy = false
+                return@launch
+            }
+            val localDocsJson = withContext(Dispatchers.IO) { db.localSyncDocumentsJson() }
+            val merged =
+                core.syncMergeDocumentsJson(localDocsJson, remoteDocsJson).getOrNull()
+            if (merged == null) {
+                onMessage("Не удалось объединить документы")
+                busy = false
+                return@launch
+            }
+            withContext(Dispatchers.IO) {
+                db.applySyncDocuments(merged)
+            }
+            LibraryStore.reloadFromStorage()
+            statusText = "Синхронизировано документов: ${parseSyncDocuments(merged).size}"
+            onMessage(statusText!!)
+            busy = false
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(key = "sync-creds") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("E2EE-синхронизация", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "Zero-knowledge: ключ выводится из логина/пароля (Argon2id) и хранится только в Android Keystore. " +
+                        "Пароль и сессия — только в SecureSecretStore.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedTextField(
+                    value = serverUrl,
+                    onValueChange = { serverUrl = it },
+                    label = { Text("URL сервера синхронизации") },
+                    singleLine = true,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { username = it },
+                    label = { Text("Логин") },
+                    singleLine = true,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Пароль") },
+                    singleLine = true,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            if (busy) return@OutlinedButton
+                            val url = serverUrl.trim()
+                            val user = username.trim()
+                            if (url.isEmpty() || user.isEmpty() || password.isEmpty()) {
+                                onMessage("Укажите сервер, логин и пароль")
+                                return@OutlinedButton
+                            }
+                            busy = true
+                            scope.launch {
+                                core.syncRegister(url, user, password).fold(
+                                    onSuccess = {
+                                        rememberCreds()
+                                        statusText = "Пользователь зарегистрирован"
+                                        onMessage(statusText!!)
+                                    },
+                                    onFailure = {
+                                        statusText = "Регистрация: ${it.message}"
+                                        onMessage(statusText!!)
+                                    },
+                                )
+                                busy = false
+                            }
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Регистрация") }
+                    OutlinedButton(
+                        onClick = {
+                            if (busy) return@OutlinedButton
+                            val url = serverUrl.trim()
+                            val user = username.trim()
+                            if (url.isEmpty() || user.isEmpty() || password.isEmpty()) {
+                                onMessage("Укажите сервер, логин и пароль")
+                                return@OutlinedButton
+                            }
+                            busy = true
+                            scope.launch {
+                                core.syncLoginJson(url, user, password).fold(
+                                    onSuccess = {
+                                        saveSession(it)
+                                        rememberCreds()
+                                        statusText = "Вход выполнен: ${parseSyncSession(it)?.username.orEmpty()}"
+                                        onMessage(statusText!!)
+                                    },
+                                    onFailure = {
+                                        statusText = "Вход: ${it.message}"
+                                        onMessage(statusText!!)
+                                    },
+                                )
+                                busy = false
+                            }
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Войти") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { push() },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Push") }
+                    Button(
+                        onClick = { pull() },
+                        enabled = !busy,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Pull") }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            val session = sessionJson ?: return@OutlinedButton
+                            if (busy) return@OutlinedButton
+                            busy = true
+                            scope.launch {
+                                core.syncLogoutJson(session).fold(
+                                    onSuccess = {
+                                        SecureSecretStore.remove(context, SECRET_SYNC_SESSION)
+                                        sessionJson = null
+                                        statusText = "Сессия закрыта"
+                                        onMessage(statusText!!)
+                                    },
+                                    onFailure = {
+                                        statusText = "Выход: ${it.message}"
+                                        onMessage(statusText!!)
+                                    },
+                                )
+                                busy = false
+                            }
+                        },
+                        enabled = !busy && sessionJson != null,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Выйти") }
+                    OutlinedButton(
+                        onClick = {
+                            SecureSecretStore.remove(context, SECRET_SYNC_SESSION)
+                            sessionJson = null
+                            onMessage("Локальная сессия очищена")
+                        },
+                        enabled = !busy && sessionJson != null,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Сбросить сессию") }
+                }
+                if (busy) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                }
+                statusText?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        item(key = "backup") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HorizontalDivider()
+                Text("Резервная копия (Argon2id + AES-256-GCM)", style = MaterialTheme.typography.titleSmall)
+                OutlinedTextField(
+                    value = backupPassword,
+                    onValueChange = { backupPassword = it },
+                    label = { Text("Пароль резервной копии") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = backupPlain,
+                    onValueChange = { backupPlain = it },
+                    label = { Text("Открытые данные") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = {
+                            if (backupPassword.isEmpty() || backupPlain.isEmpty()) return@Button
+                            scope.launch {
+                                core.backupEncrypt(backupPassword, backupPlain).fold(
+                                    onSuccess = {
+                                        backupEnvelope = it
+                                        onMessage("Данные зашифрованы")
+                                    },
+                                    onFailure = { onMessage(it.message ?: "encrypt failed") },
+                                )
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Зашифровать") }
+                    OutlinedButton(
+                        onClick = {
+                            if (backupPassword.isEmpty() || backupEnvelope.isBlank()) return@OutlinedButton
+                            scope.launch {
+                                core.backupDecrypt(backupPassword, backupEnvelope).fold(
+                                    onSuccess = {
+                                        backupPlain = it
+                                        onMessage("Данные расшифрованы")
+                                    },
+                                    onFailure = { onMessage(it.message ?: "decrypt failed") },
+                                )
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Расшифровать") }
+                }
+                OutlinedTextField(
+                    value = backupEnvelope,
+                    onValueChange = { backupEnvelope = it },
+                    label = { Text("Конверт JSON") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (backupEnvelope.isNotBlank() && backupEnvelope.length <= 400) {
+                    Text(
+                        backupEnvelope,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        item(key = "lan") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HorizontalDivider()
+                Text("LAN-обнаружение", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "UDP-поиск пиров OmniMusic в локальной сети (порт 8765). " +
+                        "Сервер/приём LAN-состояния не экспортирован в UniFFI — доступно только обнаружение.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                OutlinedButton(
+                    onClick = {
+                        if (lanBusy) return@OutlinedButton
+                        lanBusy = true
+                        scope.launch {
+                            core.lanDiscover(1500uL, 8765u).fold(
+                                onSuccess = { hosts ->
+                                    peers = hosts.map { "$it:8765" }
+                                    if (peers.isEmpty()) onMessage("LAN: пиры не найдены")
+                                },
+                                onFailure = { onMessage(it.message ?: "LAN discovery failed") },
+                            )
+                            lanBusy = false
+                        }
+                    },
+                    enabled = !lanBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (lanBusy) "Поиск…" else "Найти пиры") }
+                peers.forEach { peer ->
+                    Text("Пир: $peer", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Library tab: playlists / import / chords / lyrics
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+internal fun LibraryTab(
+    core: OmniCore,
+    controller: MediaController?,
+    onMessage: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val db = remember { OmniDatabase.get(context) }
+
+    var playlists by remember { mutableStateOf<List<PlaylistRecord>>(emptyList()) }
+    var selectedPlaylist by remember { mutableStateOf<PlaylistRecord?>(null) }
+    var playlistTracks by remember { mutableStateOf<List<PlaylistTrackRecord>>(emptyList()) }
+    var newPlaylistName by rememberSaveable { mutableStateOf("") }
+
+    var importText by rememberSaveable { mutableStateOf("") }
+    var importHint by rememberSaveable { mutableStateOf("") }
+    var parsedJson by remember { mutableStateOf<String?>(null) }
+    var parsedSummary by remember { mutableStateOf<String?>(null) }
+    var importReport by remember { mutableStateOf<ImportReportData?>(null) }
+    var importBusy by remember { mutableStateOf(false) }
+
+    var chordQuery by rememberSaveable { mutableStateOf("") }
+    var chordSheetJson by remember { mutableStateOf<String?>(null) }
+    var chordSheet by remember { mutableStateOf<ChordSheetData?>(null) }
+    var plainChordText by rememberSaveable { mutableStateOf("") }
+    var chordsBusy by remember { mutableStateOf(false) }
+
+    var lyricTitle by rememberSaveable { mutableStateOf("") }
+    var lyricArtist by rememberSaveable { mutableStateOf("") }
+    var lyricAlbum by rememberSaveable { mutableStateOf("") }
+    var lyricTranslate by rememberSaveable { mutableStateOf("") }
+    var lyricData by remember { mutableStateOf<LyricsData?>(null) }
+    var lyricBusy by remember { mutableStateOf(false) }
+    var lrcText by rememberSaveable { mutableStateOf("") }
+    var lrcLines by remember { mutableStateOf<List<SyncedLyricLine>>(emptyList()) }
+    var positionMs by remember { mutableLongStateOf(0L) }
+
+    fun refreshPlaylists() {
+        playlists = runCatching { db.listPlaylists() }.getOrDefault(emptyList())
+        selectedPlaylist?.let { selected ->
+            playlistTracks = runCatching { db.playlistTracks(selected.id) }.getOrDefault(emptyList())
+        }
+    }
+
+    LaunchedEffect(Unit) { refreshPlaylists() }
+    LaunchedEffect(lyricData?.lines) {
+        if (lyricData?.lines.isNullOrEmpty()) return@LaunchedEffect
+        while (true) {
+            positionMs = runCatching { controller?.currentPosition ?: 0L }.getOrDefault(0L)
+            delay(500)
+        }
+    }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        item(key = "playlists") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Плейлисты", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = newPlaylistName,
+                        onValueChange = { newPlaylistName = it },
+                        label = { Text("Новый плейлист") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        onClick = {
+                            val name = newPlaylistName.trim()
+                            if (name.isEmpty()) return@Button
+                            db.createPlaylist(name)
+                            newPlaylistName = ""
+                            refreshPlaylists()
+                        },
+                        enabled = newPlaylistName.isNotBlank(),
+                    ) { Text("Создать") }
+                }
+                if (playlists.isEmpty()) {
+                    Text(
+                        "Плейлистов пока нет",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                playlists.forEach { playlist ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            onClick = {
+                                selectedPlaylist = playlist
+                                playlistTracks =
+                                    runCatching { db.playlistTracks(playlist.id) }.getOrDefault(emptyList())
+                            },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text(
+                                "${playlist.name} (${playlist.trackCount})",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                db.deletePlaylist(playlist.id)
+                                if (selectedPlaylist?.id == playlist.id) {
+                                    selectedPlaylist = null
+                                    playlistTracks = emptyList()
+                                }
+                                refreshPlaylists()
+                            },
+                        ) { Text("Удалить") }
+                    }
+                }
+                selectedPlaylist?.let { playlist ->
+                    Text(
+                        "Треки: ${playlist.name}",
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                    if (playlistTracks.isEmpty()) {
+                        Text(
+                            "Плейлист пуст",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    playlistTracks.forEach { track ->
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(track.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        track.artists.joinToString(", ").ifBlank { "Неизвестный исполнитель" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                                TextButton(
+                                    onClick = {
+                                        val query =
+                                            listOf(track.title, track.artists.joinToString(" "))
+                                                .filter { it.isNotBlank() }
+                                                .joinToString(" ")
+                                        val mediaId =
+                                            when {
+                                                !track.localPath.isNullOrBlank() -> "local:${track.id}"
+                                                !track.youtubeId.isNullOrBlank() -> {
+                                                    MediaIds.ytmTrack(track.youtubeId)
+                                                }
+                                                else -> "search:${track.id}"
+                                            }
+                                        val builder =
+                                            MediaItem
+                                                .Builder()
+                                                .setMediaId(mediaId)
+                                                .setMediaMetadata(
+                                                    MediaMetadata
+                                                        .Builder()
+                                                        .setTitle(track.title)
+                                                        .setArtist(track.artists.joinToString(", "))
+                                                        .setAlbumTitle(track.album)
+                                                        .setIsBrowsable(false)
+                                                        .setIsPlayable(true)
+                                                        .build(),
+                                                )
+                                        if (!track.localPath.isNullOrBlank()) {
+                                            builder.setUri(Uri.fromFile(File(track.localPath)))
+                                        }
+                                        if (track.localPath.isNullOrBlank() &&
+                                            track.youtubeId.isNullOrBlank()
+                                        ) {
+                                            builder.setRequestMetadata(
+                                                MediaItem.RequestMetadata
+                                                    .Builder()
+                                                    .setSearchQuery(query)
+                                                    .build(),
+                                            )
+                                        }
+                                        controller?.setMediaItem(builder.build())
+                                        controller?.prepare()
+                                        controller?.play()
+                                    },
+                                    enabled = controller != null,
+                                ) { Text("Играть") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item(key = "import") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                HorizontalDivider()
+                Text("Импорт плейлиста", style = MaterialTheme.typography.titleMedium)
+                OutlinedTextField(
+                    value = importText,
+                    onValueChange = { importText = it },
+                    label = { Text("Текст списка (Artist - Title, M3U, CSV, JSON)") },
+                    minLines = 3,
+                    maxLines = 6,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = importHint,
+                    onValueChange = { importHint = it },
+                    label = { Text("Источник (необязательно: spotify, deezer, ...)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            if (importText.isBlank()) return@OutlinedButton
+                            scope.launch {
+                                core.importParseJson(importText, importHint.trim().takeIf { it.isNotEmpty() }).fold(
+                                    onSuccess = { raw ->
+                                        parsedJson = raw
+                                        importReport = null
+                                        val summary =
+                                            runCatching {
+                                                val obj = JSONObject(raw)
+                                                val entries = obj.optJSONArray("entries")?.length() ?: 0
+                                                "Разобрано: ${obj.optString("source")} · записей: $entries"
+                                            }.getOrDefault("Разобрано")
+                                        parsedSummary = summary
+                                    },
+                                    onFailure = { onMessage(it.message ?: "import parse failed") },
+                                )
+                            }
+                        },
+                        enabled = importText.isNotBlank(),
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Разобрать") }
+                    Button(
+                        onClick = {
+                            val parsed = parsedJson ?: return@Button
+                            if (importBusy) return@Button
+                            importBusy = true
+                            scope.launch {
+                                core.importMatchJson(parsed, 10u).fold(
+                                    onSuccess = { raw ->
+                                        val report = parseImportReport(raw)
+                                        importReport = report
+                                        if (report.tracks.isNotEmpty()) {
+                                            var playlistId: String? = null
+                                            runCatching {
+                                                playlistId =
+                                                    db.createPlaylist(
+                                                        report.suggestedPlaylistName(),
+                                                        "Импорт ${report.source}: ${report.matched}/${report.total}",
+                                                    )
+                                                for (track in report.tracks) {
+                                                    val trackId =
+                                                        track.id
+                                                            ?: "${report.source}:${track.title}:${track.artists.joinToString(
+                                                                ",",
+                                                            )}"
+                                                    db.addTrackToPlaylist(
+                                                        playlistId!!,
+                                                        TrackRecord(
+                                                            id = trackId,
+                                                            title = track.title,
+                                                            artists = track.artists,
+                                                            album = track.album,
+                                                            durationMs = track.durationMs,
+                                                            isrc = track.isrc,
+                                                            isExplicit = track.isExplicit,
+                                                            sourceHints =
+                                                                track.youtubeId
+                                                                    ?.takeIf { it.isNotBlank() }
+                                                                    ?.let { mapOf("youtube" to it) }
+                                                                    .orEmpty(),
+                                                        ),
+                                                    )
+                                                }
+                                                db.saveImportJob(
+                                                    source = report.source,
+                                                    input = importText.take(1024),
+                                                    status = "done",
+                                                    total = report.total,
+                                                    matched = report.matched,
+                                                    reportJson =
+                                                        JSONObject()
+                                                            .apply {
+                                                                put("playlist_id", playlistId)
+                                                                put("matched", report.matched)
+                                                                put("total", report.total)
+                                                            }.toString(),
+                                                )
+                                            }.onFailure { onMessage("Сохранение плейлиста: ${it.message}") }
+                                            refreshPlaylists()
+                                        }
+                                        onMessage("Сопоставлено ${report.matched} из ${report.total}")
+                                    },
+                                    onFailure = { onMessage(it.message ?: "import match failed") },
+                                )
+                                importBusy = false
+                            }
+                        },
+                        enabled = parsedJson != null && !importBusy,
+                        modifier = Modifier.weight(1f),
+                    ) { Text(if (importBusy) "Сопоставление…" else "Создать плейлист") }
+                }
+                parsedSummary?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall)
+                }
+                importReport?.let { report ->
+                    Text(
+                        "Итог: ${report.matched} / ${report.total}; ошибки: ${report.errors.size}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    report.tracks.take(10).forEach { track ->
+                        Text(
+                            "${track.title} — ${track.artists.joinToString(", ")}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+        item(key = "chords") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                HorizontalDivider()
+                Text("Аккорды", style = MaterialTheme.typography.titleMedium)
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    OutlinedTextField(
+                        value = chordQuery,
+                        onValueChange = { chordQuery = it },
+                        label = { Text("Исполнитель — название") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Button(
+                        onClick = {
+                            if (chordQuery.isBlank() || chordsBusy) return@Button
+                            chordsBusy = true
+                            scope.launch {
+                                core.chordsFetchAmdm(chordQuery.trim()).fold(
+                                    onSuccess = { raw ->
+                                        chordSheetJson = raw
+                                        val sheet = parseChordSheet(raw)
+                                        chordSheet = sheet
+                                        sheet?.let { runCatching { db.saveChordCache(it) } }
+                                        if (sheet == null) onMessage("Аккорды не найдены")
+                                    },
+                                    onFailure = { onMessage(it.message ?: "chords fetch failed") },
+                                )
+                                chordsBusy = false
+                            }
+                        },
+                        enabled = chordQuery.isNotBlank() && !chordsBusy,
+                    ) { Text(if (chordsBusy) "Поиск…" else "Найти") }
+                }
+                OutlinedTextField(
+                    value = plainChordText,
+                    onValueChange = { plainChordText = it },
+                    label = { Text("Вставить текст аккордов") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedButton(
+                    onClick = {
+                        if (plainChordText.isBlank()) return@OutlinedButton
+                        scope.launch {
+                            core.chordsParseJson(plainChordText, "plain").fold(
+                                onSuccess = { raw ->
+                                    chordSheetJson = raw
+                                    val sheet = parseChordSheet(raw)
+                                    chordSheet = sheet
+                                    sheet?.let { runCatching { db.saveChordCache(it) } }
+                                    onMessage(if (sheet != null) "Аккорды разобраны" else "Пустой лист аккордов")
+                                },
+                                onFailure = { onMessage(it.message ?: "chords parse failed") },
+                            )
+                        }
+                    },
+                    enabled = plainChordText.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Разобрать текст") }
+                chordSheet?.let { sheet ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                val sheetJson = chordSheetJson ?: return@OutlinedButton
+                                scope.launch {
+                                    core.chordsTransposeJson(sheetJson, -1).fold(
+                                        onSuccess = {
+                                            chordSheetJson = it
+                                            chordSheet = parseChordSheet(it)
+                                        },
+                                        onFailure = { onMessage(it.message ?: "transpose failed") },
+                                    )
+                                }
+                            },
+                        ) { Text("−1 тон") }
+                        OutlinedButton(
+                            onClick = {
+                                val sheetJson = chordSheetJson ?: return@OutlinedButton
+                                scope.launch {
+                                    core.chordsTransposeJson(sheetJson, 1).fold(
+                                        onSuccess = {
+                                            chordSheetJson = it
+                                            chordSheet = parseChordSheet(it)
+                                        },
+                                        onFailure = { onMessage(it.message ?: "transpose failed") },
+                                    )
+                                }
+                            },
+                        ) { Text("+1 тон") }
+                    }
+                    Text(
+                        "${sheet.title.ifBlank {
+                            "Без названия"
+                        }} — ${sheet.artist.ifBlank { "Неизвестный исполнитель" }}" +
+                            (sheet.originalKey?.let { " · тональность $it" } ?: "") +
+                            " · ${sheet.format} · ${sheet.source}",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    if (sheet.diagrams.isNotEmpty()) {
+                        Text(
+                            "Аппликатуры: ${sheet.diagrams.joinToString(", ")}",
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                    Text(
+                        sheet.content,
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+            }
+        }
+        item(key = "lyrics") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                HorizontalDivider()
+                Text("Тексты песен", style = MaterialTheme.typography.titleMedium)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = lyricTitle,
+                        onValueChange = { lyricTitle = it },
+                        label = { Text("Название") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = lyricArtist,
+                        onValueChange = { lyricArtist = it },
+                        label = { Text("Исполнители") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = lyricAlbum,
+                        onValueChange = { lyricAlbum = it },
+                        label = { Text("Альбом") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = lyricTranslate,
+                        onValueChange = { lyricTranslate = it },
+                        label = { Text("Перевод (код: ru, en, ...)") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                Button(
+                    onClick = {
+                        val title = lyricTitle.trim()
+                        if (title.isEmpty() || lyricBusy) return@Button
+                        lyricBusy = true
+                        scope.launch {
+                            val artists = lyricArtist.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                            core
+                                .fetchLyrics(
+                                    title = title,
+                                    artists = artists,
+                                    album = lyricAlbum.trim().takeIf { it.isNotEmpty() },
+                                    translateTo = lyricTranslate.trim().takeIf { it.isNotEmpty() },
+                                ).fold(
+                                    onSuccess = { raw ->
+                                        val parsed = parseLyricsBundle(raw)
+                                        lyricData = parsed
+                                        if (parsed == null) onMessage("Текст не найден")
+                                    },
+                                    onFailure = { onMessage(it.message ?: "lyrics failed") },
+                                )
+                            lyricBusy = false
+                        }
+                    },
+                    enabled = lyricTitle.isNotBlank() && !lyricBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(if (lyricBusy) "Загрузка…" else "Найти текст") }
+                lyricData?.let { data ->
+                    Text(
+                        "Провайдер: ${data.provider ?: "—"}" + (data.language?.let { " · язык $it" } ?: ""),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (data.lines.isNotEmpty()) {
+                        val currentIndex =
+                            data.lines.indexOfLast { it.timestampMs <= positionMs }.coerceAtLeast(0)
+                        data.lines.forEachIndexed { index, line ->
+                            val active = index == currentIndex && (controller?.isPlaying == true)
+                            Text(
+                                text = "${formatLyricTimestamp(line.timestampMs)}  ${line.text}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color =
+                                    if (active) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                            )
+                        }
+                    } else if (data.plain != null) {
+                        Text(data.plain, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (data.translationLines.isNotEmpty()) {
+                        Text("Перевод:", style = MaterialTheme.typography.labelMedium)
+                        data.translationLines.forEach { line ->
+                            Text(
+                                "${formatLyricTimestamp(line.timestampMs)}  ${line.text}",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.secondary,
+                            )
+                        }
+                    } else if (data.translationPlain != null) {
+                        Text("Перевод:", style = MaterialTheme.typography.labelMedium)
+                        Text(
+                            data.translationPlain,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.secondary,
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = lrcText,
+                    onValueChange = { lrcText = it },
+                    label = { Text("Вставить LRC для разбора") },
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedButton(
+                    onClick = {
+                        if (lrcText.isBlank()) return@OutlinedButton
+                        scope.launch {
+                            core.lyricsParseLrcJson(lrcText).fold(
+                                onSuccess = {
+                                    lrcLines = parseSyncedLines(it)
+                                    onMessage("LRC строк: ${lrcLines.size}")
+                                },
+                                onFailure = { onMessage(it.message ?: "LRC parse failed") },
+                            )
+                        }
+                    },
+                    enabled = lrcText.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Разобрать LRC") }
+                lrcLines.take(40).forEach { line ->
+                    Text(
+                        "${formatLyricTimestamp(line.timestampMs)}  ${line.text}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Radio tools: recording list / ICY / now-playing log / sleep timer / alarms
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+internal fun RadioToolsSection(
+    core: OmniCore,
+    onMessage: (String) -> Unit,
+    onPausePlayback: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val db = remember { OmniDatabase.get(context) }
+
+    var icyRaw by rememberSaveable { mutableStateOf("") }
+    var icyStation by rememberSaveable { mutableStateOf("") }
+    var nowPlaying by remember { mutableStateOf<List<NowPlayingRecord>>(emptyList()) }
+    var recordings by remember { mutableStateOf<List<RadioRecordingRecord>>(emptyList()) }
+
+    var sleepMinutes by rememberSaveable { mutableStateOf("30") }
+    var sleepJob by remember { mutableStateOf<Job?>(null) }
+    var sleepStatus by remember { mutableStateOf<String?>(null) }
+
+    var alarms by remember { mutableStateOf<List<AlarmRecord>>(emptyList()) }
+    var alarmLabel by rememberSaveable { mutableStateOf("") }
+    var alarmHour by rememberSaveable { mutableStateOf("7") }
+    var alarmMinute by rememberSaveable { mutableStateOf("0") }
+    var alarmDaysMask by rememberSaveable { mutableStateOf(127) }
+    var alarmSourceType by rememberSaveable { mutableStateOf("wave") }
+    var alarmSourceRef by rememberSaveable { mutableStateOf("") }
+
+    fun refresh() {
+        nowPlaying = runCatching { db.latestNowPlaying(30) }.getOrDefault(emptyList())
+        recordings = runCatching { db.listRadioRecordings(20) }.getOrDefault(emptyList())
+        alarms = runCatching { db.listAlarms() }.getOrDefault(emptyList())
+    }
+
+    LaunchedEffect(Unit) { refresh() }
+    DisposableEffect(Unit) {
+        onDispose { sleepJob?.cancel() }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        HorizontalDivider()
+        Text("Радиоинструменты и таймеры", style = MaterialTheme.typography.titleMedium)
+
+        // Sleep timer
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = sleepMinutes,
+                onValueChange = { sleepMinutes = it.filter { ch -> ch.isDigit() } },
+                label = { Text("Сон, мин") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            Button(
+                onClick = {
+                    val minutes = sleepMinutes.toLongOrNull()?.coerceIn(1L, 600L) ?: return@Button
+                    sleepJob?.cancel()
+                    sleepJob =
+                        scope.launch {
+                            sleepStatus = "Таймер сна: $minutes мин"
+                            delay(minutes * 60_000L)
+                            onPausePlayback()
+                            sleepStatus = "Таймер сна сработал: воспроизведение остановлено"
+                            sleepJob = null
+                        }
+                    onMessage("Таймер сна установлен на $minutes мин")
+                },
+            ) { Text("Старт") }
+            OutlinedButton(
+                onClick = {
+                    sleepJob?.cancel()
+                    sleepJob = null
+                    sleepStatus = "Таймер сна отменён"
+                },
+                enabled = sleepJob != null,
+            ) { Text("Стоп") }
+        }
+        sleepStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+
+        // Alarms
+        Text("Будильники", style = MaterialTheme.typography.titleSmall)
+        alarms.forEach { alarm ->
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                val days = formatAlarmDays(alarm.daysMask)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        String.format(Locale.US, "%02d:%02d", alarm.hour, alarm.minute) +
+                            "  ${alarm.label} (${alarm.sourceType})" + if (alarm.enabled) "" else " · выкл",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        "$days" + (alarm.sourceRef?.let { " · $it" } ?: "") +
+                            (alarm.lastFiredDate?.let { " · сработал $it" } ?: ""),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(onClick = {
+                    db.deleteAlarm(alarm.id)
+                    refresh()
+                }) { Text("Удалить") }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            NumberField("Час", alarmHour, { alarmHour = it }, Modifier.weight(1f))
+            NumberField("Мин", alarmMinute, { alarmMinute = it }, Modifier.weight(1f))
+        }
+        OutlinedTextField(
+            value = alarmLabel,
+            onValueChange = { alarmLabel = it },
+            label = { Text("Название будильника") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(
+            modifier = Modifier.horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            val dayLabels = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
+            dayLabels.forEachIndexed { index, label ->
+                val active = alarmDaysMask and (1 shl index) != 0
+                if (active) {
+                    Button(onClick = { alarmDaysMask = alarmDaysMask xor (1 shl index) }) { Text(label) }
+                } else {
+                    OutlinedButton(onClick = { alarmDaysMask = alarmDaysMask or (1 shl index) }) { Text(label) }
+                }
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf("wave", "track", "radio", "playlist").forEach { type ->
+                if (alarmSourceType == type) {
+                    Button(onClick = {}) { Text(type) }
+                } else {
+                    OutlinedButton(onClick = { alarmSourceType = type }) { Text(type) }
+                }
+            }
+        }
+        OutlinedTextField(
+            value = alarmSourceRef,
+            onValueChange = { alarmSourceRef = it },
+            label = { Text("Источник (путь к файлу / id станции)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedButton(
+            onClick = {
+                val hour = alarmHour.toIntOrNull()?.coerceIn(0, 23) ?: return@OutlinedButton
+                val minute = alarmMinute.toIntOrNull()?.coerceIn(0, 59) ?: return@OutlinedButton
+                if (alarmDaysMask == 0) {
+                    onMessage("Выберите хотя бы один день")
+                    return@OutlinedButton
+                }
+                db.upsertAlarm(
+                    AlarmRecord(
+                        id =
+                            java.util.UUID
+                                .randomUUID()
+                                .toString(),
+                        label = alarmLabel.trim().ifEmpty { "Будильник" },
+                        hour = hour,
+                        minute = minute,
+                        daysMask = alarmDaysMask,
+                        sourceType = alarmSourceType,
+                        sourceRef = alarmSourceRef.trim().takeIf { it.isNotEmpty() },
+                        fadeSeconds = 60,
+                        enabled = true,
+                        lastFiredDate = null,
+                    ),
+                )
+                alarmLabel = ""
+                alarmSourceRef = ""
+                refresh()
+                onMessage("Будильник сохранён")
+            },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Сохранить будильник") }
+
+        // ICY + now-playing log
+        HorizontalDivider()
+        Text("ICY-метаданные и журнал now-playing", style = MaterialTheme.typography.titleSmall)
+        OutlinedTextField(
+            value = icyRaw,
+            onValueChange = { icyRaw = it },
+            label = { Text("Сырые ICY-заголовки/метаданные") },
+            minLines = 2,
+            maxLines = 4,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = icyStation,
+            onValueChange = { icyStation = it },
+            label = { Text("Станция (необязательно)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedButton(
+            onClick = {
+                if (icyRaw.isBlank()) return@OutlinedButton
+                scope.launch {
+                    core.radioParseIcyJson(icyRaw, icyStation.trim().takeIf { it.isNotEmpty() }).fold(
+                        onSuccess = { raw ->
+                            val event = parseIcyEvent(raw)
+                            val title = event?.track?.takeIf { it.isNotBlank() } ?: event?.rawTitle.orEmpty()
+                            if (title.isNotBlank()) {
+                                val metadata =
+                                    JSONObject()
+                                        .apply {
+                                            put("rawTitle", event?.rawTitle.orEmpty())
+                                            put("station", icyStation.trim())
+                                        }.toString()
+                                withContext(Dispatchers.IO) {
+                                    db.recordNowPlaying(title, event?.artist, metadata)
+                                }
+                                onMessage("ICY: $title" + (event?.artist?.let { " — $it" } ?: ""))
+                            } else {
+                                onMessage("ICY: метаданные не распознаны")
+                            }
+                            icyRaw = ""
+                            refresh()
+                        },
+                        onFailure = { onMessage(it.message ?: "ICY parse failed") },
+                    )
+                }
+            },
+            enabled = icyRaw.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Разобрать ICY и записать") }
+        if (nowPlaying.isEmpty()) {
+            Text(
+                "Журнал now-playing пуст",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        nowPlaying.take(10).forEach { entry ->
+            Text(
+                "${entry.title}" + (entry.artist?.let { " — $it" } ?: "") + " · ${entry.source}",
+                style = MaterialTheme.typography.bodySmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+
+        // Radio recordings
+        HorizontalDivider()
+        Text("Записи радио (${recordings.size})", style = MaterialTheme.typography.titleSmall)
+        if (recordings.isEmpty()) {
+            Text(
+                "Записей пока нет. Запустите запись кнопкой «Запись» в списке станций.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        recordings.take(10).forEach { rec ->
+            Text(
+                "${rec.stationId} · ${formatBytes(rec.sizeBytes)} · ${rec.path}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        OutlinedButton(
+            onClick = { refresh() },
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Обновить журналы") }
+    }
+}
+
+private fun formatAlarmDays(mask: Int): String {
+    val labels = listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")
+    return labels.filterIndexed { index, _ -> mask and (1 shl index) != 0 }.joinToString(" ")
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tags / analysis / QR tools
+// ---------------------------------------------------------------------------------------------
+
+@Composable
+internal fun TagsToolsSection(
+    core: OmniCore,
+    onMessage: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var path by rememberSaveable { mutableStateOf("") }
+    var tagsJson by remember { mutableStateOf("") }
+    var features by remember { mutableStateOf<TrackFeaturesData?>(null) }
+    var qrText by rememberSaveable { mutableStateOf("") }
+    var qrMatrix by remember { mutableStateOf<QrMatrixData?>(null) }
+    var tagsBusy by remember { mutableStateOf(false) }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        HorizontalDivider()
+        Text("Теги, анализ и QR", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(
+            value = path,
+            onValueChange = { path = it },
+            label = { Text("Путь к аудиофайлу") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = {
+                    if (path.isBlank() || tagsBusy) return@OutlinedButton
+                    tagsBusy = true
+                    scope.launch {
+                        core.tagsReadJson(path.trim()).fold(
+                            onSuccess = { tagsJson = it },
+                            onFailure = { onMessage(it.message ?: "tags read failed") },
+                        )
+                        tagsBusy = false
+                    }
+                },
+                enabled = path.isNotBlank() && !tagsBusy,
+                modifier = Modifier.weight(1f),
+            ) { Text("Прочитать теги") }
+            OutlinedButton(
+                onClick = {
+                    if (path.isBlank() || tagsBusy) return@OutlinedButton
+                    tagsBusy = true
+                    scope.launch {
+                        core.analyzeTrackFile(path.trim()).fold(
+                            onSuccess = { features = parseTrackFeatures(it) },
+                            onFailure = { onMessage(it.message ?: "analysis failed") },
+                        )
+                        tagsBusy = false
+                    }
+                },
+                enabled = path.isNotBlank() && !tagsBusy,
+                modifier = Modifier.weight(1f),
+            ) { Text("Анализ BPM") }
+        }
+        if (tagsJson.isNotBlank()) {
+            OutlinedTextField(
+                value = tagsJson,
+                onValueChange = { tagsJson = it },
+                label = { Text("Теги JSON (можно редактировать)") },
+                minLines = 3,
+                maxLines = 6,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Button(
+                onClick = {
+                    if (path.isBlank() || tagsJson.isBlank()) return@Button
+                    scope.launch {
+                        core.tagsWriteJson(path.trim(), tagsJson).fold(
+                            onSuccess = {
+                                tagsJson = it
+                                onMessage("Теги записаны")
+                            },
+                            onFailure = { onMessage(it.message ?: "tags write failed") },
+                        )
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Записать теги") }
+        }
+        features?.let { f ->
+            Text(
+                "BPM: ${f.bpm?.let { String.format(Locale.US, "%.1f", it) } ?: "—"} · " +
+                    "Camelot: ${f.camelot ?: "—"} · Energy: ${f.energy?.let {
+                        String.format(
+                            Locale.US,
+                            "%.2f",
+                            it,
+                        )
+                    } ?: "—"}",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        HorizontalDivider()
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = qrText,
+                onValueChange = { qrText = it },
+                label = { Text("Текст для QR") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            Button(
+                onClick = {
+                    if (qrText.isBlank()) return@Button
+                    scope.launch {
+                        core.qrEncodeJson(qrText).fold(
+                            onSuccess = { qrMatrix = parseQrMatrix(it) },
+                            onFailure = { onMessage(it.message ?: "QR encode failed") },
+                        )
+                    }
+                },
+                enabled = qrText.isNotBlank(),
+            ) { Text("QR") }
+        }
+        qrMatrix?.let { matrix ->
+            QrPreview(matrix)
+            Text(
+                "QR: ${matrix.size}×${matrix.size} (модулей ${matrix.modules.size})",
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+    }
+}
+
+@Composable
+private fun QrPreview(matrix: QrMatrixData) {
+    // Simple textual preview keeps the native client free of bitmap decoding dependencies.
+    val step = (matrix.size / 21).coerceAtLeast(1)
+    val rows = (0 until matrix.size step step).take(48)
+    Column(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+    ) {
+        rows.forEach { y ->
+            val line =
+                buildString {
+                    for (x in 0 until matrix.size step step) {
+                        append(if (matrix.isDark(x, y)) "██" else "  ")
+                    }
+                }
+            Text(
+                text = line,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+                color = Color(0xFFE6EDF3),
+                modifier = Modifier.padding(0.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScreenErrorText(text: String) {
+    Text(
+        text = text,
+        color = MaterialTheme.colorScheme.error,
+        style = MaterialTheme.typography.bodySmall,
+    )
+}

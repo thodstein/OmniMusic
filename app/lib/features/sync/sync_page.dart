@@ -1,5 +1,6 @@
 ﻿import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 
 import 'sync_controller.dart';
 
@@ -510,6 +511,34 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                       icon: const Icon(Icons.wifi_rounded, size: 18),
                       label: const Text('Запустить LAN-сервер'),
                     ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('sync-lan-jam'),
+                      onPressed: state.busy
+                          ? null
+                          : () => controller.lanStart(
+                              int.tryParse(_lanPort.text) ?? 8765,
+                              _lanHost.text,
+                              jamMode: true,
+                            ),
+                      icon: const Icon(Icons.groups_rounded, size: 18),
+                      label: const Text('Jam-хост'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('sync-lan-discover'),
+                      onPressed: state.busy
+                          ? null
+                          : () => controller.discoverLan(
+                              port: int.tryParse(_lanPort.text) ?? 8765,
+                            ),
+                      icon: const Icon(Icons.radar_rounded, size: 18),
+                      label: const Text('Найти устройства'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('sync-lan-qr'),
+                      onPressed: () => context.push('/qr'),
+                      icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                      label: const Text('QR-пейринг'),
+                    ),
                     TextButton(
                       key: const ValueKey('sync-lan-stop'),
                       onPressed: controller.lanStop,
@@ -517,6 +546,34 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                     ),
                   ],
                 ),
+                if (state.lanAddress != null || state.jamActive)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      '${state.lanAddress == null ? '' : 'Адрес: ${state.lanAddress} · '}'
+                      '${state.jamActive ? 'Jam активен' : ''}',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+                if (state.discoveredPeers.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        for (final peer in state.discoveredPeers)
+                          ActionChip(
+                            key: ValueKey('sync-peer-$peer'),
+                            label: Text(peer),
+                            onPressed: () {
+                              _lanAddr.text = peer;
+                              controller.handoffTo(peer);
+                            },
+                          ),
+                      ],
+                    ),
+                  ),
                 const SizedBox(height: 8),
                 Row(
                   children: [
@@ -543,6 +600,41 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                       key: const ValueKey('sync-lan-ping'),
                       onPressed: () => controller.lanPing(_lanAddr.text),
                       child: const Text('Ping'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const ValueKey('sync-lan-handoff'),
+                      onPressed: state.busy
+                          ? null
+                          : () => controller.handoffTo(_lanAddr.text),
+                      icon: const Icon(Icons.send_to_mobile_rounded, size: 18),
+                      label: const Text('Handoff →'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('sync-lan-jam-join'),
+                      onPressed: state.busy
+                          ? null
+                          : () =>
+                                controller.handoffTo(_lanAddr.text, jam: true),
+                      icon: const Icon(Icons.sync_alt_rounded, size: 18),
+                      label: const Text('Jam с хостом'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('sync-lan-apply'),
+                      onPressed: state.busy
+                          ? null
+                          : () => controller.applyRemoteLan(_lanAddr.text),
+                      icon: const Icon(
+                        Icons.play_circle_outline_rounded,
+                        size: 18,
+                      ),
+                      label: const Text('← Принять и играть'),
                     ),
                   ],
                 ),
