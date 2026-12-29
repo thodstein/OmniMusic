@@ -396,6 +396,39 @@ pub struct RadioStation {
     pub is_custom: bool,
 }
 
+/// Podcast show found via the public iTunes Search API or an RSS/Atom feed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PodcastShow {
+    pub id: String,
+    pub title: String,
+    pub author: String,
+    pub feed_url: String,
+    pub artwork_url: Option<String>,
+    pub description: String,
+    pub episode_count: u32,
+}
+
+/// Podcast episode parsed from a show feed. `audio_url` is a transient feed enclosure; it is
+/// never persisted to SQLite (same policy as track stream URLs).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PodcastEpisode {
+    pub id: String,
+    pub show_title: String,
+    pub title: String,
+    pub description: String,
+    pub audio_url: String,
+    pub duration_ms: u64,
+    pub published_at_ms: Option<i64>,
+    pub artwork_url: Option<String>,
+}
+
+/// Parsed podcast feed: show metadata plus its episodes (newest first).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PodcastFeed {
+    pub show: PodcastShow,
+    pub episodes: Vec<PodcastEpisode>,
+}
+
 /// ICY metadata event parsed from a live radio stream.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IcyMetadataEvent {

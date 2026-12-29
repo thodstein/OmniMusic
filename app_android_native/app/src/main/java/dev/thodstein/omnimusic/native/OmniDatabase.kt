@@ -1056,6 +1056,126 @@ internal class OmniDatabase private constructor(
         }
     }
 
+    fun savePodcastSubscription(
+        feedUrl: String,
+        title: String,
+        author: String,
+        artworkUrl: String?,
+        description: String,
+    ) {
+        synchronized(lock) {
+            val values =
+                ContentValues().apply {
+                    put("feed_url", feedUrl)
+                    put("title", title)
+                    put("author", author)
+                    put("artwork_url", artworkUrl)
+                    put("description", description)
+                    put("subscribed_at_ms", System.currentTimeMillis())
+                }
+            helper.writableDatabase.insertWithOnConflict(
+                "podcast_subscriptions",
+                null,
+                values,
+                SQLiteDatabase.CONFLICT_REPLACE,
+            )
+        }
+    }
+
+    fun listPodcastSubscriptions(): List<JSONObject> =
+        synchronized(lock) {
+            val out = ArrayList<JSONObject>()
+            helper.readableDatabase
+                .rawQuery(
+                    "SELECT feed_url, title, author, artwork_url, description, subscribed_at_ms " +
+                        "FROM podcast_subscriptions ORDER BY subscribed_at_ms DESC",
+                    null,
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        out.add(
+                            JSONObject().apply {
+                                put("feed_url", cursor.getString(0))
+                                put("title", cursor.getString(1))
+                                put("author", cursor.getString(2) ?: "")
+                                put("artwork_url", if (cursor.isNull(3)) null else cursor.getString(3))
+                                put("description", cursor.getString(4) ?: "")
+                                put("subscribed_at_ms", cursor.getLong(5))
+                            },
+                        )
+                    }
+                }
+            out
+        }
+
+    fun deletePodcastSubscription(feedUrl: String) {
+        synchronized(lock) {
+            helper.writableDatabase.delete("podcast_subscriptions", "feed_url = ?", arrayOf(feedUrl))
+        }
+    }
+
+    fun enqueueOfflineAction(
+        actionType: String,
+        payloadJson: String,
+    ) {
+        synchronized(lock) {
+            val values =
+                ContentValues().apply {
+                    put("action_type", actionType)
+                    put("payload_json", payloadJson)
+                    put("created_at_ms", System.currentTimeMillis())
+                }
+            helper.writableDatabase.insert("offline_action_queue", null, values)
+        }
+    }
+
+    fun pendingOfflineActions(limit: Int = 50): List<JSONObject> =
+        synchronized(lock) {
+            val out = ArrayList<JSONObject>()
+            val now = System.currentTimeMillis()
+            helper.readableDatabase
+                .rawQuery(
+                    "SELECT id, action_type, payload_json, attempts FROM offline_action_queue " +
+                        "WHERE status = 'pending' AND next_attempt_at_ms <= ? ORDER BY id ASC LIMIT ?",
+                    arrayOf(now.toString(), limit.toString()),
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        out.add(
+                            JSONObject().apply {
+                                put("id", cursor.getLong(0))
+                                put("action_type", cursor.getString(1))
+                                put("payload_json", cursor.getString(2))
+                                put("attempts", cursor.getInt(3))
+                            },
+                        )
+                    }
+                }
+            out
+        }
+
+    fun markOfflineAction(
+        id: Long,
+        status: String,
+        error: String?,
+        retryAtMs: Long,
+    ) {
+        synchronized(lock) {
+            helper.writableDatabase.execSQL(
+                "UPDATE offline_action_queue SET status = ?, attempts = attempts + 1, " +
+                    "last_error = ?, next_attempt_at_ms = ? WHERE id = ?",
+                arrayOf(status, error, retryAtMs.toString(), id.toString()),
+            )
+        }
+    }
+
+    fun offlineQueueCount(): Int =
+        synchronized(lock) {
+            helper.readableDatabase
+                .rawQuery(
+                    "SELECT COUNT(*) FROM offline_action_queue WHERE status IN ('pending', 'running')",
+                    null,
+                ).use { cursor -> if (cursor.moveToFirst()) cursor.getInt(0) else 0 }
+        }
+
     companion object {
         const val DATABASE_NAME = "omnimusic_native.sqlite"
         private const val MIGRATION_DIR = "db_migrations"

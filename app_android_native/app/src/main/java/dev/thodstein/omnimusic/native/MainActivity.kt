@@ -1570,6 +1570,12 @@ private fun ToolsTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        item(key = "tools-trackers") {
+            TrackerSettingsSection(core = core, onMessage = onMessage)
+        }
+        item(key = "tools-podcasts") {
+            PodcastsSection(core = core, controller = controller, onMessage = onMessage)
+        }
         item(key = "tools-player") {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Плеер и диагностика", style = MaterialTheme.typography.titleMedium)

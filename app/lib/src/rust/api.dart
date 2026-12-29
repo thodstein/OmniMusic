@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `base_for`, `binary_in_path`, `build_cascade`, `crash_log_dir`, `current_config`, `endpoints_lock`, `endpoints`, `ensure_vpn_engine`, `extra_str`, `lan_server_slot`, `network_client`, `recording_engines`, `router`, `sanitize_diagnostics_text`, `timed_probe`, `vpn_slot`, `ytm_base_url`
+// These functions are ignored because they are not marked as `pub`: `base_for`, `binary_in_path`, `build_cascade`, `crash_log_dir`, `current_config`, `endpoint_base`, `endpoints_lock`, `endpoints`, `ensure_vpn_engine`, `extra_str`, `lan_server_slot`, `lastfm_base_url`, `listenbrainz_base_url`, `network_client`, `recording_engines`, `router`, `sanitize_diagnostics_text`, `timed_probe`, `vpn_slot`, `ytm_base_url`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AutoEqPreset`, `DownloadStatus`, `EqPreset`, `IcyStreamMetadata`
 
 /// Returns the Rust core version string shown on the diagnostics screen.
@@ -68,6 +68,187 @@ Future<AudioStreamResult> ytmResolve({
   mode: mode,
   socksPort: socksPort,
   maxBitrateKbps: maxBitrateKbps,
+);
+
+Future<String> lastfmAuth({
+  required String apiKey,
+  required String apiSecret,
+  required String username,
+  required String password,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiLastfmAuth(
+  apiKey: apiKey,
+  apiSecret: apiSecret,
+  username: username,
+  password: password,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+Future<void> lastfmNowPlaying({
+  required String apiKey,
+  required String apiSecret,
+  required String sessionKey,
+  required String artist,
+  required String title,
+  String? album,
+  required BigInt durationMs,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiLastfmNowPlaying(
+  apiKey: apiKey,
+  apiSecret: apiSecret,
+  sessionKey: sessionKey,
+  artist: artist,
+  title: title,
+  album: album,
+  durationMs: durationMs,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+Future<void> lastfmScrobble({
+  required String apiKey,
+  required String apiSecret,
+  required String sessionKey,
+  required String artist,
+  required String title,
+  String? album,
+  required PlatformInt64 timestamp,
+  required BigInt durationMs,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiLastfmScrobble(
+  apiKey: apiKey,
+  apiSecret: apiSecret,
+  sessionKey: sessionKey,
+  artist: artist,
+  title: title,
+  album: album,
+  timestamp: timestamp,
+  durationMs: durationMs,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+Future<void> lastfmLove({
+  required String apiKey,
+  required String apiSecret,
+  required String sessionKey,
+  required String artist,
+  required String title,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiLastfmLove(
+  apiKey: apiKey,
+  apiSecret: apiSecret,
+  sessionKey: sessionKey,
+  artist: artist,
+  title: title,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+Future<List<CanonicalTrack>> lastfmSimilarTracks({
+  required String apiKey,
+  required String apiSecret,
+  required String artist,
+  required String title,
+  required int limit,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiLastfmSimilarTracks(
+  apiKey: apiKey,
+  apiSecret: apiSecret,
+  artist: artist,
+  title: title,
+  limit: limit,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+Future<String> listenbrainzValidateToken({
+  required String token,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiListenbrainzValidateToken(
+  token: token,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+Future<void> listenbrainzPlayingNow({
+  required String token,
+  required String artist,
+  required String title,
+  String? album,
+  required BigInt durationMs,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiListenbrainzPlayingNow(
+  token: token,
+  artist: artist,
+  title: title,
+  album: album,
+  durationMs: durationMs,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+Future<void> listenbrainzScrobble({
+  required String token,
+  required String artist,
+  required String title,
+  String? album,
+  required PlatformInt64 timestamp,
+  required BigInt durationMs,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiListenbrainzScrobble(
+  token: token,
+  artist: artist,
+  title: title,
+  album: album,
+  timestamp: timestamp,
+  durationMs: durationMs,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Searches podcasts via the public iTunes Search API.
+Future<List<PodcastShow>> podcastSearch({
+  required String query,
+  required int limit,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiPodcastSearch(
+  query: query,
+  limit: limit,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Fetches and parses an RSS/Atom podcast feed (episode enclosure URLs are transient).
+Future<PodcastFeed> podcastFetchFeed({
+  required String feedUrl,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiPodcastFetchFeed(
+  feedUrl: feedUrl,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Exports a playlist to `m3u8`, `json` or `csv` (safe for re-import; no stream URLs).
+Future<String> playlistExport({
+  required String name,
+  required List<CanonicalTrack> tracks,
+  required String format,
+}) => RustLib.instance.api.crateApiPlaylistExport(
+  name: name,
+  tracks: tracks,
+  format: format,
 );
 
 /// Returns a platform path to the pinned sing-box binary if discoverable (env/bundle/third_party).
@@ -2152,6 +2333,114 @@ class PlaybackHistoryEvent {
           completed == other.completed &&
           skippedEarly == other.skippedEarly &&
           context == other.context;
+}
+
+class PodcastEpisode {
+  final String id;
+  final String showTitle;
+  final String title;
+  final String description;
+  final String audioUrl;
+  final BigInt durationMs;
+  final PlatformInt64? publishedAtMs;
+  final String? artworkUrl;
+
+  const PodcastEpisode({
+    required this.id,
+    required this.showTitle,
+    required this.title,
+    required this.description,
+    required this.audioUrl,
+    required this.durationMs,
+    this.publishedAtMs,
+    this.artworkUrl,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      showTitle.hashCode ^
+      title.hashCode ^
+      description.hashCode ^
+      audioUrl.hashCode ^
+      durationMs.hashCode ^
+      publishedAtMs.hashCode ^
+      artworkUrl.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PodcastEpisode &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          showTitle == other.showTitle &&
+          title == other.title &&
+          description == other.description &&
+          audioUrl == other.audioUrl &&
+          durationMs == other.durationMs &&
+          publishedAtMs == other.publishedAtMs &&
+          artworkUrl == other.artworkUrl;
+}
+
+class PodcastFeed {
+  final PodcastShow show_;
+  final List<PodcastEpisode> episodes;
+
+  const PodcastFeed({required this.show_, required this.episodes});
+
+  @override
+  int get hashCode => show_.hashCode ^ episodes.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PodcastFeed &&
+          runtimeType == other.runtimeType &&
+          show_ == other.show_ &&
+          episodes == other.episodes;
+}
+
+class PodcastShow {
+  final String id;
+  final String title;
+  final String author;
+  final String feedUrl;
+  final String? artworkUrl;
+  final String description;
+  final int episodeCount;
+
+  const PodcastShow({
+    required this.id,
+    required this.title,
+    required this.author,
+    required this.feedUrl,
+    this.artworkUrl,
+    required this.description,
+    required this.episodeCount,
+  });
+
+  @override
+  int get hashCode =>
+      id.hashCode ^
+      title.hashCode ^
+      author.hashCode ^
+      feedUrl.hashCode ^
+      artworkUrl.hashCode ^
+      description.hashCode ^
+      episodeCount.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PodcastShow &&
+          runtimeType == other.runtimeType &&
+          id == other.id &&
+          title == other.title &&
+          author == other.author &&
+          feedUrl == other.feedUrl &&
+          artworkUrl == other.artworkUrl &&
+          description == other.description &&
+          episodeCount == other.episodeCount;
 }
 
 class RadioRecordingStatus {

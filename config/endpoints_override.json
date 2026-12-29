@@ -64,6 +64,18 @@
       "route": "direct_rf",
       "timeout_ms": 10000
     },
+    "lastfm": {
+      "base_url": "https://ws.audioscrobbler.com/2.0/",
+      "mirrors": ["https://ws.audioscrobbler.com/2.0/"],
+      "route": "eu_proxy",
+      "timeout_ms": 8000
+    },
+    "listenbrainz": {
+      "base_url": "https://api.listenbrainz.org",
+      "mirrors": ["https://api.listenbrainz.org"],
+      "route": "eu_proxy",
+      "timeout_ms": 8000
+    },
     "updater": {
       "base_url": "https://api.github.com",
       "mirrors": ["https://api.github.com"],
@@ -149,6 +161,9 @@
         "coverartarchive.org",
         "radio-browser.info",
         "sponsor.ajay.app",
+        "last.fm",
+        "audioscrobbler.com",
+        "listenbrainz.org",
         "somafm.com",
         "radioparadise.com"
       ]

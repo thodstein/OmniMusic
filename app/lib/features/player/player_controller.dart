@@ -12,9 +12,10 @@ import '../../core/database/app_database_repo.dart';
 import '../../core/platform_services.dart';
 import '../../core/providers.dart';
 import '../../src/rust/api.dart' as rust;
+import '../trackers/tracker_controller.dart';
 import '../vpn/vpn_controller.dart';
 
-enum PlaybackKind { local, youtube, radio, catalog, subsonic }
+enum PlaybackKind { local, youtube, radio, catalog, subsonic, podcast }
 
 class PlayerQueueItem {
   const PlayerQueueItem({
@@ -483,6 +484,17 @@ class PlayerController extends Notifier<PlayerState> {
         startedAtMs: DateTime.now().millisecondsSinceEpoch,
         durationMs: item.duration?.inMilliseconds ?? 0,
       );
+      unawaited(
+        ref
+            .read(trackerControllerProvider.notifier)
+            .onTrackStarted(
+              kind: item.kind.name,
+              title: item.title,
+              artists: item.artists,
+              album: item.album,
+              durationMs: item.duration?.inMilliseconds ?? 0,
+            ),
+      );
       if (item.kind == PlaybackKind.radio) {
         final stationId = item.id.startsWith('radio:')
             ? item.id.substring(6)
@@ -717,7 +729,47 @@ class PlayerController extends Notifier<PlayerState> {
           bitrateKbps: item.bitrateKbps,
           codecLabel: item.codecLabel,
         );
+      case PlaybackKind.podcast:
+        final url = item.radioUrl;
+        if (url == null || url.isEmpty) {
+          throw StateError('У подкаста нет URL эпизода');
+        }
+        return PlaybackRequest(
+          uri: url,
+          title: item.title,
+          artists: item.artists,
+          album: item.album,
+          coverUrl: item.coverUrl,
+          sourceId: 'podcast',
+          bitrateKbps: item.bitrateKbps,
+          codecLabel: item.codecLabel,
+          duration: item.duration,
+        );
     }
+  }
+
+  /// Plays a transient podcast episode enclosure (URL is never persisted to SQLite).
+  Future<void> playPodcastEpisode({
+    required String id,
+    required String title,
+    required String showTitle,
+    required String audioUrl,
+    String? artworkUrl,
+    int durationMs = 0,
+  }) {
+    final item = PlayerQueueItem(
+      id: 'podcast:$id',
+      title: title,
+      artists: [showTitle.isEmpty ? 'Подкаст' : showTitle],
+      album: showTitle.isEmpty ? null : showTitle,
+      coverUrl: artworkUrl,
+      kind: PlaybackKind.podcast,
+      radioUrl: audioUrl,
+      duration: durationMs > 0 ? Duration(milliseconds: durationMs) : null,
+      sourceBadge: 'Подкаст',
+      context: 'podcast',
+    );
+    return playItem(item);
   }
 
   (rust.VpnMode, int?) _route() {
@@ -763,6 +815,20 @@ class PlayerController extends Notifier<PlayerState> {
     final isCompleted =
         completed || (durationMs > 0 && played >= (durationMs * 0.8).round());
     final skippedEarly = !isCompleted && played < 15000;
+    unawaited(
+      ref
+          .read(trackerControllerProvider.notifier)
+          .onTrackFinished(
+            kind: session.item.kind.name,
+            title: session.item.title,
+            artists: session.item.artists,
+            album: session.item.album,
+            startedAtMs: session.startedAtMs,
+            playedMs: played,
+            durationMs: durationMs,
+            completed: isCompleted,
+          ),
+    );
     final event = rust.PlaybackHistoryEvent(
       trackId: session.item.id,
       startedAtMs: session.startedAtMs,
@@ -1180,6 +1246,7 @@ class PlayerController extends Notifier<PlayerState> {
       PlaybackKind.radio => 'radio',
       PlaybackKind.catalog => 'catalog',
       PlaybackKind.subsonic => 'subsonic',
+      PlaybackKind.podcast => 'podcast',
     };
     final rawId = kind == 'radio' && item.id.startsWith('radio:')
         ? item.id.substring(6)
@@ -1236,6 +1303,18 @@ class PlayerController extends Notifier<PlayerState> {
           bitrateKbps: (extras['bitrate'] as num?)?.toInt(),
           sourceBadge: 'Радио',
           context: 'radio',
+        );
+      case 'podcast':
+        return PlayerQueueItem(
+          id: id,
+          title: title,
+          artists: artists.isEmpty ? const ['Подкаст'] : artists,
+          album: album,
+          kind: PlaybackKind.podcast,
+          radioUrl: extras['radioUrl'] as String?,
+          duration: duration,
+          sourceBadge: 'Подкаст',
+          context: 'podcast',
         );
       case 'youtube':
         return PlayerQueueItem(

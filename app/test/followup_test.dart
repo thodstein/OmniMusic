@@ -36,13 +36,16 @@ Future<(AppDatabase, Directory)> _openDb() async {
     '0001_initial.sql': _readMigration('0001_initial.sql'),
     '0002_sprints_2_7.sql': _readMigration('0002_sprints_2_7.sql'),
     '0003_sprint_extensions.sql': _readMigration('0003_sprint_extensions.sql'),
+    '0004_0_2_trackers_podcasts.sql': _readMigration(
+      '0004_0_2_trackers_podcasts.sql',
+    ),
   });
   final (db, report) = await AppDatabase.open(
     p.join(dir.path, 'omnimusic.sqlite'),
     migrations,
     backupDir: p.join(dir.path, 'backups'),
   );
-  expect(report.toVersion, 3);
+  expect(report.toVersion, 4);
   return (db, dir);
 }
 

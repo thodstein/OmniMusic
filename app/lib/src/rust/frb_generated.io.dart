@@ -267,6 +267,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PodcastEpisode> dco_decode_list_podcast_episode(dynamic raw);
+
+  @protected
+  List<PodcastShow> dco_decode_list_podcast_show(dynamic raw);
+
+  @protected
   Float32List dco_decode_list_prim_f_32_strict(dynamic raw);
 
   @protected
@@ -384,6 +390,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlaybackHistoryEvent dco_decode_playback_history_event(dynamic raw);
+
+  @protected
+  PodcastEpisode dco_decode_podcast_episode(dynamic raw);
+
+  @protected
+  PodcastFeed dco_decode_podcast_feed(dynamic raw);
+
+  @protected
+  PodcastShow dco_decode_podcast_show(dynamic raw);
 
   @protected
   RadioRecordingStatus dco_decode_radio_recording_status(dynamic raw);
@@ -779,6 +794,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<PodcastEpisode> sse_decode_list_podcast_episode(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<PodcastShow> sse_decode_list_podcast_show(SseDeserializer deserializer);
+
+  @protected
   Float32List sse_decode_list_prim_f_32_strict(SseDeserializer deserializer);
 
   @protected
@@ -930,6 +953,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlaybackHistoryEvent sse_decode_playback_history_event(
     SseDeserializer deserializer,
   );
+
+  @protected
+  PodcastEpisode sse_decode_podcast_episode(SseDeserializer deserializer);
+
+  @protected
+  PodcastFeed sse_decode_podcast_feed(SseDeserializer deserializer);
+
+  @protected
+  PodcastShow sse_decode_podcast_show(SseDeserializer deserializer);
 
   @protected
   RadioRecordingStatus sse_decode_radio_recording_status(
@@ -1427,6 +1459,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_podcast_episode(
+    List<PodcastEpisode> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_podcast_show(
+    List<PodcastShow> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_prim_f_32_strict(
     Float32List self,
     SseSerializer serializer,
@@ -1626,6 +1670,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     PlaybackHistoryEvent self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_podcast_episode(
+    PodcastEpisode self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_podcast_feed(PodcastFeed self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_podcast_show(PodcastShow self, SseSerializer serializer);
 
   @protected
   void sse_encode_radio_recording_status(

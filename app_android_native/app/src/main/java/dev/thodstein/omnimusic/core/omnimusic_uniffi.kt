@@ -775,7 +775,23 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_discover(
     ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lastfm_auth(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lastfm_love(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lastfm_now_playing(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lastfm_scrobble(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lastfm_similar_json(
+    ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_library_audit_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_listenbrainz_playing_now(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_listenbrainz_scrobble(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_listenbrainz_validate_token(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lyrics_parse_lrc_json(
     ): Int
@@ -784,6 +800,12 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_opensubsonic_album_json(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_opensubsonic_search_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_playlist_export(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_podcast_fetch_feed_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_podcast_search_json(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_qr_decode_gray(
     ): Int
@@ -946,7 +968,23 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lan_discover(`ptr`: Long,`timeoutMs`: Long,`port`: Short,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lastfm_auth(`ptr`: Long,`apiKey`: RustBuffer.ByValue,`apiSecret`: RustBuffer.ByValue,`username`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lastfm_love(`ptr`: Long,`apiKey`: RustBuffer.ByValue,`apiSecret`: RustBuffer.ByValue,`sessionKey`: RustBuffer.ByValue,`artist`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lastfm_now_playing(`ptr`: Long,`apiKey`: RustBuffer.ByValue,`apiSecret`: RustBuffer.ByValue,`sessionKey`: RustBuffer.ByValue,`artist`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`album`: RustBuffer.ByValue,`durationMs`: Long,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lastfm_scrobble(`ptr`: Long,`apiKey`: RustBuffer.ByValue,`apiSecret`: RustBuffer.ByValue,`sessionKey`: RustBuffer.ByValue,`artist`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`album`: RustBuffer.ByValue,`timestamp`: Long,`durationMs`: Long,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lastfm_similar_json(`ptr`: Long,`apiKey`: RustBuffer.ByValue,`apiSecret`: RustBuffer.ByValue,`artist`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_library_audit_json(`ptr`: Long,`tracksJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_listenbrainz_playing_now(`ptr`: Long,`token`: RustBuffer.ByValue,`artist`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`album`: RustBuffer.ByValue,`durationMs`: Long,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_listenbrainz_scrobble(`ptr`: Long,`token`: RustBuffer.ByValue,`artist`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`album`: RustBuffer.ByValue,`timestamp`: Long,`durationMs`: Long,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_listenbrainz_validate_token(`ptr`: Long,`token`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lyrics_parse_lrc_json(`ptr`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -955,6 +993,12 @@ internal object UniffiLib {
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_opensubsonic_album_json(`ptr`: Long,`baseUrl`: RustBuffer.ByValue,`username`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,`albumId`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_opensubsonic_search_json(`ptr`: Long,`baseUrl`: RustBuffer.ByValue,`username`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,`query`: RustBuffer.ByValue,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_playlist_export(`ptr`: Long,`name`: RustBuffer.ByValue,`tracksJson`: RustBuffer.ByValue,`format`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_podcast_fetch_feed_json(`ptr`: Long,`feedUrl`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_podcast_search_json(`ptr`: Long,`query`: RustBuffer.ByValue,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_qr_decode_gray(`ptr`: Long,`gray`: RustBuffer.ByValue,`width`: Int,`height`: Int,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1228,7 +1272,31 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_discover() and 0xFFFF) != 15958) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_lastfm_auth() and 0xFFFF) != 33774) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_lastfm_love() and 0xFFFF) != 27023) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_lastfm_now_playing() and 0xFFFF) != 3948) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_lastfm_scrobble() and 0xFFFF) != 3042) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_lastfm_similar_json() and 0xFFFF) != 9497) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_library_audit_json() and 0xFFFF) != 14161) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_listenbrainz_playing_now() and 0xFFFF) != 49359) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_listenbrainz_scrobble() and 0xFFFF) != 60650) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_listenbrainz_validate_token() and 0xFFFF) != 49871) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_lyrics_parse_lrc_json() and 0xFFFF) != 54854) {
@@ -1241,6 +1309,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_opensubsonic_search_json() and 0xFFFF) != 7517) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_playlist_export() and 0xFFFF) != 6238) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_podcast_fetch_feed_json() and 0xFFFF) != 64649) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_podcast_search_json() and 0xFFFF) != 50254) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_qr_decode_gray() and 0xFFFF) != 8692) {
@@ -1970,7 +2047,23 @@ public interface NativeCoreInterface {
      */
     fun `lanDiscover`(`timeoutMs`: kotlin.ULong, `port`: kotlin.UShort): List<kotlin.String>
     
+    fun `lastfmAuth`(`apiKey`: kotlin.String, `apiSecret`: kotlin.String, `username`: kotlin.String, `password`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    fun `lastfmLove`(`apiKey`: kotlin.String, `apiSecret`: kotlin.String, `sessionKey`: kotlin.String, `artist`: kotlin.String, `title`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+    
+    fun `lastfmNowPlaying`(`apiKey`: kotlin.String, `apiSecret`: kotlin.String, `sessionKey`: kotlin.String, `artist`: kotlin.String, `title`: kotlin.String, `album`: kotlin.String?, `durationMs`: kotlin.ULong, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+    
+    fun `lastfmScrobble`(`apiKey`: kotlin.String, `apiSecret`: kotlin.String, `sessionKey`: kotlin.String, `artist`: kotlin.String, `title`: kotlin.String, `album`: kotlin.String?, `timestamp`: kotlin.Long, `durationMs`: kotlin.ULong, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+    
+    fun `lastfmSimilarJson`(`apiKey`: kotlin.String, `apiSecret`: kotlin.String, `artist`: kotlin.String, `title`: kotlin.String, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
     fun `libraryAuditJson`(`tracksJson`: kotlin.String): kotlin.String
+    
+    fun `listenbrainzPlayingNow`(`token`: kotlin.String, `artist`: kotlin.String, `title`: kotlin.String, `album`: kotlin.String?, `durationMs`: kotlin.ULong, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+    
+    fun `listenbrainzScrobble`(`token`: kotlin.String, `artist`: kotlin.String, `title`: kotlin.String, `album`: kotlin.String?, `timestamp`: kotlin.Long, `durationMs`: kotlin.ULong, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+    
+    fun `listenbrainzValidateToken`(`token`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
     
     /**
      * Parses LRC text into synchronized lines serialized as JSON.
@@ -1985,6 +2078,21 @@ public interface NativeCoreInterface {
     fun `opensubsonicAlbumJson`(`baseUrl`: kotlin.String, `username`: kotlin.String, `password`: kotlin.String, `albumId`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
     
     fun `opensubsonicSearchJson`(`baseUrl`: kotlin.String, `username`: kotlin.String, `password`: kotlin.String, `query`: kotlin.String, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Exports playlist JSON (`Vec<CanonicalTrack>` serialized) to m3u8/json/csv.
+     */
+    fun `playlistExport`(`name`: kotlin.String, `tracksJson`: kotlin.String, `format`: kotlin.String): kotlin.String
+    
+    /**
+     * Podcast feed JSON (`PodcastFeed`; episode enclosure URLs are transient).
+     */
+    fun `podcastFetchFeedJson`(`feedUrl`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Podcast search JSON (`Vec<PodcastShow>`).
+     */
+    fun `podcastSearchJson`(`query`: kotlin.String, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
     
     fun `qrDecodeGray`(`gray`: kotlin.ByteArray, `width`: kotlin.UInt, `height`: kotlin.UInt): kotlin.String
     
@@ -2630,6 +2738,112 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
     
 
     
+    @Throws(BridgeException::class)override fun `lastfmAuth`(`apiKey`: kotlin.String, `apiSecret`: kotlin.String, `username`: kotlin.String, `password`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_lastfm_auth(
+        it,
+        
+        FfiConverterString.lower(`apiKey`),
+        FfiConverterString.lower(`apiSecret`),
+        FfiConverterString.lower(`username`),
+        FfiConverterString.lower(`password`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(BridgeException::class)override fun `lastfmLove`(`apiKey`: kotlin.String, `apiSecret`: kotlin.String, `sessionKey`: kotlin.String, `artist`: kotlin.String, `title`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_lastfm_love(
+        it,
+        
+        FfiConverterString.lower(`apiKey`),
+        FfiConverterString.lower(`apiSecret`),
+        FfiConverterString.lower(`sessionKey`),
+        FfiConverterString.lower(`artist`),
+        FfiConverterString.lower(`title`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(BridgeException::class)override fun `lastfmNowPlaying`(`apiKey`: kotlin.String, `apiSecret`: kotlin.String, `sessionKey`: kotlin.String, `artist`: kotlin.String, `title`: kotlin.String, `album`: kotlin.String?, `durationMs`: kotlin.ULong, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_lastfm_now_playing(
+        it,
+        
+        FfiConverterString.lower(`apiKey`),
+        FfiConverterString.lower(`apiSecret`),
+        FfiConverterString.lower(`sessionKey`),
+        FfiConverterString.lower(`artist`),
+        FfiConverterString.lower(`title`),
+        FfiConverterOptionalString.lower(`album`),
+        FfiConverterULong.lower(`durationMs`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(BridgeException::class)override fun `lastfmScrobble`(`apiKey`: kotlin.String, `apiSecret`: kotlin.String, `sessionKey`: kotlin.String, `artist`: kotlin.String, `title`: kotlin.String, `album`: kotlin.String?, `timestamp`: kotlin.Long, `durationMs`: kotlin.ULong, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_lastfm_scrobble(
+        it,
+        
+        FfiConverterString.lower(`apiKey`),
+        FfiConverterString.lower(`apiSecret`),
+        FfiConverterString.lower(`sessionKey`),
+        FfiConverterString.lower(`artist`),
+        FfiConverterString.lower(`title`),
+        FfiConverterOptionalString.lower(`album`),
+        FfiConverterLong.lower(`timestamp`),
+        FfiConverterULong.lower(`durationMs`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(BridgeException::class)override fun `lastfmSimilarJson`(`apiKey`: kotlin.String, `apiSecret`: kotlin.String, `artist`: kotlin.String, `title`: kotlin.String, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_lastfm_similar_json(
+        it,
+        
+        FfiConverterString.lower(`apiKey`),
+        FfiConverterString.lower(`apiSecret`),
+        FfiConverterString.lower(`artist`),
+        FfiConverterString.lower(`title`),
+        FfiConverterUInt.lower(`limit`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(BridgeException::class)override fun `libraryAuditJson`(`tracksJson`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(
     callWithHandle {
@@ -2638,6 +2852,64 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
         it,
         
         FfiConverterString.lower(`tracksJson`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    @Throws(BridgeException::class)override fun `listenbrainzPlayingNow`(`token`: kotlin.String, `artist`: kotlin.String, `title`: kotlin.String, `album`: kotlin.String?, `durationMs`: kotlin.ULong, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_listenbrainz_playing_now(
+        it,
+        
+        FfiConverterString.lower(`token`),
+        FfiConverterString.lower(`artist`),
+        FfiConverterString.lower(`title`),
+        FfiConverterOptionalString.lower(`album`),
+        FfiConverterULong.lower(`durationMs`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(BridgeException::class)override fun `listenbrainzScrobble`(`token`: kotlin.String, `artist`: kotlin.String, `title`: kotlin.String, `album`: kotlin.String?, `timestamp`: kotlin.Long, `durationMs`: kotlin.ULong, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_listenbrainz_scrobble(
+        it,
+        
+        FfiConverterString.lower(`token`),
+        FfiConverterString.lower(`artist`),
+        FfiConverterString.lower(`title`),
+        FfiConverterOptionalString.lower(`album`),
+        FfiConverterLong.lower(`timestamp`),
+        FfiConverterULong.lower(`durationMs`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    
+    
+
+    
+    @Throws(BridgeException::class)override fun `listenbrainzValidateToken`(`token`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_listenbrainz_validate_token(
+        it,
+        
+        FfiConverterString.lower(`token`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
 }
     }
     )
@@ -2713,6 +2985,67 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
         FfiConverterString.lower(`baseUrl`),
         FfiConverterString.lower(`username`),
         FfiConverterString.lower(`password`),
+        FfiConverterString.lower(`query`),
+        FfiConverterUInt.lower(`limit`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Exports playlist JSON (`Vec<CanonicalTrack>` serialized) to m3u8/json/csv.
+     */
+    @Throws(BridgeException::class)override fun `playlistExport`(`name`: kotlin.String, `tracksJson`: kotlin.String, `format`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_playlist_export(
+        it,
+        
+        FfiConverterString.lower(`name`),
+        FfiConverterString.lower(`tracksJson`),
+        FfiConverterString.lower(`format`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Podcast feed JSON (`PodcastFeed`; episode enclosure URLs are transient).
+     */
+    @Throws(BridgeException::class)override fun `podcastFetchFeedJson`(`feedUrl`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_podcast_fetch_feed_json(
+        it,
+        
+        FfiConverterString.lower(`feedUrl`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Podcast search JSON (`Vec<PodcastShow>`).
+     */
+    @Throws(BridgeException::class)override fun `podcastSearchJson`(`query`: kotlin.String, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_podcast_search_json(
+        it,
+        
         FfiConverterString.lower(`query`),
         FfiConverterUInt.lower(`limit`),
         FfiConverterString.lower(`mode`),

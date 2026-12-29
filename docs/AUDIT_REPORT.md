@@ -209,3 +209,12 @@
   реальном устройстве (нет устройства; unit/widget-тесты и миграции проходят).
 - **Радио fallback:** 12 станций валидируются по схеме/маршрутам, но их доступность не проверяется живым
   smoke (проверка формата и Radio Browser API); URL могут устаревать.
+
+### 0.2.0 (/max, 2026-12-30)
+
+- Требование ТЗ `TrackerProvider`/Last.fm/ListenBrainz закрыто реальными клиентами
+  (`rust_core/crates/trackers`), офлайн-очередью и UI (Settings Flutter + native Tools).
+- Добавлены подкасты/аудиокниги (iTunes Search, RSS/Atom, `podcast_subscriptions`, `/podcasts`,
+  native `PodcastsSection`), экспорт плейлистов M3U8/JSON/CSV, темы AMOLED/Dark/Light/System
+  и 5 акцентов Material 3, маршрутизация Last.fm/ListenBrainz через in-app proxy.
+- План и честные ограничения — `docs/MAX_PLAN.md`, `docs/VERIFICATION.md` §8.

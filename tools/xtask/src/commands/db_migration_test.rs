@@ -298,6 +298,7 @@ fn apply_and_verify(
         "auto_eq_cache",
         "import_jobs",
         "track_features",
+        "podcast_subscriptions",
     ];
     let mut actual_tables = BTreeSet::new();
     {

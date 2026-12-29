@@ -181,6 +181,152 @@ class OmniCore private constructor(
             nativeCore().searchRadio(query, limit, route.mode, route.socksPort)
         }
 
+    suspend fun lastfmAuth(
+        apiKey: String,
+        apiSecret: String,
+        username: String,
+        password: String,
+    ): Result<String> =
+        call {
+            val route = currentRoute()
+            nativeCore().lastfmAuth(apiKey, apiSecret, username, password, route.mode, route.socksPort)
+        }
+
+    suspend fun lastfmNowPlaying(
+        apiKey: String,
+        apiSecret: String,
+        sessionKey: String,
+        artist: String,
+        title: String,
+        album: String?,
+        durationMs: ULong,
+    ): Result<Unit> =
+        call {
+            val route = currentRoute()
+            nativeCore().lastfmNowPlaying(
+                apiKey,
+                apiSecret,
+                sessionKey,
+                artist,
+                title,
+                album,
+                durationMs,
+                route.mode,
+                route.socksPort,
+            )
+        }
+
+    suspend fun lastfmScrobble(
+        apiKey: String,
+        apiSecret: String,
+        sessionKey: String,
+        artist: String,
+        title: String,
+        album: String?,
+        timestamp: Long,
+        durationMs: ULong,
+    ): Result<Unit> =
+        call {
+            val route = currentRoute()
+            nativeCore().lastfmScrobble(
+                apiKey,
+                apiSecret,
+                sessionKey,
+                artist,
+                title,
+                album,
+                timestamp,
+                durationMs,
+                route.mode,
+                route.socksPort,
+            )
+        }
+
+    suspend fun lastfmLove(
+        apiKey: String,
+        apiSecret: String,
+        sessionKey: String,
+        artist: String,
+        title: String,
+    ): Result<Unit> =
+        call {
+            val route = currentRoute()
+            nativeCore().lastfmLove(apiKey, apiSecret, sessionKey, artist, title, route.mode, route.socksPort)
+        }
+
+    suspend fun lastfmSimilarJson(
+        apiKey: String,
+        apiSecret: String,
+        artist: String,
+        title: String,
+        limit: UInt = DEFAULT_SEARCH_LIMIT,
+    ): Result<String> =
+        call {
+            val route = currentRoute()
+            nativeCore().lastfmSimilarJson(apiKey, apiSecret, artist, title, limit, route.mode, route.socksPort)
+        }
+
+    suspend fun listenbrainzValidateToken(token: String): Result<String> =
+        call {
+            val route = currentRoute()
+            nativeCore().listenbrainzValidateToken(token, route.mode, route.socksPort)
+        }
+
+    suspend fun listenbrainzPlayingNow(
+        token: String,
+        artist: String,
+        title: String,
+        album: String?,
+        durationMs: ULong,
+    ): Result<Unit> =
+        call {
+            val route = currentRoute()
+            nativeCore().listenbrainzPlayingNow(token, artist, title, album, durationMs, route.mode, route.socksPort)
+        }
+
+    suspend fun listenbrainzScrobble(
+        token: String,
+        artist: String,
+        title: String,
+        album: String?,
+        timestamp: Long,
+        durationMs: ULong,
+    ): Result<Unit> =
+        call {
+            val route = currentRoute()
+            nativeCore().listenbrainzScrobble(
+                token,
+                artist,
+                title,
+                album,
+                timestamp,
+                durationMs,
+                route.mode,
+                route.socksPort,
+            )
+        }
+
+    suspend fun podcastSearchJson(
+        query: String,
+        limit: UInt = DEFAULT_SEARCH_LIMIT,
+    ): Result<String> =
+        call {
+            val route = currentRoute()
+            nativeCore().podcastSearchJson(query, limit, route.mode, route.socksPort)
+        }
+
+    suspend fun podcastFetchFeedJson(feedUrl: String): Result<String> =
+        call {
+            val route = currentRoute()
+            nativeCore().podcastFetchFeedJson(feedUrl, route.mode, route.socksPort)
+        }
+
+    suspend fun playlistExport(
+        name: String,
+        tracksJson: String,
+        format: String,
+    ): Result<String> = call { nativeCore().playlistExport(name, tracksJson, format) }
+
     suspend fun fetchLyrics(
         title: String,
         artists: List<String>,

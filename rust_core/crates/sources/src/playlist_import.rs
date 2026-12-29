@@ -1,8 +1,112 @@
 //! All-service playlist importer: M3U/M3U8, CSV, JSON, plain "Artist - Title" text and deep-link
 //! parsers for Spotify, Yandex Music, VK, Zvuk, Apple Music, YouTube Music, SoundCloud, Deezer.
 
-use core_models::{ImportEntry, ImportParseResult};
+use core_models::{CanonicalTrack, ImportEntry, ImportParseResult};
 use serde_json::Value;
+
+/// Exports a playlist to M3U8, JSON or CSV (safe for re-import; never embeds stream URLs).
+pub fn export_playlist(
+    name: &str,
+    tracks: &[CanonicalTrack],
+    format: &str,
+) -> Result<String, String> {
+    match format.trim().to_ascii_lowercase().as_str() {
+        "m3u" | "m3u8" => Ok(export_m3u(name, tracks)),
+        "json" => Ok(export_json(name, tracks)),
+        "csv" => Ok(export_csv(tracks)),
+        other => Err(format!("unsupported playlist export format: {other}")),
+    }
+}
+
+pub fn export_m3u(name: &str, tracks: &[CanonicalTrack]) -> String {
+    let mut out = String::from("#EXTM3U\n");
+    if !name.trim().is_empty() {
+        out.push_str(&format!("#PLAYLIST:{}\n", single_line(name)));
+    }
+    for track in tracks {
+        let seconds: i64 = if track.duration_ms > 0 {
+            (track.duration_ms / 1000) as i64
+        } else {
+            -1
+        };
+        let artist = track.artists.join(", ");
+        let display = if artist.is_empty() {
+            single_line(&track.title)
+        } else {
+            format!("{} - {}", single_line(&artist), single_line(&track.title))
+        };
+        out.push_str(&format!("#EXTINF:{seconds},{display}\n"));
+        if let Some(album) = track
+            .album
+            .as_deref()
+            .filter(|album| !album.trim().is_empty())
+        {
+            out.push_str(&format!("#EXTALB:{}\n", single_line(album)));
+        }
+        let location = match track
+            .local_path
+            .as_deref()
+            .filter(|path| !path.trim().is_empty())
+        {
+            Some(path) => path.to_string(),
+            None => format!("omnimusic://track/{}", track.id),
+        };
+        out.push_str(&location);
+        out.push('\n');
+    }
+    out
+}
+
+pub fn export_json(name: &str, tracks: &[CanonicalTrack]) -> String {
+    let entries: Vec<Value> = tracks
+        .iter()
+        .map(|track| {
+            serde_json::json!({
+                "id": track.id,
+                "title": track.title,
+                "artist": track.artists.join(", "),
+                "artists": track.artists,
+                "album": track.album,
+                "duration_ms": track.duration_ms,
+                "isrc": track.isrc,
+                "youtube": track.source_hints.get("youtube"),
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&serde_json::json!({
+        "schema_version": 1,
+        "name": name,
+        "tracks": entries
+    }))
+    .unwrap_or_else(|_| "{}".into())
+}
+
+pub fn export_csv(tracks: &[CanonicalTrack]) -> String {
+    let mut out = String::from("artist,title,album,duration_ms,isrc\n");
+    for track in tracks {
+        out.push_str(&format!(
+            "{},{},{},{},{}\n",
+            csv_cell(&track.artists.join(", ")),
+            csv_cell(&track.title),
+            csv_cell(track.album.as_deref().unwrap_or("")),
+            track.duration_ms,
+            csv_cell(track.isrc.as_deref().unwrap_or("")),
+        ));
+    }
+    out
+}
+
+fn csv_cell(value: &str) -> String {
+    if value.contains([',', '"', '\n', '\r', ';']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
+    }
+}
+
+fn single_line(value: &str) -> String {
+    value.split_whitespace().collect::<Vec<_>>().join(" ")
+}
 
 /// Auto-detects the playlist format and parses entries.
 pub fn parse_import_input(input: &str, source_hint: Option<&str>) -> ImportParseResult {
@@ -603,5 +707,69 @@ mod tests {
             parse_deep_link("https://example.com/track/1").map(|d| d.service),
             None
         );
+    }
+
+    fn export_fixture() -> Vec<CanonicalTrack> {
+        let mut one = CanonicalTrack::new("One, \"More\" Time", vec!["Daft Punk".into()]);
+        one.album = Some("Discovery".into());
+        one.duration_ms = 320_000;
+        one.isrc = Some("GBDUW0000059".into());
+        one.local_path = Some(r"C:\Music\Discovery\01.mp3".into());
+        one.source_hints.insert("youtube".into(), "abc123".into());
+        let mut two = CanonicalTrack::new("Around The World", vec!["Daft Punk".into()]);
+        two.duration_ms = 429_000;
+        vec![one, two]
+    }
+
+    #[test]
+    fn exports_m3u_and_round_trips_through_importer() {
+        let tracks = export_fixture();
+        let m3u = export_playlist("Discovery Mix", &tracks, "m3u8").unwrap();
+        assert!(m3u.starts_with("#EXTM3U\n#PLAYLIST:Discovery Mix\n"));
+        assert!(m3u.contains("#EXTINF:320,Daft Punk - One, \"More\" Time\n"));
+        assert!(m3u.contains("#EXTALB:Discovery\n"));
+        assert!(m3u.contains(r"C:\Music\Discovery\01.mp3"));
+        assert!(m3u.contains("omnimusic://track/"));
+        assert!(!m3u.contains("http://") && !m3u.contains("https://"));
+
+        let parsed = parse_import_input(&m3u, Some("m3u"));
+        assert_eq!(parsed.entries.len(), 2);
+        assert_eq!(parsed.entries[0].artist, "Daft Punk");
+        assert_eq!(parsed.entries[0].title, "One, \"More\" Time");
+        assert_eq!(parsed.entries[0].duration_ms, Some(320_000));
+        assert_eq!(parsed.entries[1].title, "Around The World");
+    }
+
+    #[test]
+    fn exports_json_and_round_trips_through_importer() {
+        let tracks = export_fixture();
+        let json_text = export_playlist("Discovery Mix", &tracks, "json").unwrap();
+        let value: Value = serde_json::from_str(&json_text).unwrap();
+        assert_eq!(value["name"], "Discovery Mix");
+        assert_eq!(value["tracks"][0]["youtube"], "abc123");
+        let parsed = parse_import_input(&json_text, None);
+        assert_eq!(parsed.entries.len(), 2);
+        assert_eq!(parsed.entries[0].title, "One, \"More\" Time");
+        assert_eq!(parsed.entries[0].artist, "Daft Punk");
+        assert_eq!(parsed.entries[0].isrc.as_deref(), Some("GBDUW0000059"));
+        assert_eq!(parsed.entries[1].duration_ms, Some(429_000));
+    }
+
+    #[test]
+    fn exports_csv_with_escaping_and_round_trips() {
+        let tracks = export_fixture();
+        let csv = export_playlist("x", &tracks, "csv").unwrap();
+        assert!(csv.starts_with("artist,title,album,duration_ms,isrc\n"));
+        assert!(csv.contains("Daft Punk,\"One, \"\"More\"\" Time\",Discovery,320000,GBDUW0000059"));
+        let parsed = parse_import_input(&csv, Some("csv"));
+        assert_eq!(parsed.entries.len(), 2);
+        assert_eq!(parsed.entries[0].title, "One, \"More\" Time");
+        assert_eq!(parsed.entries[0].album.as_deref(), Some("Discovery"));
+    }
+
+    #[test]
+    fn unknown_export_format_is_rejected() {
+        let err = export_playlist("x", &export_fixture(), "xspf").unwrap_err();
+        assert!(err.contains("unsupported"));
     }
 }

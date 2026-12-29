@@ -420,6 +420,178 @@ abstract class CoreBridge {
     required String stationId,
   }) => rust.radioRecordingStatus(stationId: stationId);
 
+  // ---- 0.2.0: trackers (Last.fm / ListenBrainz), podcasts, playlist export -------------------
+  Future<String> lastfmAuth({
+    required String apiKey,
+    required String apiSecret,
+    required String username,
+    required String password,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.lastfmAuth(
+    apiKey: apiKey,
+    apiSecret: apiSecret,
+    username: username,
+    password: password,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  Future<void> lastfmNowPlaying({
+    required String apiKey,
+    required String apiSecret,
+    required String sessionKey,
+    required String artist,
+    required String title,
+    String? album,
+    required BigInt durationMs,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.lastfmNowPlaying(
+    apiKey: apiKey,
+    apiSecret: apiSecret,
+    sessionKey: sessionKey,
+    artist: artist,
+    title: title,
+    album: album,
+    durationMs: durationMs,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  Future<void> lastfmScrobble({
+    required String apiKey,
+    required String apiSecret,
+    required String sessionKey,
+    required String artist,
+    required String title,
+    String? album,
+    required int timestamp,
+    required BigInt durationMs,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.lastfmScrobble(
+    apiKey: apiKey,
+    apiSecret: apiSecret,
+    sessionKey: sessionKey,
+    artist: artist,
+    title: title,
+    album: album,
+    timestamp: timestamp,
+    durationMs: durationMs,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  Future<void> lastfmLove({
+    required String apiKey,
+    required String apiSecret,
+    required String sessionKey,
+    required String artist,
+    required String title,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.lastfmLove(
+    apiKey: apiKey,
+    apiSecret: apiSecret,
+    sessionKey: sessionKey,
+    artist: artist,
+    title: title,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  Future<List<rust.CanonicalTrack>> lastfmSimilarTracks({
+    required String apiKey,
+    required String apiSecret,
+    required String artist,
+    required String title,
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.lastfmSimilarTracks(
+    apiKey: apiKey,
+    apiSecret: apiSecret,
+    artist: artist,
+    title: title,
+    limit: limit,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  Future<String> listenbrainzValidateToken({
+    required String token,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.listenbrainzValidateToken(
+    token: token,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  Future<void> listenbrainzPlayingNow({
+    required String token,
+    required String artist,
+    required String title,
+    String? album,
+    required BigInt durationMs,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.listenbrainzPlayingNow(
+    token: token,
+    artist: artist,
+    title: title,
+    album: album,
+    durationMs: durationMs,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  Future<void> listenbrainzScrobble({
+    required String token,
+    required String artist,
+    required String title,
+    String? album,
+    required int timestamp,
+    required BigInt durationMs,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.listenbrainzScrobble(
+    token: token,
+    artist: artist,
+    title: title,
+    album: album,
+    timestamp: timestamp,
+    durationMs: durationMs,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  Future<List<rust.PodcastShow>> podcastSearch({
+    required String query,
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.podcastSearch(
+    query: query,
+    limit: limit,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  Future<rust.PodcastFeed> podcastFetchFeed({
+    required String feedUrl,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) =>
+      rust.podcastFetchFeed(feedUrl: feedUrl, mode: mode, socksPort: socksPort);
+
+  Future<String> playlistExport({
+    required String name,
+    required List<rust.CanonicalTrack> tracks,
+    required String format,
+  }) => rust.playlistExport(name: name, tracks: tracks, format: format);
+
   // ---- Sprint 6: chords / health / sync / backup / LAN ---------------------------------------
   rust.ChordSheet chordsParse({
     required String input,

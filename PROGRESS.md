@@ -39,5 +39,17 @@
 - **Внешние утилиты:** `ffmpeg` (FLAC→Opus, анализ не-WAV), `fpcalc` + AcoustID application key
   (распознавание радио) — опциональны, при отсутствии возвращается явная ошибка.
 - **Нативный Android-клиент:** LAN только discovery, будильники/Sleep Timer в foreground,
-  OpenSubsonic без воспроизведения, DSP только EQ+preamp, нет Chromaprint/QR-скана; 19 JVM-тестов,
+  OpenSubsonic без воспроизведения, DSP только EQ+preamp, нет Chromaprint/QR-скана; 24 JVM-теста,
   `assembleDebug` OK.
+
+## 0.2.0 — /max (2026-12-30)
+
+Проанализированы доноры и открытые аналоги Spotify/YouTube Music (план — `docs/MAX_PLAN.md`).
+Добавлены: скробблинг Last.fm + ListenBrainz с офлайн-очередью и повторами (Rust `trackers`,
+Flutter `TrackerController`/Settings, native `TrackerRuntime`), подкасты/аудиокниги (iTunes
+Search + RSS/Atom, миграция `0004` `podcast_subscriptions`, страница `/podcasts` в Flutter и
+`PodcastsSection` в native, `PlaybackKind.podcast`), экспорт плейлистов M3U8/JSON/CSV с
+round-trip и сохранением в `<storage>/exports`, темы AMOLED/Dark/Light/System + 5 акцентов
+Material 3, маршрутизация `last.fm`/`audioscrobbler.com`/`listenbrainz.org` через in-app proxy.
+Тесты: Rust `sources` 46 + `trackers` 7, Flutter 42 (`release_0_2_test.dart` 6), native JVM 24
+(`ScrobblePolicyTest` 5), `cargo xtask check-all` 19/19 PASS. Релиз `0.2.0` (tag `v0.2.0`).

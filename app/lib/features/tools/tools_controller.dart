@@ -1,6 +1,8 @@
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path/path.dart' as p;
 
 import '../../core/core_bridge.dart';
 import '../../core/database/app_database_repo.dart';
@@ -21,6 +23,9 @@ class ToolsState {
     this.chapters = const [],
     this.tagPath,
     this.tagSnapshot,
+    this.playlists = const [],
+    this.exportedText,
+    this.exportedPath,
     this.busy = false,
     this.error,
     this.info,
@@ -37,6 +42,9 @@ class ToolsState {
   final List<DbChapter> chapters;
   final String? tagPath;
   final Map<String, dynamic>? tagSnapshot;
+  final List<DbPlaylist> playlists;
+  final String? exportedText;
+  final String? exportedPath;
   final bool busy;
   final String? error;
   final String? info;
@@ -55,9 +63,14 @@ class ToolsState {
     String? tagPath,
     Map<String, dynamic>? tagSnapshot,
     bool clearTagSnapshot = false,
+    List<DbPlaylist>? playlists,
+    String? exportedText,
+    String? exportedPath,
+    bool clearExport = false,
     bool? busy,
     String? error,
     String? info,
+    bool clearMessages = false,
   }) => ToolsState(
     lyricsBundle: lyricsBundle ?? this.lyricsBundle,
     lyricsResults: lyricsResults ?? this.lyricsResults,
@@ -72,9 +85,12 @@ class ToolsState {
     chapters: chapters ?? this.chapters,
     tagPath: tagPath ?? this.tagPath,
     tagSnapshot: clearTagSnapshot ? null : (tagSnapshot ?? this.tagSnapshot),
+    playlists: playlists ?? this.playlists,
+    exportedText: clearExport ? null : (exportedText ?? this.exportedText),
+    exportedPath: clearExport ? null : (exportedPath ?? this.exportedPath),
     busy: busy ?? this.busy,
-    error: error,
-    info: info ?? this.info,
+    error: clearMessages ? null : error,
+    info: clearMessages ? null : (info ?? this.info),
   );
 }
 
@@ -256,6 +272,61 @@ class ToolsController extends Notifier<ToolsState> {
       state = state.copyWith(importParsed: parsed, error: null, info: null);
     } catch (error) {
       state = state.copyWith(error: 'Импорт: $error');
+    }
+  }
+
+  Future<void> loadPlaylists() async {
+    try {
+      final playlists = await ref.read(appDatabaseProvider).playlists();
+      state = state.copyWith(playlists: playlists);
+    } catch (error) {
+      state = state.copyWith(error: 'Плейлисты: $error');
+    }
+  }
+
+  /// Exports a regular playlist to M3U8/JSON/CSV and stores a copy under `<storage>/exports`.
+  Future<void> exportPlaylist(DbPlaylist playlist, String format) async {
+    state = state.copyWith(busy: true, clearMessages: true, clearExport: true);
+    try {
+      final db = ref.read(appDatabaseProvider);
+      final ids = await db.playlistTrackIds(playlist.id);
+      final tracks = await db.tracksByIds(ids);
+      if (tracks.isEmpty) {
+        state = state.copyWith(
+          busy: false,
+          error: 'Экспорт: плейлист «${playlist.name}» пуст',
+        );
+        return;
+      }
+      final text = await _bridge.playlistExport(
+        name: playlist.name,
+        tracks: tracks,
+        format: format,
+      );
+      final ext = switch (format.toLowerCase()) {
+        'm3u' || 'm3u8' => 'm3u8',
+        'csv' => 'csv',
+        _ => 'json',
+      };
+      final root = ref.read(storageRootProvider);
+      final safeName = playlist.name
+          .replaceAll(RegExp(r'[^\w\s.-]'), '_')
+          .trim()
+          .replaceAll(RegExp(r'\s+'), '_');
+      final dir = Directory(p.join(root, 'exports'));
+      await dir.create(recursive: true);
+      final file = File(
+        p.join(dir.path, '${safeName.isEmpty ? 'playlist' : safeName}.$ext'),
+      );
+      await file.writeAsString(text, flush: true);
+      state = state.copyWith(
+        busy: false,
+        exportedText: text,
+        exportedPath: file.path,
+        info: 'Экспортировано треков: ${tracks.length} → ${file.path}',
+      );
+    } catch (error) {
+      state = state.copyWith(busy: false, error: 'Экспорт: $error');
     }
   }
 

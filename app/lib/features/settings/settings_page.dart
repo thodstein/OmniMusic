@@ -10,6 +10,7 @@ import '../../core/platform_services.dart';
 import '../../core/providers.dart';
 import '../../core/secret_store.dart';
 import '../../src/rust/api.dart' as rust;
+import '../trackers/tracker_controller.dart';
 import '../vpn/vpn_controller.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
@@ -26,6 +27,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   final _endpointsPath = TextEditingController();
   final _acoustidKey = TextEditingController();
   final _sleepFade = TextEditingController(text: '10');
+  final _lastfmKey = TextEditingController();
+  final _lastfmSecret = TextEditingController();
+  final _lastfmUser = TextEditingController();
+  final _lastfmPassword = TextEditingController();
+  final _listenbrainzToken = TextEditingController();
 
   rust.UpdateCheck? _check;
   rust.UpdateDownload? _download;
@@ -47,6 +53,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         if (key != null) _acoustidKey.text = key;
         final settings = ref.read(appSettingsProvider);
         _sleepFade.text = '${settings.sleepFadeSeconds}';
+        final store = ref.read(secretStoreProvider);
+        final lastfmKey = await store.read(TrackerSecretKeys.lastfmApiKey);
+        final lastfmSecret = await store.read(
+          TrackerSecretKeys.lastfmApiSecret,
+        );
+        final lastfmUser = await store.read(TrackerSecretKeys.lastfmUsername);
+        final lbToken = await store.read(TrackerSecretKeys.listenbrainzToken);
+        if (!mounted) return;
+        if (lastfmKey != null) _lastfmKey.text = lastfmKey;
+        if (lastfmSecret != null) _lastfmSecret.text = lastfmSecret;
+        if (lastfmUser != null) _lastfmUser.text = lastfmUser;
+        if (lbToken != null) _listenbrainzToken.text = lbToken;
+        await ref.read(trackerControllerProvider.notifier).refreshStatus();
       } catch (_) {}
     });
   }
@@ -59,6 +78,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _endpointsPath.dispose();
     _acoustidKey.dispose();
     _sleepFade.dispose();
+    _lastfmKey.dispose();
+    _lastfmSecret.dispose();
+    _lastfmUser.dispose();
+    _lastfmPassword.dispose();
+    _listenbrainzToken.dispose();
     super.dispose();
   }
 
@@ -577,6 +601,238 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           'Открыть Mini-HUD (Ctrl+H в главном окне)',
                         ),
                       ),
+                  ],
+                ),
+              );
+            },
+          ),
+          Consumer(
+            builder: (context, ref, _) {
+              final settings = ref.watch(appSettingsProvider);
+              final controller = ref.read(appSettingsProvider.notifier);
+              return _Card(
+                title: 'Оформление',
+                subtitle:
+                    'Тема AMOLED/Dark/Light/System и акцентный цвет Material 3. '
+                    'AMOLED использует #000000 фон и #0B0F17 поверхности.',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        for (final entry in const [
+                          ('amoled', 'AMOLED'),
+                          ('dark', 'Тёмная'),
+                          ('light', 'Светлая'),
+                          ('system', 'Системная'),
+                        ])
+                          ChoiceChip(
+                            key: ValueKey('settings-theme-${entry.$1}'),
+                            label: Text(entry.$2),
+                            selected: settings.themeMode == entry.$1,
+                            onSelected: (_) =>
+                                controller.setThemeMode(entry.$1),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        for (final entry in const [
+                          ('violet', 'Фиолетовый'),
+                          ('cyan', 'Голубой'),
+                          ('amber', 'Янтарный'),
+                          ('rose', 'Розовый'),
+                          ('emerald', 'Изумрудный'),
+                        ])
+                          ChoiceChip(
+                            key: ValueKey('settings-accent-${entry.$1}'),
+                            label: Text(entry.$2),
+                            selected: settings.accentPreset == entry.$1,
+                            onSelected: (_) =>
+                                controller.setAccentPreset(entry.$1),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+          Consumer(
+            builder: (context, ref, _) {
+              final settings = ref.watch(appSettingsProvider);
+              final tracker = ref.watch(trackerControllerProvider);
+              final controller = ref.read(trackerControllerProvider.notifier);
+              return _Card(
+                title: 'Скробблинг: Last.fm и ListenBrainz',
+                subtitle:
+                    'История отправляется после 50% трека (или 4 минут для неизвестной длины), '
+                    'ошибки сети попадают в офлайн-очередь. API-ключи, session key и токены '
+                    'хранятся только в защищённом хранилище.',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SwitchListTile(
+                      key: const ValueKey('settings-scrobble-enabled'),
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Скробблинг включён'),
+                      value: settings.scrobbleEnabled,
+                      onChanged: controller.setScrobbleEnabled,
+                    ),
+                    if (tracker.error != null)
+                      _Banner(text: tracker.error!, color: Colors.redAccent),
+                    if (tracker.info != null)
+                      _Banner(
+                        text: tracker.info!,
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
+                    Text(
+                      'Last.fm${tracker.lastfmConfigured ? ' · подключён: ${tracker.lastfmUsername}' : ' · не настроен'}',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    SwitchListTile(
+                      key: const ValueKey('settings-lastfm-enabled'),
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Отправлять в Last.fm'),
+                      value: settings.lastfmEnabled,
+                      onChanged: controller.setLastfmEnabled,
+                    ),
+                    TextField(
+                      key: const ValueKey('settings-lastfm-key'),
+                      controller: _lastfmKey,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        labelText: 'Last.fm API key',
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    TextField(
+                      key: const ValueKey('settings-lastfm-secret'),
+                      controller: _lastfmSecret,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        labelText: 'Last.fm shared secret',
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    TextField(
+                      key: const ValueKey('settings-lastfm-user'),
+                      controller: _lastfmUser,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        labelText: 'Last.fm логин',
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    TextField(
+                      key: const ValueKey('settings-lastfm-password'),
+                      controller: _lastfmPassword,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        labelText:
+                            'Last.fm пароль (только для получения session key)',
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        FilledButton(
+                          key: const ValueKey('settings-lastfm-login'),
+                          onPressed: tracker.busy
+                              ? null
+                              : () => controller.configureLastfm(
+                                  apiKey: _lastfmKey.text,
+                                  apiSecret: _lastfmSecret.text,
+                                  username: _lastfmUser.text,
+                                  password: _lastfmPassword.text,
+                                ),
+                          child: const Text('Войти в Last.fm'),
+                        ),
+                        OutlinedButton(
+                          key: const ValueKey('settings-lastfm-disconnect'),
+                          onPressed: tracker.lastfmConfigured
+                              ? controller.disconnectLastfm
+                              : null,
+                          child: const Text('Отключить'),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 24),
+                    Text(
+                      'ListenBrainz${tracker.listenbrainzConfigured ? ' · подключён: ${tracker.listenbrainzUsername}' : ' · не настроен'}',
+                      style: const TextStyle(fontWeight: FontWeight.w600),
+                    ),
+                    SwitchListTile(
+                      key: const ValueKey('settings-listenbrainz-enabled'),
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Отправлять в ListenBrainz'),
+                      value: settings.listenbrainzEnabled,
+                      onChanged: controller.setListenbrainzEnabled,
+                    ),
+                    TextField(
+                      key: const ValueKey('settings-listenbrainz-token'),
+                      controller: _listenbrainzToken,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        labelText: 'ListenBrainz user token',
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        FilledButton(
+                          key: const ValueKey('settings-listenbrainz-connect'),
+                          onPressed: tracker.busy
+                              ? null
+                              : () => controller.configureListenbrainz(
+                                  _listenbrainzToken.text,
+                                ),
+                          child: const Text('Подключить ListenBrainz'),
+                        ),
+                        OutlinedButton(
+                          key: const ValueKey(
+                            'settings-listenbrainz-disconnect',
+                          ),
+                          onPressed: tracker.listenbrainzConfigured
+                              ? controller.disconnectListenbrainz
+                              : null,
+                          child: const Text('Отключить'),
+                        ),
+                      ],
+                    ),
+                    const Divider(height: 24),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Офлайн-очередь скробблинга: ${tracker.pendingCount}',
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
+                        ),
+                        OutlinedButton(
+                          key: const ValueKey('settings-tracker-flush'),
+                          onPressed: tracker.busy
+                              ? null
+                              : controller.flushQueue,
+                          child: const Text('Отправить очередь'),
+                        ),
+                      ],
+                    ),
                   ],
                 ),
               );

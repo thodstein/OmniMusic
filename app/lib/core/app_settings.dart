@@ -19,6 +19,11 @@ class AppSettingsState {
     this.volumeKeysMedia = false,
     this.acoustidKey = '',
     this.focusMode = false,
+    this.themeMode = 'amoled',
+    this.accentPreset = 'violet',
+    this.scrobbleEnabled = true,
+    this.lastfmEnabled = false,
+    this.listenbrainzEnabled = false,
   });
 
   final bool ecoMode;
@@ -35,6 +40,17 @@ class AppSettingsState {
   final String acoustidKey;
   final bool focusMode;
 
+  /// UI theme: amoled | dark | light | system.
+  final String themeMode;
+
+  /// Accent preset: violet | cyan | amber | rose | emerald.
+  final String accentPreset;
+
+  /// Master switch for Last.fm / ListenBrainz scrobbling.
+  final bool scrobbleEnabled;
+  final bool lastfmEnabled;
+  final bool listenbrainzEnabled;
+
   bool get lowPower => ecoMode || travelMode;
 
   AppSettingsState copyWith({
@@ -49,6 +65,11 @@ class AppSettingsState {
     bool? volumeKeysMedia,
     String? acoustidKey,
     bool? focusMode,
+    String? themeMode,
+    String? accentPreset,
+    bool? scrobbleEnabled,
+    bool? lastfmEnabled,
+    bool? listenbrainzEnabled,
   }) => AppSettingsState(
     ecoMode: ecoMode ?? this.ecoMode,
     travelMode: travelMode ?? this.travelMode,
@@ -61,6 +82,11 @@ class AppSettingsState {
     volumeKeysMedia: volumeKeysMedia ?? this.volumeKeysMedia,
     acoustidKey: acoustidKey ?? this.acoustidKey,
     focusMode: focusMode ?? this.focusMode,
+    themeMode: themeMode ?? this.themeMode,
+    accentPreset: accentPreset ?? this.accentPreset,
+    scrobbleEnabled: scrobbleEnabled ?? this.scrobbleEnabled,
+    lastfmEnabled: lastfmEnabled ?? this.lastfmEnabled,
+    listenbrainzEnabled: listenbrainzEnabled ?? this.listenbrainzEnabled,
   );
 
   Map<String, dynamic> toJson() => {
@@ -74,6 +100,11 @@ class AppSettingsState {
     'carMode': carMode,
     'volumeKeysMedia': volumeKeysMedia,
     'focusMode': focusMode,
+    'themeMode': themeMode,
+    'accentPreset': accentPreset,
+    'scrobbleEnabled': scrobbleEnabled,
+    'lastfmEnabled': lastfmEnabled,
+    'listenbrainzEnabled': listenbrainzEnabled,
   };
 
   static AppSettingsState fromJson(Map<String, dynamic> json) =>
@@ -88,6 +119,11 @@ class AppSettingsState {
         carMode: json['carMode'] == true,
         volumeKeysMedia: json['volumeKeysMedia'] == true,
         focusMode: json['focusMode'] == true,
+        themeMode: (json['themeMode'] as String?) ?? 'amoled',
+        accentPreset: (json['accentPreset'] as String?) ?? 'violet',
+        scrobbleEnabled: json['scrobbleEnabled'] != false,
+        lastfmEnabled: json['lastfmEnabled'] == true,
+        listenbrainzEnabled: json['listenbrainzEnabled'] == true,
       );
 }
 
@@ -154,6 +190,31 @@ class AppSettingsController extends Notifier<AppSettingsState> {
 
   Future<void> setFocusMode(bool enabled) =>
       update(state.copyWith(focusMode: enabled));
+
+  Future<void> setThemeMode(String mode) {
+    const allowed = {'amoled', 'dark', 'light', 'system'};
+    return update(
+      state.copyWith(themeMode: allowed.contains(mode) ? mode : 'amoled'),
+    );
+  }
+
+  Future<void> setAccentPreset(String preset) {
+    const allowed = {'violet', 'cyan', 'amber', 'rose', 'emerald'};
+    return update(
+      state.copyWith(
+        accentPreset: allowed.contains(preset) ? preset : 'violet',
+      ),
+    );
+  }
+
+  Future<void> setScrobbleEnabled(bool enabled) =>
+      update(state.copyWith(scrobbleEnabled: enabled));
+
+  Future<void> setLastfmEnabled(bool enabled) =>
+      update(state.copyWith(lastfmEnabled: enabled));
+
+  Future<void> setListenbrainzEnabled(bool enabled) =>
+      update(state.copyWith(listenbrainzEnabled: enabled));
 }
 
 final appSettingsProvider =

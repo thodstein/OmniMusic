@@ -1366,4 +1366,49 @@ extension AppDatabaseRepo on AppDatabase {
       [actionType, payloadJson, _now()],
     );
   }
+
+  // ---- 0.2.0 podcasts & trackers ------------------------------------------------------------
+  Future<void> savePodcastSubscription({
+    required String feedUrl,
+    required String title,
+    String author = '',
+    String? artworkUrl,
+    String description = '',
+  }) => customStatement(
+    'INSERT INTO podcast_subscriptions(feed_url, title, author, artwork_url, description, subscribed_at_ms) '
+    'VALUES (?,?,?,?,?,?) '
+    'ON CONFLICT(feed_url) DO UPDATE SET title=excluded.title, author=excluded.author, '
+    'artwork_url=excluded.artwork_url, description=excluded.description',
+    [feedUrl, title, author, artworkUrl, description, _now()],
+  );
+
+  Future<List<Map<String, Object?>>> podcastSubscriptions() async {
+    final rows = await selectRows(
+      'SELECT feed_url, title, author, artwork_url, description, subscribed_at_ms, last_checked_at_ms '
+      'FROM podcast_subscriptions ORDER BY subscribed_at_ms DESC',
+    );
+    return rows
+        .map(
+          (r) => <String, Object?>{
+            'feed_url': r.read<String>('feed_url'),
+            'title': r.read<String>('title'),
+            'author': r.read<String>('author'),
+            'artwork_url': r.readNullable<String>('artwork_url'),
+            'description': r.read<String>('description'),
+            'subscribed_at_ms': r.read<int>('subscribed_at_ms'),
+            'last_checked_at_ms': r.readNullable<int>('last_checked_at_ms'),
+          },
+        )
+        .toList();
+  }
+
+  Future<void> deletePodcastSubscription(String feedUrl) => customStatement(
+    'DELETE FROM podcast_subscriptions WHERE feed_url = ?',
+    [feedUrl],
+  );
+
+  Future<void> touchPodcastSubscription(String feedUrl) => customStatement(
+    'UPDATE podcast_subscriptions SET last_checked_at_ms = ? WHERE feed_url = ?',
+    [_now(), feedUrl],
+  );
 }

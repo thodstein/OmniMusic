@@ -15,12 +15,12 @@ pub use core_models::{
     DownloadStatus, DspConfig, DuplicateGroup, EncryptedSnapshot, EndpointsUpdate, EqPreset,
     HealthItem, HealthReport, HealthState, IcyMetadataEvent, IcyStreamMetadata, ImportEntry,
     ImportMatch, ImportParseResult, ImportReport, LanPlaybackState, LibraryAuditReport,
-    LocalScanReport, LyricsBundle, LyricsLine, LyricsPayload, PlaybackHistoryEvent, QualityProfile,
-    RadioRecordingStatus, RadioStation, RegionRoute, ReleaseInfo, RouteClass, RouteDecision,
-    ScanIssue, StorageEntry, StorageReport, StreamRecordingConfig, SyncDocument, SyncKeyMaterial,
-    SyncSession, TasteProfile, TimeRange, TrackFeatures, UpdateCheck, UpdateDownload, VocalMode,
-    VpnMode, VpnNodeSummary, VpnState, VpnStatus, WaveConfig, WaveMood, WavePlan, WrappedItem,
-    WrappedStats,
+    LocalScanReport, LyricsBundle, LyricsLine, LyricsPayload, PlaybackHistoryEvent, PodcastEpisode,
+    PodcastFeed, PodcastShow, QualityProfile, RadioRecordingStatus, RadioStation, RegionRoute,
+    ReleaseInfo, RouteClass, RouteDecision, ScanIssue, StorageEntry, StorageReport,
+    StreamRecordingConfig, SyncDocument, SyncKeyMaterial, SyncSession, TasteProfile, TimeRange,
+    TrackFeatures, UpdateCheck, UpdateDownload, VocalMode, VpnMode, VpnNodeSummary, VpnState,
+    VpnStatus, WaveConfig, WaveMood, WavePlan, WrappedItem, WrappedStats,
 };
 use downloader as downloader_core;
 use dsp as dsp_core;
@@ -31,10 +31,12 @@ use plugin_traits::MusicSource;
 use radio_engine::{route_mode_for_station, RadioEngine};
 use resolver::CascadeResolver;
 use sources::{
-    parse_deep_link, parse_import_input, scan_directory, BandcampSource, LosslessRelaySource,
-    OpenSubsonicSource, SoundCloudSource, YoutubeVideoFallback, YtmSource,
+    export_playlist, parse_deep_link, parse_import_input, scan_directory, BandcampSource,
+    LosslessRelaySource, OpenSubsonicSource, PodcastClient, SoundCloudSource, YoutubeVideoFallback,
+    YtmSource,
 };
 use sync_engine as sync_core;
+use trackers::{LastFmClient, ListenBrainzClient, ScrobbleTrack};
 use updater as updater_core;
 use vpn_engine::{resolve_singbox_binary, validate_loopback_only_config, VpnEngine, VpnSettings};
 use wave_engine as wave_core;
@@ -462,6 +464,35 @@ pub struct _IcyMetadataEvent {
     pub timestamp_ms: i64,
 }
 
+#[flutter_rust_bridge::frb(mirror(PodcastShow))]
+pub struct _PodcastShow {
+    pub id: String,
+    pub title: String,
+    pub author: String,
+    pub feed_url: String,
+    pub artwork_url: Option<String>,
+    pub description: String,
+    pub episode_count: u32,
+}
+
+#[flutter_rust_bridge::frb(mirror(PodcastEpisode))]
+pub struct _PodcastEpisode {
+    pub id: String,
+    pub show_title: String,
+    pub title: String,
+    pub description: String,
+    pub audio_url: String,
+    pub duration_ms: u64,
+    pub published_at_ms: Option<i64>,
+    pub artwork_url: Option<String>,
+}
+
+#[flutter_rust_bridge::frb(mirror(PodcastFeed))]
+pub struct _PodcastFeed {
+    pub show: PodcastShow,
+    pub episodes: Vec<PodcastEpisode>,
+}
+
 #[flutter_rust_bridge::frb(mirror(StreamRecordingConfig))]
 pub struct _StreamRecordingConfig {
     pub station_id: String,
@@ -880,6 +911,227 @@ pub async fn ytm_resolve(
         .resolve_video(&video_id, &quality)
         .await
         .map_err(|e| e.to_string())
+}
+
+// ---------------------------------------------------------------------------------------------
+// Trackers / scrobbling (Last.fm + ListenBrainz), podcasts/RSS and playlist export (0.2.0).
+// Credentials are passed per call from secure storage and never persisted in the core.
+// ---------------------------------------------------------------------------------------------
+
+fn endpoint_base(group: &str, fallback: &str) -> String {
+    current_config()
+        .meta
+        .get(group)
+        .map(|g| {
+            if !g.base_url.is_empty() {
+                g.base_url.clone()
+            } else {
+                g.mirrors
+                    .first()
+                    .cloned()
+                    .unwrap_or_else(|| fallback.to_string())
+            }
+        })
+        .unwrap_or_else(|| fallback.to_string())
+}
+
+fn lastfm_base_url() -> String {
+    endpoint_base("lastfm", trackers::LASTFM_DEFAULT_BASE_URL)
+}
+
+fn listenbrainz_base_url() -> String {
+    endpoint_base("listenbrainz", trackers::LISTENBRAINZ_DEFAULT_BASE_URL)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn lastfm_auth(
+    api_key: String,
+    api_secret: String,
+    username: String,
+    password: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    let client = network_client(mode, socks_port)?;
+    LastFmClient::new(client, api_key, api_secret)
+        .with_base_url(lastfm_base_url())
+        .auth_mobile_session(&username, &password)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn lastfm_now_playing(
+    api_key: String,
+    api_secret: String,
+    session_key: String,
+    artist: String,
+    title: String,
+    album: Option<String>,
+    duration_ms: u64,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<(), String> {
+    let client = network_client(mode, socks_port)?;
+    let track = ScrobbleTrack::new(artist, title)
+        .with_album(album)
+        .with_duration_ms(Some(duration_ms));
+    LastFmClient::new(client, api_key, api_secret)
+        .with_base_url(lastfm_base_url())
+        .update_now_playing(&session_key, &track)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn lastfm_scrobble(
+    api_key: String,
+    api_secret: String,
+    session_key: String,
+    artist: String,
+    title: String,
+    album: Option<String>,
+    timestamp: i64,
+    duration_ms: u64,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<(), String> {
+    let client = network_client(mode, socks_port)?;
+    let track = ScrobbleTrack::new(artist, title)
+        .with_album(album)
+        .with_duration_ms(Some(duration_ms));
+    LastFmClient::new(client, api_key, api_secret)
+        .with_base_url(lastfm_base_url())
+        .scrobble(&session_key, &track, timestamp)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn lastfm_love(
+    api_key: String,
+    api_secret: String,
+    session_key: String,
+    artist: String,
+    title: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<(), String> {
+    let client = network_client(mode, socks_port)?;
+    LastFmClient::new(client, api_key, api_secret)
+        .with_base_url(lastfm_base_url())
+        .love(&session_key, &artist, &title)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn lastfm_similar_tracks(
+    api_key: String,
+    api_secret: String,
+    artist: String,
+    title: String,
+    limit: u32,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Vec<CanonicalTrack>, String> {
+    let client = network_client(mode, socks_port)?;
+    LastFmClient::new(client, api_key, api_secret)
+        .with_base_url(lastfm_base_url())
+        .similar_tracks(&artist, &title, limit)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn listenbrainz_validate_token(
+    token: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    let client = network_client(mode, socks_port)?;
+    ListenBrainzClient::new(client, token)
+        .with_base_url(listenbrainz_base_url())
+        .validate_token()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn listenbrainz_playing_now(
+    token: String,
+    artist: String,
+    title: String,
+    album: Option<String>,
+    duration_ms: u64,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<(), String> {
+    let client = network_client(mode, socks_port)?;
+    let track = ScrobbleTrack::new(artist, title)
+        .with_album(album)
+        .with_duration_ms(Some(duration_ms));
+    ListenBrainzClient::new(client, token)
+        .with_base_url(listenbrainz_base_url())
+        .playing_now(&track)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub async fn listenbrainz_scrobble(
+    token: String,
+    artist: String,
+    title: String,
+    album: Option<String>,
+    timestamp: i64,
+    duration_ms: u64,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<(), String> {
+    let client = network_client(mode, socks_port)?;
+    let track = ScrobbleTrack::new(artist, title)
+        .with_album(album)
+        .with_duration_ms(Some(duration_ms));
+    ListenBrainzClient::new(client, token)
+        .with_base_url(listenbrainz_base_url())
+        .scrobble(&track, timestamp)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Searches podcasts via the public iTunes Search API.
+pub async fn podcast_search(
+    query: String,
+    limit: u32,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Vec<PodcastShow>, String> {
+    let client = network_client(mode, socks_port)?;
+    PodcastClient::new(client)
+        .with_itunes_base(endpoint_base("itunes", "https://itunes.apple.com"))
+        .search(&query, limit)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Fetches and parses an RSS/Atom podcast feed (episode enclosure URLs are transient).
+pub async fn podcast_fetch_feed(
+    feed_url: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<PodcastFeed, String> {
+    let client = network_client(mode, socks_port)?;
+    PodcastClient::new(client)
+        .fetch_feed(&feed_url)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Exports a playlist to `m3u8`, `json` or `csv` (safe for re-import; no stream URLs).
+pub fn playlist_export(
+    name: String,
+    tracks: Vec<CanonicalTrack>,
+    format: String,
+) -> Result<String, String> {
+    export_playlist(&name, &tracks, &format)
 }
 
 /// Returns a platform path to the pinned sing-box binary if discoverable (env/bundle/third_party).

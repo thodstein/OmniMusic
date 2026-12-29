@@ -65,6 +65,7 @@ class PlaybackService : MediaLibraryService() {
     private lateinit var player: ExoPlayer
     private lateinit var core: OmniCore
     private lateinit var prefs: SharedPreferences
+    private lateinit var scrobbleTracker: NativeScrobbleTracker
     private var mediaSession: MediaLibrarySession? = null
     private val scope = CoroutineScope(SupervisorJob())
 
@@ -82,9 +83,11 @@ class PlaybackService : MediaLibraryService() {
         LibraryStore.init(this)
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         instance = this
+        scrobbleTracker = NativeScrobbleTracker(this, core, scope)
 
         // Register libsingbox.so with the Rust VPN engine off the main thread.
         scope.launch { core.ensureVpnInitialized() }
+        scrobbleTracker.flushQueue()
 
         val httpDataSourceFactory =
             DefaultHttpDataSource
@@ -133,6 +136,7 @@ class PlaybackService : MediaLibraryService() {
                     mediaItem: MediaItem?,
                     reason: Int,
                 ) {
+                    scrobbleTracker.onMediaItemTransition(mediaItem, player.isPlaying)
                     if (mediaItem != null) {
                         LibraryStore.addRecent(mediaItem)
                         persistPlaybackState(mediaItem, 0L)
@@ -142,10 +146,12 @@ class PlaybackService : MediaLibraryService() {
                 }
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    scrobbleTracker.onIsPlayingChanged(isPlaying)
                     if (!isPlaying) persistCurrentState()
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
+                    scrobbleTracker.onPlaybackStateChanged(playbackState)
                     if (playbackState == Player.STATE_ENDED) persistCurrentState()
                 }
             },
@@ -161,6 +167,10 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? = mediaSession
+
+    fun flushTrackers() {
+        if (::scrobbleTracker.isInitialized) scrobbleTracker.flushQueue()
+    }
 
     override fun onDestroy() {
         scope.cancel()
@@ -1179,6 +1189,10 @@ class PlaybackService : MediaLibraryService() {
 
         @Volatile
         private var instance: PlaybackService? = null
+
+        fun requestTrackerFlush() {
+            instance?.flushTrackers()
+        }
 
         /** Persists the full DspConfig JSON and re-applies EQ immediately if the service is alive. */
         fun applyDspConfig(

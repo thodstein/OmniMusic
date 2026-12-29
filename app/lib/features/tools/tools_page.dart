@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/database/app_database_repo.dart';
 import '../../src/rust/api.dart' as rust;
 import '../player/player_controller.dart';
 import 'tools_controller.dart';
@@ -32,6 +33,15 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
   final _tagArtist = TextEditingController();
   final _tagAlbum = TextEditingController();
   final _tagCover = TextEditingController();
+  String? _exportPlaylistId;
+
+  @override
+  void initState() {
+    super.initState();
+    Future.microtask(
+      () => ref.read(toolsControllerProvider.notifier).loadPlaylists(),
+    );
+  }
 
   @override
   void dispose() {
@@ -65,6 +75,108 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
+          Card(
+            child: ListTile(
+              key: const ValueKey('tools-open-podcasts'),
+              leading: const Icon(Icons.podcasts_rounded),
+              title: const Text('Подкасты и аудиокниги'),
+              subtitle: const Text(
+                'iTunes Search, RSS/Atom-ленты и воспроизведение эпизодов',
+              ),
+              trailing: const Icon(Icons.chevron_right_rounded),
+              onTap: () => context.push('/podcasts'),
+            ),
+          ),
+          _Card(
+            title: 'Экспорт плейлистов (M3U8 / JSON / CSV)',
+            subtitle:
+                'Сохраняет плейлист в <хранилище>/exports и показывает содержимое; '
+                'потоковые URL не записываются, файл пригоден для обратного импорта.',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButton<String>(
+                        key: const ValueKey('tools-export-playlist'),
+                        isExpanded: true,
+                        value:
+                            state.playlists.any(
+                              (p) => p.id == _exportPlaylistId,
+                            )
+                            ? _exportPlaylistId
+                            : null,
+                        hint: const Text('Выберите плейлист'),
+                        items: [
+                          for (final DbPlaylist playlist in state.playlists)
+                            DropdownMenuItem(
+                              value: playlist.id,
+                              child: Text(
+                                playlist.name,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                        ],
+                        onChanged: (value) =>
+                            setState(() => _exportPlaylistId = value),
+                      ),
+                    ),
+                    IconButton(
+                      key: const ValueKey('tools-export-refresh'),
+                      tooltip: 'Обновить список',
+                      onPressed: () => ref
+                          .read(toolsControllerProvider.notifier)
+                          .loadPlaylists(),
+                      icon: const Icon(Icons.refresh_rounded),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    for (final fmt in const ['m3u8', 'json', 'csv'])
+                      OutlinedButton(
+                        key: ValueKey('tools-export-$fmt'),
+                        onPressed: state.busy || _exportPlaylistId == null
+                            ? null
+                            : () {
+                                final selected = state.playlists.firstWhere(
+                                  (p) => p.id == _exportPlaylistId,
+                                );
+                                controller.exportPlaylist(selected, fmt);
+                              },
+                        child: Text(fmt.toUpperCase()),
+                      ),
+                  ],
+                ),
+                if (state.exportedPath != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child: Text(
+                      state.exportedPath!,
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+                if (state.exportedText != null)
+                  Container(
+                    margin: const EdgeInsets.only(top: 8),
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Colors.black26,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: SelectableText(
+                      state.exportedText!,
+                      maxLines: 8,
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                  ),
+              ],
+            ),
+          ),
           if (state.error != null)
             _Banner(text: state.error!, color: Colors.redAccent),
           if (state.info != null)

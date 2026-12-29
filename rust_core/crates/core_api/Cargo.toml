@@ -27,6 +27,7 @@ serde_json.workspace = true
 sources = { path = "../sources" }
 sync_engine = { path = "../sync_engine" }
 tokio.workspace = true
+trackers = { path = "../trackers" }
 updater = { path = "../updater" }
 vpn_engine = { path = "../vpn_engine" }
 wave_engine = { path = "../wave_engine" }

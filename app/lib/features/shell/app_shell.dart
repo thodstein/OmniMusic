@@ -317,6 +317,7 @@ class _AppShellState extends ConsumerState<AppShell> {
                   if (value == 'dsp') context.push('/dsp');
                   if (value == 'downloads') context.push('/downloads');
                   if (value == 'clips') context.push('/clips');
+                  if (value == 'podcasts') context.push('/podcasts');
                   if (value == 'tools') context.push('/tools');
                   if (value == 'qr') context.push('/qr');
                   if (value == 'radio') context.push('/radio-tools');
@@ -358,6 +359,15 @@ class _AppShellState extends ConsumerState<AppShell> {
                       contentPadding: EdgeInsets.zero,
                       leading: Icon(Icons.movie_rounded),
                       title: Text('Клипы и PiP'),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'podcasts',
+                    child: ListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      leading: Icon(Icons.podcasts_rounded),
+                      title: Text('Подкасты и аудиокниги'),
                     ),
                   ),
                   PopupMenuItem(
@@ -604,6 +614,12 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
       '/tools',
       'Тексты, аккорды и импорт',
       Icons.lyrics_rounded,
+    ),
+    _PaletteAction(
+      _PaletteKind.route,
+      '/podcasts',
+      'Подкасты и аудиокниги',
+      Icons.podcasts_rounded,
     ),
     _PaletteAction(
       _PaletteKind.route,

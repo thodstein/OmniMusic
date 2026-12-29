@@ -538,6 +538,23 @@ audio_visualizer,hud_page,car_mode_page}.dart`, `features/clips/*`, `features/to
   `Retry-After`, только неуспешные попытки по username), security-заголовки, 22 теста,
   `docs/SYNC_SERVER_DEPLOY.md`.
 - **Ограничения:** LAN без TLS/mTLS (только TCP/UDP discovery, состояние без секретов); внешние
-  `ffmpeg`/`fpcalc`/AcoustID key опциональны; репозиторий public, CI GitHub Actions зелёный
-  (`check-all` + `native-android`), релиз `v0.1.0` опубликован; ручная приёмка Android/DHU/AVRCP
-  и бенчмарки на устройстве — внешние шаги.
+  `ffmpeg`/`fpcalc`/AcoustID key опциональны; ручная приёмка Android/DHU/AVRCP и бенчмарки на
+  устройстве — внешние шаги.
+
+## 0.2.0 — трекеры, подкасты, экспорт, темы
+
+- **`trackers` (новый крейт):** `LastFmClient` (MD5 `api_sig`, `auth.getMobileSession`,
+  `updateNowPlaying`, `scrobble`, `love`, `track.getSimilar`), `ListenBrainzClient`
+  (`validate-token`, `playing_now`, `single`, `import` batch); сеть через `NetworkClient`.
+- **`sources::podcasts`:** iTunes Search API + RSS 2.0/Atom (`quick-xml`), без сохранения
+  enclosure URL в БД. **Миграция `0004`:** `podcast_subscriptions` + индекс очереди.
+- **Офлайн-очередь:** `offline_action_queue` (`scrobble.lastfm`, `scrobble.listenbrainz`) с
+  экспоненциальным backoff; Flutter `TrackerController` и native `NativeScrobbleTracker`.
+- **Экспорт:** `sources::export_playlist` — M3U8/JSON/CSV, round-trip с импортом.
+- **UI:** темы AMOLED/Dark/Light/System + 5 акцентов, страница подкастов `/podcasts`,
+  карточки скробблинга/экспорта в Settings/Tools; native `TrackerSettingsSection`,
+  `PodcastsSection`.
+- **Маршрутизация:** `lastfm`/`listenbrainz` в `config/endpoints_override.json`, суффиксы
+  `last.fm`, `audioscrobbler.com`, `listenbrainz.org` в `eu_proxy_suffixes`.
+- **Релиз:** `0.2.0` — публичный репозиторий, CI `check-all` + `native-android` и Release
+  workflow по тегу `v0.2.0`.

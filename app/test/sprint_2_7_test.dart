@@ -923,11 +923,16 @@ void main() {
       minute: 30,
       sourceRef: 'https://radio.example.org/alarm.mp3',
     );
-    await controller.checkAlarms(DateTime(2026, 12, 29, 7, 30));
+    final alarmNow = DateTime.now();
+    await controller.checkAlarms(
+      DateTime(alarmNow.year, alarmNow.month, alarmNow.day, 7, 30),
+    );
     await Future<void>.delayed(Duration.zero);
     expect(engine.requests.last.uri, 'https://radio.example.org/alarm.mp3');
     final alarm = (await db.alarms()).single;
-    expect(alarm.lastFiredDate, '2026-12-29');
+    final today =
+        '${alarmNow.year.toString().padLeft(4, '0')}-${alarmNow.month.toString().padLeft(2, '0')}-${alarmNow.day.toString().padLeft(2, '0')}';
+    expect(alarm.lastFiredDate, today);
     await controller.deleteAlarm(alarm.id);
     expect(await db.alarms(), isEmpty);
 

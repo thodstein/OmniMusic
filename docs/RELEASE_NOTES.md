@@ -1,6 +1,42 @@
-# OmniMusic 0.1.2 — релизные заметки
+# OmniMusic 0.2.0 — релизные заметки
 
-Дата подготовки: 2026-12-29. Версия: `0.1.2` (schema SQLite v3).
+Дата подготовки: 2026-12-30. Версия: `0.2.0` (schema SQLite v4).
+
+## 0.2.0 — трекеры, подкасты, экспорт и темы (/max)
+
+Проанализированы доноры (`BloomeeTunes`, `Metrolist`, `Echo`, `YumaPlayer`, `MusicPod`,
+`RadioDroid`, `Transistor`) и открытые аналоги Spotify/YouTube Music (Spotube, OuterTune,
+SimpMusic, Metrolist, Namida, Pano Scrobbler и др.); план и статусы — `docs/MAX_PLAN.md`.
+
+- **Скробблинг Last.fm и ListenBrainz** (`rust_core/crates/trackers`):
+  - Last.fm: `auth.getMobileSession`, `track.updateNowPlaying`, `track.scrobble`,
+    `track.love`, `track.getSimilar` с MD5-подписью `api_sig` и сортировкой параметров;
+  - ListenBrainz: `validate-token`, `playing_now`, `single`, пакетный `import`;
+  - порог скробблинга: длительность >30 с и ≥50% прослушивания (или завершение трека),
+    для неизвестной длины — 4 минуты; radio/подкасты не скробблятся;
+  - офлайн-очередь в `offline_action_queue` с экспоненциальным backoff и кнопкой
+    «Отправить очередь»; `now playing` на старте трека;
+  - секреты (Last.fm API key/secret/session, ListenBrainz token) — только в
+    `flutter_secure_storage` / Android Keystore; настройки в Settings и native Tools.
+- **Подкасты и аудиокниги**:
+  - Rust `sources::podcasts`: поиск через iTunes Search API, парсинг RSS 2.0 и Atom
+    (title/author/artwork/description, enclosure, duration `HH:MM:SS`/секунды, RFC 2822 и
+    ISO-даты, очистка HTML), лимит 500 эпизодов;
+  - миграция `0004`: `podcast_subscriptions` (только метаданные и feed URL; audio URL
+    эпизодов не сохраняется в БД) + индекс офлайн-очереди;
+  - Flutter-страница `/podcasts` (поиск, подписки, лента, воспроизведение через
+    `PlaybackKind.podcast`, resume длинных эпизодов); native `PodcastsSection`.
+- **Экспорт плейлистов**: M3U8 (с `#EXTINF/#EXTALB`, локальные пути или `omnimusic://track/…`),
+  JSON (`schema_version: 1`), CSV с экранированием; round-trip с импортом; сохранение в
+  `<storage>/exports` из экрана «Инструменты».
+- **Темы и оформление**: режимы AMOLED / Dark / Light / System и 5 акцентов Material 3
+  (violet, cyan, amber, rose, emerald); светлая тема; переключение в Settings без перезапуска.
+- **Маршрутизация**: эндпоинты `lastfm`/`listenbrainz` и суффиксы `last.fm`,
+  `audioscrobbler.com`, `listenbrainz.org` в `eu_proxy_suffixes` (in-app SOCKS5 в режиме Auto).
+- **Версия**: Flutter `0.2.0+4`, native Android versionCode 4, Rust workspace `0.2.0`.
+- **Тесты**: `trackers` 7, `sources` 46 (включая подкасты и экспорт), Flutter 42 (включая
+  `release_0_2_test.dart`: правила скробблинга, очередь, подкасты, темы), native JVM 24
+  (включая `ScrobblePolicyTest` 5), `xtask`/`sync_server` без регрессий.
 
 ## 0.1.2 — исправление воспроизведения YouTube Music
 

@@ -11,7 +11,11 @@ use core_models::{
 use network::{EndpointsConfig, NetworkClient, SplitRouter};
 use plugin_traits::MusicSource;
 use resolver::CascadeResolver;
-use sources::{LosslessRelaySource, SoundCloudSource, YoutubeVideoFallback, YtmSource};
+use sources::{
+    export_playlist, LosslessRelaySource, PodcastClient, SoundCloudSource, YoutubeVideoFallback,
+    YtmSource,
+};
+use trackers::{LastFmClient, ListenBrainzClient, ScrobbleTrack};
 use vpn_engine::{resolve_singbox_binary, validate_loopback_only_config, VpnEngine, VpnSettings};
 
 uniffi::setup_scaffolding!();
@@ -33,7 +37,7 @@ fn bridge_err(message: impl Into<String>) -> BridgeError {
     }
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone, uniffi::Record, serde::Serialize)]
 pub struct NativeTrack {
     pub id: String,
     pub title: String,
@@ -389,6 +393,241 @@ impl NativeCore {
         let stations = block_on(engine.search_stations(&query, None, None, limit))
             .map_err(|e| bridge_err(e.to_string()))?;
         Ok(stations.into_iter().map(map_radio_station).collect())
+    }
+
+    // ---- Trackers / podcasts / export (0.2.0) ---------------------------------------------
+    #[allow(clippy::too_many_arguments)]
+    pub fn lastfm_auth(
+        &self,
+        api_key: String,
+        api_secret: String,
+        username: String,
+        password: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        let lastfm = LastFmClient::new(client, api_key, api_secret)
+            .with_base_url(base_for("lastfm", trackers::LASTFM_DEFAULT_BASE_URL));
+        block_on(lastfm.auth_mobile_session(&username, &password))
+            .map_err(|e| bridge_err(e.to_string()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn lastfm_now_playing(
+        &self,
+        api_key: String,
+        api_secret: String,
+        session_key: String,
+        artist: String,
+        title: String,
+        album: Option<String>,
+        duration_ms: u64,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<(), BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        let track = ScrobbleTrack::new(artist, title)
+            .with_album(album)
+            .with_duration_ms(Some(duration_ms));
+        block_on(
+            LastFmClient::new(client, api_key, api_secret)
+                .with_base_url(base_for("lastfm", trackers::LASTFM_DEFAULT_BASE_URL))
+                .update_now_playing(&session_key, &track),
+        )
+        .map_err(|e| bridge_err(e.to_string()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn lastfm_scrobble(
+        &self,
+        api_key: String,
+        api_secret: String,
+        session_key: String,
+        artist: String,
+        title: String,
+        album: Option<String>,
+        timestamp: i64,
+        duration_ms: u64,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<(), BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        let track = ScrobbleTrack::new(artist, title)
+            .with_album(album)
+            .with_duration_ms(Some(duration_ms));
+        block_on(
+            LastFmClient::new(client, api_key, api_secret)
+                .with_base_url(base_for("lastfm", trackers::LASTFM_DEFAULT_BASE_URL))
+                .scrobble(&session_key, &track, timestamp),
+        )
+        .map_err(|e| bridge_err(e.to_string()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn lastfm_love(
+        &self,
+        api_key: String,
+        api_secret: String,
+        session_key: String,
+        artist: String,
+        title: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<(), BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        block_on(
+            LastFmClient::new(client, api_key, api_secret)
+                .with_base_url(base_for("lastfm", trackers::LASTFM_DEFAULT_BASE_URL))
+                .love(&session_key, &artist, &title),
+        )
+        .map_err(|e| bridge_err(e.to_string()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn lastfm_similar_json(
+        &self,
+        api_key: String,
+        api_secret: String,
+        artist: String,
+        title: String,
+        limit: u32,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        let tracks = block_on(
+            LastFmClient::new(client, api_key, api_secret)
+                .with_base_url(base_for("lastfm", trackers::LASTFM_DEFAULT_BASE_URL))
+                .similar_tracks(&artist, &title, limit),
+        )
+        .map_err(|e| bridge_err(e.to_string()))?;
+        let native: Vec<NativeTrack> = tracks.into_iter().map(map_track).collect();
+        serde_json::to_string(&native).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    pub fn listenbrainz_validate_token(
+        &self,
+        token: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        block_on(
+            ListenBrainzClient::new(client, token)
+                .with_base_url(base_for(
+                    "listenbrainz",
+                    trackers::LISTENBRAINZ_DEFAULT_BASE_URL,
+                ))
+                .validate_token(),
+        )
+        .map_err(|e| bridge_err(e.to_string()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn listenbrainz_playing_now(
+        &self,
+        token: String,
+        artist: String,
+        title: String,
+        album: Option<String>,
+        duration_ms: u64,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<(), BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        let track = ScrobbleTrack::new(artist, title)
+            .with_album(album)
+            .with_duration_ms(Some(duration_ms));
+        block_on(
+            ListenBrainzClient::new(client, token)
+                .with_base_url(base_for(
+                    "listenbrainz",
+                    trackers::LISTENBRAINZ_DEFAULT_BASE_URL,
+                ))
+                .playing_now(&track),
+        )
+        .map_err(|e| bridge_err(e.to_string()))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn listenbrainz_scrobble(
+        &self,
+        token: String,
+        artist: String,
+        title: String,
+        album: Option<String>,
+        timestamp: i64,
+        duration_ms: u64,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<(), BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        let track = ScrobbleTrack::new(artist, title)
+            .with_album(album)
+            .with_duration_ms(Some(duration_ms));
+        block_on(
+            ListenBrainzClient::new(client, token)
+                .with_base_url(base_for(
+                    "listenbrainz",
+                    trackers::LISTENBRAINZ_DEFAULT_BASE_URL,
+                ))
+                .scrobble(&track, timestamp),
+        )
+        .map_err(|e| bridge_err(e.to_string()))
+    }
+
+    /// Podcast search JSON (`Vec<PodcastShow>`).
+    pub fn podcast_search_json(
+        &self,
+        query: String,
+        limit: u32,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        let shows = block_on(
+            PodcastClient::new(client)
+                .with_itunes_base(base_for("itunes", "https://itunes.apple.com"))
+                .search(&query, limit),
+        )
+        .map_err(|e| bridge_err(e.to_string()))?;
+        serde_json::to_string(&shows).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    /// Podcast feed JSON (`PodcastFeed`; episode enclosure URLs are transient).
+    pub fn podcast_fetch_feed_json(
+        &self,
+        feed_url: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let client = make_client(mode, socks_port)?;
+        let feed = block_on(PodcastClient::new(client).fetch_feed(&feed_url))
+            .map_err(|e| bridge_err(e.to_string()))?;
+        serde_json::to_string(&feed).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    /// Exports playlist JSON (`Vec<CanonicalTrack>` serialized) to m3u8/json/csv.
+    pub fn playlist_export(
+        &self,
+        name: String,
+        tracks_json: String,
+        format: String,
+    ) -> Result<String, BridgeError> {
+        let tracks: Vec<CanonicalTrack> =
+            serde_json::from_str(&tracks_json).map_err(|e| bridge_err(e.to_string()))?;
+        export_playlist(&name, &tracks, &format).map_err(bridge_err)
     }
 
     /// Fetches lyrics via LRCLIB -> NetEase -> YTM and returns JSON of core LyricsBundle.

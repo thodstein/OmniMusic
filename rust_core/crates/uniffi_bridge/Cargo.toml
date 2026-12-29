@@ -26,11 +26,13 @@ radio_engine = { path = "../radio_engine" }
 reqwest.workspace = true
 rqrr.workspace = true
 resolver = { path = "../resolver" }
+serde.workspace = true
 serde_json.workspace = true
 sources = { path = "../sources" }
 sync_engine = { path = "../sync_engine" }
 thiserror.workspace = true
 tokio.workspace = true
+trackers = { path = "../trackers" }
 uniffi = { version = "0.33", features = ["cli"] }
 updater = { path = "../updater" }
 vpn_engine = { path = "../vpn_engine" }

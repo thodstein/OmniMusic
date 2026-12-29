@@ -59,6 +59,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.Locale
@@ -2239,4 +2240,396 @@ private fun ScreenErrorText(text: String) {
         color = MaterialTheme.colorScheme.error,
         style = MaterialTheme.typography.bodySmall,
     )
+}
+
+@Composable
+internal fun TrackerSettingsSection(
+    core: OmniCore,
+    onMessage: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var prefs by remember { mutableStateOf(TrackerPrefs.load(context)) }
+    var lastfmKey by remember {
+        mutableStateOf(SecureSecretStore.get(context, TrackerSecrets.LASTFM_API_KEY) ?: "")
+    }
+    var lastfmSecret by remember {
+        mutableStateOf(SecureSecretStore.get(context, TrackerSecrets.LASTFM_API_SECRET) ?: "")
+    }
+    var lastfmUser by remember {
+        mutableStateOf(SecureSecretStore.get(context, TrackerSecrets.LASTFM_USERNAME) ?: "")
+    }
+    var lastfmPassword by remember { mutableStateOf("") }
+    var lastfmStatus by remember {
+        mutableStateOf(SecureSecretStore.get(context, TrackerSecrets.LASTFM_USERNAME) ?: "не настроен")
+    }
+    var listenbrainzToken by remember {
+        mutableStateOf(SecureSecretStore.get(context, TrackerSecrets.LISTENBRAINZ_TOKEN) ?: "")
+    }
+    var listenbrainzStatus by remember {
+        mutableStateOf(SecureSecretStore.get(context, TrackerSecrets.LISTENBRAINZ_USER) ?: "не настроен")
+    }
+    var pending by remember { mutableStateOf(0) }
+    var busy by remember { mutableStateOf(false) }
+
+    fun refreshPending() {
+        pending = runCatching { OmniDatabase.get(context).offlineQueueCount() }.getOrDefault(0)
+    }
+
+    LaunchedEffect(Unit) { refreshPending() }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Скробблинг: Last.fm и ListenBrainz", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Секреты хранятся в Android Keystore (SecureSecretStore); ошибки сети уходят в offline_action_queue.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = {
+                    prefs = prefs.copy(scrobbleEnabled = !prefs.scrobbleEnabled)
+                    TrackerPrefs.save(context, prefs)
+                },
+            ) { Text(if (prefs.scrobbleEnabled) "Скробблинг: вкл" else "Скробблинг: выкл") }
+            OutlinedButton(
+                onClick = {
+                    PlaybackService.requestTrackerFlush()
+                    refreshPending()
+                    onMessage("Очередь скробблинга отправляется")
+                },
+            ) { Text("Отправить очередь ($pending)") }
+        }
+        Text("Last.fm: $lastfmStatus", style = MaterialTheme.typography.labelMedium)
+        OutlinedTextField(
+            value = lastfmKey,
+            onValueChange = { lastfmKey = it },
+            label = { Text("Last.fm API key") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = lastfmSecret,
+            onValueChange = { lastfmSecret = it },
+            label = { Text("Last.fm shared secret") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = lastfmUser,
+            onValueChange = { lastfmUser = it },
+            label = { Text("Last.fm логин") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = lastfmPassword,
+            onValueChange = { lastfmPassword = it },
+            label = { Text("Last.fm пароль (для входа)") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                enabled = !busy,
+                onClick = {
+                    busy = true
+                    scope.launch {
+                        core.lastfmAuth(lastfmKey.trim(), lastfmSecret.trim(), lastfmUser.trim(), lastfmPassword).fold(
+                            onSuccess = { session ->
+                                SecureSecretStore.put(context, TrackerSecrets.LASTFM_API_KEY, lastfmKey.trim())
+                                SecureSecretStore.put(context, TrackerSecrets.LASTFM_API_SECRET, lastfmSecret.trim())
+                                SecureSecretStore.put(context, TrackerSecrets.LASTFM_SESSION_KEY, session)
+                                SecureSecretStore.put(context, TrackerSecrets.LASTFM_USERNAME, lastfmUser.trim())
+                                prefs = prefs.copy(lastfmEnabled = true)
+                                TrackerPrefs.save(context, prefs)
+                                lastfmStatus = "подключён: ${lastfmUser.trim()}"
+                                lastfmPassword = ""
+                                onMessage("Last.fm подключён")
+                            },
+                            onFailure = { onMessage(it.message ?: "Last.fm ошибка") },
+                        )
+                        busy = false
+                    }
+                },
+            ) { Text("Войти в Last.fm") }
+            OutlinedButton(
+                onClick = {
+                    listOf(
+                        TrackerSecrets.LASTFM_API_KEY,
+                        TrackerSecrets.LASTFM_API_SECRET,
+                        TrackerSecrets.LASTFM_SESSION_KEY,
+                        TrackerSecrets.LASTFM_USERNAME,
+                    ).forEach { SecureSecretStore.remove(context, it) }
+                    prefs = prefs.copy(lastfmEnabled = false)
+                    TrackerPrefs.save(context, prefs)
+                    lastfmStatus = "не настроен"
+                },
+            ) { Text("Отключить Last.fm") }
+        }
+        HorizontalDivider()
+        Text("ListenBrainz: $listenbrainzStatus", style = MaterialTheme.typography.labelMedium)
+        OutlinedTextField(
+            value = listenbrainzToken,
+            onValueChange = { listenbrainzToken = it },
+            label = { Text("ListenBrainz user token") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                enabled = !busy,
+                onClick = {
+                    busy = true
+                    scope.launch {
+                        core.listenbrainzValidateToken(listenbrainzToken.trim()).fold(
+                            onSuccess = { username ->
+                                SecureSecretStore.put(
+                                    context,
+                                    TrackerSecrets.LISTENBRAINZ_TOKEN,
+                                    listenbrainzToken.trim(),
+                                )
+                                SecureSecretStore.put(context, TrackerSecrets.LISTENBRAINZ_USER, username)
+                                prefs = prefs.copy(listenbrainzEnabled = true)
+                                TrackerPrefs.save(context, prefs)
+                                listenbrainzStatus = "подключён: $username"
+                                onMessage("ListenBrainz подключён")
+                            },
+                            onFailure = { onMessage(it.message ?: "ListenBrainz ошибка") },
+                        )
+                        busy = false
+                    }
+                },
+            ) { Text("Подключить ListenBrainz") }
+            OutlinedButton(
+                onClick = {
+                    SecureSecretStore.remove(context, TrackerSecrets.LISTENBRAINZ_TOKEN)
+                    SecureSecretStore.remove(context, TrackerSecrets.LISTENBRAINZ_USER)
+                    prefs = prefs.copy(listenbrainzEnabled = false)
+                    TrackerPrefs.save(context, prefs)
+                    listenbrainzStatus = "не настроен"
+                },
+            ) { Text("Отключить ListenBrainz") }
+        }
+    }
+}
+
+@Composable
+internal fun PodcastsSection(
+    core: OmniCore,
+    controller: MediaController?,
+    onMessage: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var query by rememberSaveable { mutableStateOf("") }
+    var shows by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var subscriptions by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var feed by remember { mutableStateOf<JSONObject?>(null) }
+    var episodes by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
+    var busy by remember { mutableStateOf(false) }
+
+    fun refreshSubscriptions() {
+        subscriptions = runCatching { OmniDatabase.get(context).listPodcastSubscriptions() }.getOrDefault(emptyList())
+    }
+
+    fun openFeed(feedUrl: String) {
+        busy = true
+        scope.launch {
+            core.podcastFetchFeedJson(feedUrl).fold(
+                onSuccess = { json ->
+                    val parsed = runCatching { JSONObject(json) }.getOrNull()
+                    feed = parsed
+                    episodes =
+                        parsed?.optJSONArray("episodes")?.let { array ->
+                            (0 until array.length()).mapNotNull { index -> array.optJSONObject(index) }
+                        } ?: emptyList()
+                },
+                onFailure = { onMessage(it.message ?: "Лента подкаста недоступна") },
+            )
+            busy = false
+        }
+    }
+
+    LaunchedEffect(Unit) { refreshSubscriptions() }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Подкасты и аудиокниги", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Поиск через iTunes Search API и RSS/Atom-ленты. URL эпизодов не сохраняется в БД.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                label = { Text("Название подкаста") },
+                singleLine = true,
+                modifier = Modifier.weight(1f),
+            )
+            Button(
+                enabled = !busy && query.isNotBlank(),
+                onClick = {
+                    busy = true
+                    scope.launch {
+                        core.podcastSearchJson(query.trim()).fold(
+                            onSuccess = { json ->
+                                shows =
+                                    runCatching { JSONArray(json) }.getOrNull()?.let { array ->
+                                        (0 until array.length()).mapNotNull { index -> array.optJSONObject(index) }
+                                    } ?: emptyList()
+                                if (shows.isEmpty()) onMessage("Подкасты не найдены")
+                            },
+                            onFailure = { onMessage(it.message ?: "Поиск подкастов не удался") },
+                        )
+                        busy = false
+                    }
+                },
+            ) { Text("Найти") }
+        }
+        if (busy) CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+        shows.forEach { show ->
+            val showId = show.optString("id")
+            val feedUrl = show.optString("feed_url")
+            val title = show.optString("title")
+            val author = show.optString("author")
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(title, style = MaterialTheme.typography.titleSmall)
+                    Text(author, style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            enabled = !busy && feedUrl.isNotBlank(),
+                            onClick = { openFeed(feedUrl) },
+                        ) { Text("Лента") }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    OmniDatabase.get(context).savePodcastSubscription(
+                                        feedUrl = feedUrl,
+                                        title = title,
+                                        author = author,
+                                        artworkUrl = show.optString("artwork_url").ifBlank { null },
+                                        description = show.optString("description"),
+                                    )
+                                }
+                                refreshSubscriptions()
+                                onMessage("Подписка добавлена: $title")
+                            },
+                        ) { Text("Подписаться") }
+                    }
+                }
+            }
+            if (showId.isBlank()) {}
+        }
+        if (subscriptions.isNotEmpty()) {
+            Text("Мои подписки", style = MaterialTheme.typography.labelLarge)
+            subscriptions.forEach { sub ->
+                val title = sub.optString("title")
+                val feedUrl = sub.optString("feed_url")
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(title, style = MaterialTheme.typography.bodyMedium)
+                            Text(sub.optString("author"), style = MaterialTheme.typography.bodySmall)
+                        }
+                        OutlinedButton(
+                            enabled = !busy,
+                            onClick = { openFeed(feedUrl) },
+                        ) { Text("Открыть") }
+                        TextButton(
+                            onClick = {
+                                runCatching { OmniDatabase.get(context).deletePodcastSubscription(feedUrl) }
+                                refreshSubscriptions()
+                                if (feed?.optJSONObject("show")?.optString("feed_url") == feedUrl) {
+                                    feed = null
+                                    episodes = emptyList()
+                                }
+                            },
+                        ) { Text("Удалить") }
+                    }
+                }
+            }
+        }
+        feed?.optJSONObject("show")?.let { show ->
+            val showTitle = show.optString("title")
+            val feedUrl = show.optString("feed_url")
+            Text(showTitle, style = MaterialTheme.typography.titleMedium)
+            Text(show.optString("author"), style = MaterialTheme.typography.bodySmall)
+            TextButton(
+                onClick = {
+                    runCatching {
+                        OmniDatabase.get(context).savePodcastSubscription(
+                            feedUrl = feedUrl,
+                            title = showTitle,
+                            author = show.optString("author"),
+                            artworkUrl = show.optString("artwork_url").ifBlank { null },
+                            description = show.optString("description"),
+                        )
+                    }
+                    refreshSubscriptions()
+                    onMessage("Подписка добавлена: $showTitle")
+                },
+            ) { Text("Подписаться на ленту") }
+        }
+        if (feed != null && episodes.isEmpty()) {
+            Text("В ленте нет эпизодов", style = MaterialTheme.typography.bodySmall)
+        }
+        episodes.forEach { episode ->
+            val title = episode.optString("title")
+            val showTitle = episode.optString("show_title")
+            val audioUrl = episode.optString("audio_url")
+            val artworkUrl = episode.optString("artwork_url").ifBlank { null }
+            val durationMs = episode.optLong("duration_ms")
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(title, style = MaterialTheme.typography.bodyMedium)
+                        val desc = episode.optString("description")
+                        if (desc.isNotBlank()) {
+                            Text(
+                                desc,
+                                style = MaterialTheme.typography.bodySmall,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    TextButton(
+                        enabled = controller != null && audioUrl.startsWith("http"),
+                        onClick = {
+                            val item =
+                                MediaItem
+                                    .Builder()
+                                    .setMediaId("podcast:${episode.optString("id")}")
+                                    .setUri(audioUrl)
+                                    .setMediaMetadata(
+                                        MediaMetadata
+                                            .Builder()
+                                            .setTitle(title)
+                                            .setArtist(showTitle)
+                                            .setAlbumTitle(showTitle)
+                                            .setArtworkUri(artworkUrl?.let { Uri.parse(it) })
+                                            .setDurationMs(durationMs.takeIf { it > 0 })
+                                            .build(),
+                                    ).build()
+                            controller?.setMediaItem(item)
+                            controller?.prepare()
+                            controller?.play()
+                            onMessage("Воспроизведение: $title")
+                        },
+                    ) { Text("Слушать") }
+                }
+            }
+        }
+    }
 }
