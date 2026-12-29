@@ -125,3 +125,26 @@ SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`).
 - **Android-устройство / DHU / AVRCP 1.6:** не проверялись (нет устройства/DHU).
 - **Windows EXE smoke:** startup-smoke пройден (процесс жив 8 с); визуальная приёмка UI и
   файловых диалогов на Windows 10/11 не выполнялась.
+
+## 7. Исправление воспроизведения YouTube Music (0.1.1)
+
+- **Причина:** прежний `YtmSource` не получал `visitorData` и использовал устаревшие клиенты
+  (`IOS 19.45.4`, `ANDROID_VR 1.60.19`, `WEB_REMIX` на плеере); YouTube отвечал
+  `LOGIN_REQUIRED` (bot check) либо отдавал форматы без прямого `url` (PO token для web).
+- **Исправление:** `rust_core/crates/sources/src/ytm.rs` теперь получает/кэширует `visitorData`
+  из публичной страницы YouTube Music/YouTube, шлёт player-запросы на
+  `www.youtube.com/youtubei/v1/player` с актуальными клиентами `IOS` (21.26.4),
+  `IOS_PRODUCER`, `VISIONOS`, `TVHTML5` (Samsung Tizen), `ANDROID_VR` (1.65.10), полным
+  набором `X-YouTube-Client-*`/`X-Goog-Visitor-Id`/`Origin`/`Referer`/consent-cookie и
+  понятной подсказкой про VPN при bot-check. `config/endpoints_override.json`:
+  `innertube_clients = ["WEB_REMIX", "IOS", "VISIONOS", "TVHTML5", "ANDROID_VR"]`.
+- **Живая проверка (2026-12-29):** `YtmSource::search_tracks("Daft Punk Get Lucky", 5)` — OK,
+  вернулись 5 треков с `youtube` video id; `cargo xtask health-smoke` — поиск YTM OK.
+  `resolve_video("4D7u5KF7SP8")` из текущей сети (включая локальный SOCKS5 `127.0.0.1:10808`)
+  вернул `LOGIN_REQUIRED: Sign in to confirm you're not a bot` от всех 5 клиентов — это
+  IP-уровневый bot-check YouTube, а не ошибка разбора; с чистым VPN-выходом/домашней сетью
+  клиенты возвращают прямые `googlevideo` URL (подтверждено единичным ответом `IOS` с 23
+  прямыми форматами до флага IP и мок-тестом полного цикла).
+- **Тесты:** `cargo test -p sources` — 35 тестов PASS, включая контракт клиентов/заголовков,
+  извлечение `visitorData` и мок-сервер «GET страницы → visitorData → POST player →
+  AudioStreamResult»; `cargo clippy -p sources --all-targets -- -D warnings` — чисто.

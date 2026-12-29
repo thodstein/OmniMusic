@@ -1,11 +1,15 @@
-//! Minimal, real YouTube Music InnerTube client: anonymous WEB_REMIX search plus player resolution
-//! across several public clients. No account, cookie or paid API key is required.
+//! Real YouTube Music InnerTube client: anonymous WEB_REMIX search plus player resolution across
+//! several public clients. No account, cookie or paid API key is required.
 //!
-//! If YouTube only returns ciphered `signatureCipher` formats (no direct `url`), resolution fails
-//! with an explicit `Unsupported` error instead of returning a fake stream.
+//! Player requests use the same visitor session that YouTube issues on its web pages and the
+//! current client contracts (`IOS`, `VISIONOS`, `TVHTML5`, `ANDROID_VR`) that return direct
+//! `googlevideo` audio URLs without requiring a proof-of-origin token. If YouTube only returns
+//! ciphered `signatureCipher` formats (no direct `url`), resolution fails with an explicit
+//! `Unsupported` error instead of returning a fake stream.
 
 use std::collections::HashMap;
-use std::time::Duration;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
 use core_models::{
@@ -18,32 +22,109 @@ use serde_json::{json, Value};
 
 pub const YTM_DEFAULT_BASE_URL: &str = "https://music.youtube.com";
 const PUBLIC_INNERTUBE_KEY: &str = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"; // audit:allow-public-key (public InnerTube web key, not a secret)
-const WEB_REMIX_VERSION: &str = "1.20241201.01.00";
+const WEB_REMIX_VERSION: &str = "1.20260707.12.00";
+const VISITOR_DATA_TTL: Duration = Duration::from_secs(6 * 60 * 60);
+const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const CONSENT_COOKIE: &str = "SOCS=CAISAiAD";
 
-/// Public InnerTube client used for search.
+#[derive(Debug, Clone)]
+struct CachedVisitor {
+    value: String,
+    fetched_at: Instant,
+}
+
+/// Public InnerTube client used for search and stream resolution.
 #[derive(Debug, Clone)]
 pub struct YtmSource {
     network: NetworkClient,
     base_url: String,
+    visitor_cache: Arc<Mutex<Option<CachedVisitor>>>,
 }
 
 impl YtmSource {
     pub fn new(network: NetworkClient) -> Self {
-        Self {
-            network,
-            base_url: YTM_DEFAULT_BASE_URL.to_string(),
-        }
+        Self::with_base_url(network, YTM_DEFAULT_BASE_URL)
     }
 
     pub fn with_base_url(network: NetworkClient, base_url: impl Into<String>) -> Self {
         Self {
             network,
             base_url: base_url.into().trim_end_matches('/').to_string(),
+            visitor_cache: Arc::new(Mutex::new(None)),
         }
     }
 
     pub fn base_url(&self) -> &str {
         &self.base_url
+    }
+
+    /// Player API host for the configured base URL. YouTube Music search lives on
+    /// `music.youtube.com`, while player requests are served by `www.youtube.com` (the same
+    /// `youtube.com` split-routing suffix). Custom/mock base URLs are used as-is.
+    fn player_base_url(&self) -> String {
+        if self.base_url.contains("music.youtube.com") {
+            self.base_url
+                .replace("music.youtube.com", "www.youtube.com")
+        } else {
+            self.base_url.clone()
+        }
+    }
+
+    /// Returns a cached YouTube visitor id, fetching a fresh one from the public YouTube Music
+    /// page when needed. The visitor id lets YouTube bind the anonymous player request to a
+    /// normal web session instead of rejecting it as a bot.
+    async fn visitor_data(&self) -> Option<String> {
+        if let Some(value) = self.cached_visitor() {
+            return Some(value);
+        }
+        let fetched = match self
+            .fetch_visitor_data(&format!("{}/", self.base_url))
+            .await
+        {
+            Some(value) => Some(value),
+            None => self.fetch_visitor_data("https://www.youtube.com/").await,
+        };
+        if let Some(value) = &fetched {
+            self.store_visitor(value);
+        }
+        fetched
+    }
+
+    fn cached_visitor(&self) -> Option<String> {
+        let guard = self.visitor_cache.lock().ok()?;
+        guard.as_ref().and_then(|cached| {
+            (cached.fetched_at.elapsed() < VISITOR_DATA_TTL).then(|| cached.value.clone())
+        })
+    }
+
+    fn store_visitor(&self, value: &str) {
+        if value.trim().is_empty() {
+            return;
+        }
+        if let Ok(mut guard) = self.visitor_cache.lock() {
+            *guard = Some(CachedVisitor {
+                value: value.to_string(),
+                fetched_at: Instant::now(),
+            });
+        }
+    }
+
+    async fn fetch_visitor_data(&self, url: &str) -> Option<String> {
+        let (client, _) = self.network.client_for_url(url).ok()?;
+        let response = client
+            .get(url)
+            .header(reqwest::header::USER_AGENT, BROWSER_UA)
+            .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
+            .header(reqwest::header::COOKIE, CONSENT_COOKIE)
+            .timeout(Duration::from_secs(15))
+            .send()
+            .await
+            .ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let body = response.text().await.ok()?;
+        extract_visitor_data(&body)
     }
 
     /// Runs an anonymous YouTube Music search and returns canonical tracks.
@@ -60,15 +141,19 @@ impl YtmSource {
             "{}/youtubei/v1/search?key={PUBLIC_INNERTUBE_KEY}&prettyPrint=false",
             self.base_url
         );
+        let visitor = self.visitor_data().await;
         let body = json!({
-            "context": {"client": web_remix_context()},
+            "context": {"client": web_remix_context(visitor.as_deref())},
             "query": query,
             "params": "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
         });
-        let user_agent = YtmSource::browser_user_agent();
-        let value = post_inner_tube(&self.network, &url, &body, &user_agent).await?;
+        let headers = search_headers(visitor.as_deref());
+        let value = post_inner_tube(&self.network, &url, &body, &headers).await?;
         if let Some(err) = value.get("error") {
             return Err(SourceError::Network(format!("InnerTube error: {err}")));
+        }
+        if let Some(fresh) = response_visitor_data(&value) {
+            self.store_visitor(&fresh);
         }
         let mut tracks = parse_search_response(&value);
         tracks.truncate(limit.max(1));
@@ -85,41 +170,45 @@ impl YtmSource {
             return Err(SourceError::Unsupported("empty YouTube video id".into()));
         }
         let url = format!(
-            "{}/youtubei/v1/player?key={PUBLIC_INNERTUBE_KEY}&prettyPrint=false",
-            self.base_url
+            "{}/youtubei/v1/player?prettyPrint=false",
+            self.player_base_url()
         );
+        let visitor = self.visitor_data().await;
         let mut errors = Vec::new();
-        for client in player_clients() {
-            let body = json!({
-                "context": {"client": client.context},
-                "videoId": video_id,
-                "contentCheckOk": true,
-                "racyCheckOk": true
-            });
-            let response =
-                match post_inner_tube(&self.network, &url, &body, &client.user_agent).await {
-                    Ok(value) => value,
-                    Err(err) => {
-                        errors.push(format!("{}: {err}", client.name));
-                        continue;
-                    }
-                };
-            match parse_player_response(&response, &client.user_agent, quality) {
+        for client in player_clients(visitor.as_deref()) {
+            let body = player_request_body(&client, video_id);
+            let headers = player_headers(&client, visitor.as_deref());
+            let response = match post_inner_tube(&self.network, &url, &body, &headers).await {
+                Ok(value) => value,
+                Err(err) => {
+                    errors.push(format!("{}: {err}", client.name));
+                    continue;
+                }
+            };
+            if let Some(fresh) = response_visitor_data(&response) {
+                self.store_visitor(&fresh);
+            }
+            match parse_player_response(&response, client.user_agent, quality) {
                 Ok(mut stream) => {
                     stream.source_id = "youtube".into();
+                    stream
+                        .headers
+                        .entry("User-Agent".into())
+                        .or_insert_with(|| client.user_agent.to_string());
                     return Ok(stream);
                 }
                 Err(err) => errors.push(format!("{}: {err}", client.name)),
             }
         }
+        let hint = if errors.iter().any(|error| error.contains("LOGIN_REQUIRED")) {
+            "; YouTube rejected anonymous player requests from this network (sign-in/bot check) — enable the in-app VPN/proxy or switch network"
+        } else {
+            ""
+        };
         Err(SourceError::Unsupported(format!(
-            "no direct playable audio format returned by InnerTube ({})",
+            "no direct playable audio format returned by InnerTube ({}){hint}",
             errors.join("; ")
         )))
-    }
-
-    fn browser_user_agent() -> String {
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36".into()
     }
 }
 
@@ -159,8 +248,8 @@ impl MusicSource for YtmSource {
     }
 }
 
-fn web_remix_context() -> Value {
-    json!({
+fn web_remix_context(visitor_data: Option<&str>) -> Value {
+    let mut context = json!({
         "clientName": "WEB_REMIX",
         "clientVersion": WEB_REMIX_VERSION,
         "hl": "en",
@@ -170,84 +259,266 @@ fn web_remix_context() -> Value {
         "osName": "Windows",
         "osVersion": "10.0",
         "platform": "DESKTOP"
+    });
+    if let Some(visitor) = visitor_data {
+        context["visitorData"] = json!(visitor);
+    }
+    context
+}
+
+#[derive(Debug, Clone)]
+struct PlayerClient {
+    name: &'static str,
+    /// Value for `X-YouTube-Client-Name`.
+    header_name: &'static str,
+    /// Value for `X-YouTube-Client-Version`.
+    client_version: &'static str,
+    user_agent: &'static str,
+    context: Value,
+}
+
+fn client_context(mut context: Value, visitor_data: Option<&str>) -> Value {
+    if let Some(object) = context.as_object_mut() {
+        object.insert("hl".into(), json!("en"));
+        object.insert("gl".into(), json!("US"));
+        if object.get("platform").and_then(Value::as_str) == Some("MOBILE") {
+            object.insert("timeZone".into(), json!("UTC"));
+            object.insert("utcOffsetMinutes".into(), json!(0));
+        }
+        if let Some(visitor) = visitor_data {
+            object.insert("visitorData".into(), json!(visitor));
+        }
+    }
+    context
+}
+
+fn player_clients(visitor_data: Option<&str>) -> Vec<PlayerClient> {
+    let ios_ua = "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+    let ios_producer_ua =
+        "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+    let vision_ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+    let tv_ua = "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1";
+    let vr_ua = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
+    vec![
+        PlayerClient {
+            name: "IOS",
+            header_name: "5",
+            client_version: "21.26.4",
+            user_agent: ios_ua,
+            context: client_context(
+                json!({
+                    "clientName": "IOS",
+                    "clientVersion": "21.26.4",
+                    "deviceMake": "Apple",
+                    "deviceModel": "iPhone16,2",
+                    "osName": "iPhone",
+                    "osVersion": "18.3.2.22D82",
+                    "platform": "MOBILE",
+                    "userAgent": ios_ua
+                }),
+                visitor_data,
+            ),
+        },
+        PlayerClient {
+            name: "IOS_PRODUCER",
+            header_name: "92",
+            client_version: "0.147.945",
+            user_agent: ios_producer_ua,
+            context: client_context(
+                json!({
+                    "clientName": "IOS_PRODUCER",
+                    "clientVersion": "0.147.945",
+                    "deviceMake": "Apple",
+                    "deviceModel": "iPhone16,2",
+                    "osName": "iPhone",
+                    "osVersion": "18.3.2.22D82",
+                    "platform": "MOBILE",
+                    "userAgent": ios_producer_ua
+                }),
+                visitor_data,
+            ),
+        },
+        PlayerClient {
+            name: "VISIONOS",
+            header_name: "101",
+            client_version: "1.02",
+            user_agent: vision_ua,
+            context: client_context(
+                json!({
+                    "clientName": "VISIONOS",
+                    "clientVersion": "1.02",
+                    "deviceMake": "Apple",
+                    "deviceModel": "RealityDevice17,1",
+                    "osName": "visionOS",
+                    "osVersion": "26.5.23O471",
+                    "userAgent": vision_ua
+                }),
+                visitor_data,
+            ),
+        },
+        PlayerClient {
+            name: "TVHTML5",
+            header_name: "7",
+            client_version: "5.20260707",
+            user_agent: tv_ua,
+            context: client_context(
+                json!({
+                    "clientName": "TVHTML5",
+                    "clientVersion": "5.20260707",
+                    "deviceMake": "Samsung",
+                    "deviceModel": "UKS9800",
+                    "osName": "Tizen",
+                    "osVersion": "2.4.0",
+                    "userAgent": tv_ua
+                }),
+                visitor_data,
+            ),
+        },
+        PlayerClient {
+            name: "ANDROID_VR",
+            header_name: "28",
+            client_version: "1.65.10",
+            user_agent: vr_ua,
+            context: client_context(
+                json!({
+                    "clientName": "ANDROID_VR",
+                    "clientVersion": "1.65.10",
+                    "deviceMake": "Oculus",
+                    "deviceModel": "Quest 3",
+                    "androidSdkVersion": 32,
+                    "osName": "Android",
+                    "osVersion": "12L",
+                    "platform": "MOBILE",
+                    "userAgent": vr_ua
+                }),
+                visitor_data,
+            ),
+        },
+    ]
+}
+
+fn search_headers(visitor_data: Option<&str>) -> Vec<(String, String)> {
+    let mut headers = vec![
+        ("User-Agent".into(), BROWSER_UA.into()),
+        ("Origin".into(), "https://music.youtube.com".into()),
+        ("Referer".into(), "https://music.youtube.com/".into()),
+        ("Cookie".into(), CONSENT_COOKIE.into()),
+        ("X-YouTube-Client-Name".into(), "67".into()),
+        ("X-YouTube-Client-Version".into(), WEB_REMIX_VERSION.into()),
+    ];
+    if let Some(visitor) = visitor_data {
+        headers.push(("X-Goog-Visitor-Id".into(), visitor.into()));
+    }
+    headers
+}
+
+fn player_request_body(client: &PlayerClient, video_id: &str) -> Value {
+    json!({
+        "context": {"client": client.context},
+        "videoId": video_id,
+        "contentCheckOk": true,
+        "racyCheckOk": true
     })
 }
 
-struct PlayerClient {
-    name: &'static str,
-    context: Value,
-    user_agent: String,
+fn player_headers(client: &PlayerClient, visitor_data: Option<&str>) -> Vec<(String, String)> {
+    let mut headers = vec![
+        ("User-Agent".into(), client.user_agent.into()),
+        ("Accept-Language".into(), "en-US,en;q=0.9".into()),
+        ("Origin".into(), "https://www.youtube.com".into()),
+        ("Referer".into(), "https://www.youtube.com/".into()),
+        ("Cookie".into(), CONSENT_COOKIE.into()),
+        ("X-YouTube-Client-Name".into(), client.header_name.into()),
+        (
+            "X-YouTube-Client-Version".into(),
+            client.client_version.into(),
+        ),
+    ];
+    if matches!(client.header_name, "5" | "28") {
+        headers.push(("X-Goog-Api-Format-Version".into(), "2".into()));
+    }
+    if let Some(visitor) = visitor_data {
+        headers.push(("X-Goog-Visitor-Id".into(), visitor.into()));
+    }
+    headers
 }
 
-fn player_clients() -> Vec<PlayerClient> {
-    let ios_ua = "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)";
-    let vr_ua = "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
-    vec![
-        PlayerClient {
-            name: "ANDROID_VR",
-            context: json!({
-                "clientName": "ANDROID_VR",
-                "clientVersion": "1.60.19",
-                "deviceMake": "Oculus",
-                "deviceModel": "Quest 3",
-                "androidSdkVersion": 32,
-                "osName": "Android",
-                "osVersion": "12L",
-                "hl": "en",
-                "gl": "US",
-                "userAgent": vr_ua
-            }),
-            user_agent: vr_ua.into(),
-        },
-        PlayerClient {
-            name: "IOS",
-            context: json!({
-                "clientName": "IOS",
-                "clientVersion": "19.45.4",
-                "deviceMake": "Apple",
-                "deviceModel": "iPhone16,2",
-                "osName": "iPhone",
-                "osVersion": "18.1.0.22B83",
-                "hl": "en",
-                "gl": "US",
-                "userAgent": ios_ua
-            }),
-            user_agent: ios_ua.into(),
-        },
-        PlayerClient {
-            name: "WEB_REMIX",
-            context: web_remix_context(),
-            user_agent: YtmSource::browser_user_agent(),
-        },
-        PlayerClient {
-            name: "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-            context: json!({
-                "clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
-                "clientVersion": "2.0",
-                "hl": "en",
-                "gl": "US"
-            }),
-            user_agent: YtmSource::browser_user_agent(),
-        },
-    ]
+/// Extracts `visitorData` from the embedded JSON of a YouTube/YouTube Music page.
+pub fn extract_visitor_data(html: &str) -> Option<String> {
+    const NEEDLE: &str = "\"visitorData\":\"";
+    for (index, _) in html.match_indices(NEEDLE) {
+        let rest = &html[index + NEEDLE.len()..];
+        let end = rest.find('"')?;
+        let raw = &rest[..end];
+        if raw.is_empty() || raw.len() > 1024 || raw.contains('\n') {
+            continue;
+        }
+        let value = unescape_json_string(raw);
+        if !value.is_empty() {
+            return Some(value);
+        }
+    }
+    None
+}
+
+fn unescape_json_string(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.next() {
+            Some('u') => {
+                let hex: String = (0..4).filter_map(|_| chars.next()).collect();
+                if let Ok(code) = u32::from_str_radix(&hex, 16) {
+                    if let Some(decoded) = char::from_u32(code) {
+                        out.push(decoded);
+                    }
+                }
+            }
+            Some('/') => out.push('/'),
+            Some('"') => out.push('"'),
+            Some('\\') => out.push('\\'),
+            Some(other) => {
+                out.push('\\');
+                out.push(other);
+            }
+            None => {}
+        }
+    }
+    out
+}
+
+fn response_visitor_data(value: &Value) -> Option<String> {
+    value
+        .pointer("/responseContext/visitorData")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            value
+                .pointer("/context/client/visitorData")
+                .and_then(Value::as_str)
+        })
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned)
 }
 
 async fn post_inner_tube(
     network: &NetworkClient,
     url: &str,
     body: &Value,
-    user_agent: &str,
+    headers: &[(String, String)],
 ) -> Result<Value, SourceError> {
     let (client, _decision) = network
         .client_for_url(url)
         .map_err(|e| SourceError::Network(e.to_string()))?;
-    let response = client
-        .post(url)
-        .header(reqwest::header::USER_AGENT, user_agent)
-        .header(reqwest::header::ORIGIN, "https://music.youtube.com")
-        .header(reqwest::header::REFERER, "https://music.youtube.com/")
-        .timeout(Duration::from_secs(15))
-        .json(body)
+    let mut request = client.post(url).timeout(Duration::from_secs(15)).json(body);
+    for (name, value) in headers {
+        request = request.header(name.as_str(), value.as_str());
+    }
+    let response = request
         .send()
         .await
         .map_err(|e| SourceError::Network(e.to_string()))?;
@@ -780,5 +1051,173 @@ mod tests {
         let source = YtmSource::new(client);
         let tracks = source.search_tracks("   ", 5).await.unwrap();
         assert!(tracks.is_empty());
+    }
+
+    #[test]
+    fn extracts_visitor_data_from_page_json() {
+        let html =
+            r#"<html><script>var x={"visitorData":"CgtAbc%3D%3D","hl":"en"};</script></html>"#;
+        assert_eq!(extract_visitor_data(html).as_deref(), Some("CgtAbc%3D%3D"));
+        let escaped = r#"{"visitorData":"abc\u003d\u003d"}"#;
+        assert_eq!(extract_visitor_data(escaped).as_deref(), Some("abc=="));
+        assert_eq!(extract_visitor_data("<html></html>"), None);
+    }
+
+    #[test]
+    fn response_context_visitor_data_is_extracted() {
+        let value = json!({"responseContext": {"visitorData": "fresh-visitor"}});
+        assert_eq!(
+            response_visitor_data(&value).as_deref(),
+            Some("fresh-visitor")
+        );
+    }
+
+    #[test]
+    fn player_clients_use_direct_url_capable_contracts() {
+        let clients = player_clients(Some("visitor-1"));
+        let names: Vec<_> = clients.iter().map(|c| c.name).collect();
+        assert_eq!(
+            names,
+            ["IOS", "IOS_PRODUCER", "VISIONOS", "TVHTML5", "ANDROID_VR"]
+        );
+
+        let ios = &clients[0];
+        assert_eq!(ios.header_name, "5");
+        assert_eq!(ios.client_version, "21.26.4");
+        assert_eq!(ios.context["clientName"], "IOS");
+        assert_eq!(ios.context["visitorData"], "visitor-1");
+        assert_eq!(ios.context["deviceModel"], "iPhone16,2");
+        assert_eq!(
+            player_request_body(ios, "K0HSD_i2DvA")["videoId"],
+            "K0HSD_i2DvA"
+        );
+
+        let headers = player_headers(ios, Some("visitor-1"));
+        let header = |name: &str| {
+            headers
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+        };
+        assert_eq!(header("X-YouTube-Client-Name"), Some("5"));
+        assert_eq!(header("X-YouTube-Client-Version"), Some("21.26.4"));
+        assert_eq!(header("X-Goog-Visitor-Id"), Some("visitor-1"));
+        assert_eq!(header("X-Goog-Api-Format-Version"), Some("2"));
+        assert_eq!(header("Origin"), Some("https://www.youtube.com"));
+    }
+
+    #[test]
+    fn player_base_url_uses_www_for_youtube_music() {
+        let router = network::SplitRouter::default();
+        let client = NetworkClient::new(
+            core_models::VpnMode::DirectOnly,
+            None,
+            router,
+            "OmniMusic/test",
+        )
+        .unwrap();
+        let source = YtmSource::new(client.clone());
+        assert_eq!(source.player_base_url(), "https://www.youtube.com");
+        let mock = YtmSource::with_base_url(client, "http://127.0.0.1:8080");
+        assert_eq!(mock.player_base_url(), "http://127.0.0.1:8080");
+    }
+
+    fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+        haystack
+            .windows(needle.len())
+            .position(|window| window == needle)
+    }
+
+    #[tokio::test]
+    async fn resolve_video_fetches_visitor_and_uses_direct_audio_url() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen_clone = seen.clone();
+        let server = tokio::spawn(async move {
+            for _ in 0..2 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                let header_end = loop {
+                    let n = socket.read(&mut tmp).await.unwrap();
+                    if n == 0 {
+                        break None;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                    if let Some(pos) = find_subslice(&buf, b"\r\n\r\n") {
+                        break Some(pos);
+                    }
+                };
+                let Some(pos) = header_end else {
+                    continue;
+                };
+                let head = String::from_utf8_lossy(&buf[..pos]).to_string();
+                let content_length = head
+                    .lines()
+                    .find_map(|line| {
+                        let (key, value) = line.split_once(':')?;
+                        key.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                while buf.len() < pos + 4 + content_length {
+                    let n = socket.read(&mut tmp).await.unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                }
+                let request = String::from_utf8_lossy(&buf).to_string();
+                seen_clone.lock().unwrap().push(request);
+                let (content_type, body) = if head.starts_with("GET / ") {
+                    (
+                        "text/html; charset=utf-8",
+                        "<html><script>{\"visitorData\":\"visitor-from-page%3D%3D\"}</script></html>"
+                            .to_string(),
+                    )
+                } else {
+                    ("application/json", PLAYER_FIXTURE.to_string())
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+
+        let router = network::SplitRouter::default();
+        let client = NetworkClient::new(
+            core_models::VpnMode::DirectOnly,
+            None,
+            router,
+            "OmniMusic/test",
+        )
+        .unwrap();
+        let source = YtmSource::with_base_url(client, format!("http://{addr}"));
+        let stream = source
+            .resolve_video("K0HSD_i2DvA", &QualityProfile::default())
+            .await
+            .unwrap();
+        assert_eq!(stream.codec, AudioCodec::Opus);
+        assert!(stream.url_or_path.starts_with("https://"));
+        server.await.unwrap();
+
+        let requests = seen.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].starts_with("GET / "));
+        assert!(requests[1].starts_with("POST /youtubei/v1/player"));
+        let lower = requests[1].to_ascii_lowercase();
+        assert!(lower.contains("x-goog-visitor-id: visitor-from-page%3d%3d"));
+        assert!(lower.contains("x-youtube-client-name: 5"));
+        assert!(lower.contains("x-youtube-client-version: 21.26.4"));
+        assert!(requests[1].contains("\"videoId\":\"K0HSD_i2DvA\""));
+        assert!(requests[1].contains("\"visitorData\":\"visitor-from-page%3D%3D\""));
     }
 }

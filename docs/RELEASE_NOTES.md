@@ -1,4 +1,26 @@
-# OmniMusic 0.1.0 — релизные заметки
+# OmniMusic 0.1.1 — релизные заметки
+
+Дата подготовки: 2026-12-29. Версия: `0.1.1` (schema SQLite v3).
+
+## 0.1.1 — исправление воспроизведения YouTube Music
+
+- `YtmSource` (`rust_core/crates/sources/src/ytm.rs`) переведён на актуальные публичные
+  InnerTube-клиенты с прямыми `googlevideo` URL: `IOS`, `IOS_PRODUCER`, `VISIONOS`, `TVHTML5`
+  (Samsung Tizen) и `ANDROID_VR`; запросы выполняются к `www.youtube.com/youtubei/v1/player`
+  (тот же split-routing-суффикс `youtube.com`, что и `music.youtube.com`) с полным набором
+  заголовков `X-YouTube-Client-*`, `X-Goog-Visitor-Id`, `Origin`, `Referer`, consent-cookie.
+- Добавлено получение и кэширование `visitorData` из публичной страницы YouTube Music/YouTube
+  (и из `responseContext` ответов InnerTube); без него YouTube отклоняет анонимные player-запросы
+  как бот-трафик. Посещённый `visitorData` подставляется в контекст и заголовки поиска и player.
+- Понятная ошибка при `LOGIN_REQUIRED`/bot-check: подсказывает включить встроенный VPN/прокси или
+  сменить сеть (запросы к `youtube.com` уже маршрутизируются через in-app SOCKS5 в режиме Auto).
+- Покрытие тестами: контракт клиентов и заголовков, извлечение `visitorData`, мок-сервер полного
+  цикла «страница → visitorData → player → AudioStreamResult», плюс живой поиск YTM.
+- Версия приложения поднята до `0.1.1` (Flutter `0.1.1+2`, native Android versionCode 2).
+
+---
+
+## 0.1.0 — состав релиза
 
 Дата подготовки: 2026-12-29. Версия: `0.1.0` (schema SQLite v3).
 

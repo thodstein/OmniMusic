@@ -26,7 +26,7 @@
       "base_url": "https://music.youtube.com",
       "mirrors": ["https://music.youtube.com"],
       "route": "eu_proxy",
-      "innertube_clients": ["WEB_REMIX", "ANDROID_VR", "IOS", "TVHTML5_SIMPLY_EMBEDDED_PLAYER"],
+      "innertube_clients": ["WEB_REMIX", "IOS", "VISIONOS", "TVHTML5", "ANDROID_VR"],
       "timeout_ms": 10000
     },
     "lrclib": {
