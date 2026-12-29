@@ -186,12 +186,15 @@
 
 Аудит остатка зафиксирован в `docs/REMAINING_WORK_PLAN.md` (R-01…R-33). Доработки и проверки:
 
-- **R-01:** live `cargo xtask health-smoke` выполнен: Deezer, iTunes, LRCLIB, Radio Browser SRV/API —
-  OK; YouTube Music напрямую из сети недоступен (ожидаемо, нужен встроенный VPN).
-- **R-02:** Windows portable ZIP пересобран, EXE запуск проверяется smoke-скриптом (`docs/VERIFICATION.md`).
-- **R-04/R-05/R-06:** workflow-файлы обновлены (добавлена job `native-android`); запуск GitHub
-  Actions в аккаунте падает до старта шагов (инфраструктура аккаунта/раннеров), релизная подпись
-  требует keystore, репозиторий приватный — эти пункты остаются внешними ограничениями.
+- **R-01:** live `cargo xtask health-smoke` выполнен дважды 2026-12-29: Deezer, iTunes, LRCLIB,
+  Radio Browser SRV/API — OK; YTM в первом прогоне был недоступен напрямую (региональная
+  блокировка, ожидаемо VPN), в повторном перед релизом — OK (`search renderers present`).
+- **R-02:** Windows portable ZIP пересобран, EXE startup-smoke пройден (процесс жив 8 с).
+- **R-04/R-05/R-06:** репозиторий переведён в **public**; CI `52447218759` (`check-all` +
+  `native-android`) — success после замены `android-actions/setup-android@v3` на предустановленный
+  Android SDK раннера; тег `v0.1.0` и GitHub Release с APK/ZIP/`latest.json`/`SHA256SUMS`
+  опубликованы; APK подписан релизным ключом из GitHub Secrets; коммиты и тег подписаны
+  локальным SSH-ключом (см. `docs/VERIFICATION.md` §5).
 - **R-07:** `.github/workflows/ci.yml` содержит job `native-android` (JDK 21, NDK, `cargo ndk`,
   `gradlew :app:testDebugUnitTest :app:assembleDebug`).
 - **R-08…R-23, R-25, R-26, R-29, R-30:** реализованы в Rust/Flutter/нативном Android и покрыты

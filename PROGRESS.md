@@ -26,13 +26,16 @@
 
 ## Внешние ограничения (не код)
 
-- **GitHub Actions:** запуск workflow в репозитории падает до старта шагов (нет раннера/биллинг
-  аккаунта GitHub), поэтому зелёные CI-раны и авто-релиз не подтверждены локально.
+- **GitHub Actions:** после перевода репозитория в public раннеры заработали: CI `52447218759`
+  (`check-all` + `native-android`) — success; `release.yml` запускается по тегу `v0.1.0`.
 - **Android-устройство / Android Auto DHU / AVRCP:** нет подключённого устройства/эмулятора/DHU;
   код и unit-тесты готовы, ручная приёмка остаётся внешним шагом.
-- **Подпись релиза:** без `app/android/key.properties` локальный APK подписывается debug-ключом;
-  для релизной подписи нужен keystore и секреты GitHub.
-- **Репозиторий:** приватный; анонимные ссылки `latest.json` требуют публичного репозитория.
+- **Подпись релиза:** APK подписан релизным ключом CN=OmniMusic; keystore вне репозитория,
+  `key.properties` gitignored, секреты `ANDROID_KEYSTORE_*` настроены в GitHub Secrets.
+  Коммиты и тег `v0.1.0` подписаны локальным SSH-ключом (GitHub-аккаунт не содержит его —
+  нужен scope `admin:ssh_signing_key`, поэтому подпись на GitHub unverified).
+- **Репозиторий:** публичный (`https://github.com/thodstein/OmniMusic`); тег `v0.1.0` и
+  GitHub Release опубликованы, URL из `latest.json` доступны анонимно.
 - **Внешние утилиты:** `ffmpeg` (FLAC→Opus, анализ не-WAV), `fpcalc` + AcoustID application key
   (распознавание радио) — опциональны, при отсутствии возвращается явная ошибка.
 - **Нативный Android-клиент:** LAN только discovery, будильники/Sleep Timer в foreground,

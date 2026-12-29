@@ -23,18 +23,27 @@
 
 Команда: `cargo xtask health-smoke` (без `--skip-live`).
 
+Повторный прогон перед релизом (2026-12-29):
+
 ```text
 local validation: endpoints_override.json + radio_stations_fallback.json OK
 
 source                       state        ms  detail
 --------------------------------------------------------------------------------------
-Deezer Public API            OK          839  data items: 1
-iTunes Search API            OK          808  resultCount: 1
-LRCLIB                       OK          710  track: One More Time; syncedLyrics: true
-Radio Browser DNS SRV + API  OK        35956  SRV targets: 2; stations: 70466
-YouTube Music InnerTube      BLOCK      8005  недоступен напрямую в текущей сети (нужен встроенный VPN)
-health-smoke: live checks passed; 1 source(s) unreachable directly (expected behind regional block — route via the in-app VPN)
+Deezer Public API            OK         1106  data items: 1
+iTunes Search API            OK          973  resultCount: 1
+LRCLIB                       OK         1079  track: One More Time; syncedLyrics: true
+Radio Browser DNS SRV + API  OK        13285  SRV targets: 2; stations: 70497
+YouTube Music InnerTube      OK         1459  search renderers present
+health-smoke: all live checks OK
 ```
+
+Ранее в тот же день (первый прогон): Deezer/iTunes/LRCLIB/Radio Browser — OK, YTM — BLOCK
+(региональная блокировка, ожидаемо через встроенный VPN; `health-smoke` завершился с
+предупреждением, а не ошибкой). Источники подключены в Flutter (`SearchPage` → `ytmSearch` +
+`catalogSearch`, `RadioToolsController` → `radioSearch`, `PlayerController`/`ToolsController` →
+`lyricsFetch`) и в native Android (`OmniCore.searchCatalog`/`fetchLyrics`, радио-поиск через
+UniFFI); заглушек в production-коде нет.
 
 ## 3. Нативный Android-клиент
 
@@ -79,12 +88,31 @@ health-smoke: live checks passed; 1 source(s) unreachable directly (expected beh
   оставался живым через 8 секунд (PID 15484), затем остановлен; crash-логи не появились.
   Интерактивная проверка UI на Windows 10/11 остаётся ручным шагом.
 
-## 5. Внешние ограничения
+## 5. Публикация, CI и подпись (2026-12-29)
 
-- **GitHub Actions:** запуск workflow (`gh workflow run ci.yml`, push) в текущем приватном
-  репозитории завершается ошибкой до старта шагов (job без steps, runner_id=0) — инфраструктура
-  аккаунта GitHub; локальные проверки эквивалентны шагам `check-all`/`native-android`.
+- **Репозиторий:** `thodstein/OmniMusic` переведён в **public** (`gh repo view --json
+visibility` → `PUBLIC`); keystore/`key.properties` в репозиторий не попали (gitignored, аудит
+  секретов проходит).
+- **GitHub Actions (после public):** раннеры заработали. CI прогон `52447218759` на коммите
+  `b388390` — **success**: job `check-all` (Rust/Flutter/`cargo xtask check-all` + `gms-audit`) и
+  job `native-android` (JDK 21, Android SDK/NDK 28.2, `cargo ndk`, `gradlew :app:testDebugUnitTest
+:app:assembleDebug`) оба зелёные. Причина прежнего падения `native-android` —
+  `android-actions/setup-android@v3` (искал несуществующий пакет `tools` в sdkmanager); шаг
+  заменён на использование предустановленного Android SDK раннера (`ci.yml` и `release.yml`).
+- **Git-подпись:** сгенерирован локальный ED25519 SSH-ключ подписи
+  `~/.ssh/omnimusic_signing_ed25519` (публичная часть и `allowed_signers` — в
+  `~/.config/omnimusic/allowed_signers`), git настроен на SSH-подпись
+  (`gpg.format=ssh`, `commit.gpgsign=true`, `tag.gpgsign=true`). Коммит `b388390` и тег
+  `v0.1.0` имеют валидную локальную подпись (`git log --show-signature`, `git tag -v v0.1.0` →
+  `Good "git" signature ... ED25519 SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`).
+  Добавить ключ в GitHub-аккаунт автоматически нельзя: токен `gh` не имеет scope
+  `admin:ssh_signing_key`, поэтому на GitHub подпись отображается как unverified.
+- **Подпись APK:** релизный APK подписан ключом CN=OmniMusic (SHA-256 сертификата
+  `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5`); GitHub Actions
+  (`release.yml`) получает keystore из секретов `ANDROID_KEYSTORE_*`.
+
+## 6. Внешние ограничения
+
 - **Android-устройство / DHU / AVRCP 1.6:** не проверялись (нет устройства/DHU).
 - **Windows EXE smoke:** startup-smoke пройден (процесс жив 8 с); визуальная приёмка UI и
   файловых диалогов на Windows 10/11 не выполнялась.
-- **Репозиторий приватный:** анонимные ссылки `latest.json`/Release недоступны без публикации.

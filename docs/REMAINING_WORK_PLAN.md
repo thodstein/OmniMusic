@@ -1,8 +1,9 @@
 # OmniMusic — что осталось сделать (полный план)
 
 - **Дата аудита:** 2026-12-29
-- **База:** коммит `af2f7a7` (`main`, `origin/main`, приватный репозиторий
-  `thodstein/OmniMusic`), зелёный локальный гейт `cargo xtask check-all` (19/19 PASS).
+- **База:** коммит `af2f7a7` (`main`, `origin/main`); на 2026-12-29 репозиторий
+  `thodstein/OmniMusic` переведён в **public**, `cargo xtask check-all` (19/19 PASS), CI
+  `check-all` + `native-android` зелёные, тег `v0.1.0` и GitHub Release опубликованы.
 - **Цель документа:** честно зафиксировать недоделанное/частичное относительно ТЗ 01–04
   и превратить это в исполнимый план с приоритетами, критериями приёмки и командами.
 - **Важно:** этот файл не меняет статусы в `PROGRESS.md`/отчётах; после выполнения пунктов
@@ -15,12 +16,12 @@
 
 | ID   | Итог                                    | Что сделано / внешнее ограничение                                                                                                                                                                                                |
 | ---- | --------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-01 | done (live)                             | `cargo xtask health-smoke`: Deezer/iTunes/LRCLIB/Radio Browser OK; YTM напрямую BLOCK (ожидаемо, VPN)                                                                                                                            |
+| R-01 | done (live)                             | `cargo xtask health-smoke`: Deezer/iTunes/LRCLIB/Radio Browser OK; YTM при повторном прогоне тоже OK (в первом — BLOCK напрямую, ожидаемо VPN)                                                                                   |
 | R-02 | done (local)                            | `build-release` пересобран; Windows EXE startup-smoke выполнен локально (см. `VERIFICATION.md`)                                                                                                                                  |
 | R-03 | external                                | код/юнит-тесты готовы; реальное устройство/DHU/AVRCP требуют оборудования                                                                                                                                                        |
-| R-04 | partial (external)                      | workflow обновлены (`ci.yml` + job `native-android`), локальные гейты зелёные; GitHub Actions в аккаунте падает до старта шагов (нет раннера/биллинг); Release/тег — см. отчёт                                                   |
-| R-05 | external/local                          | локальная сборка без keystore подписывается debug; релизная подпись требует keystore/секретов                                                                                                                                    |
-| R-06 | external                                | репозиторий приватный; сделать public или настроить доступ updater — решение владельца                                                                                                                                           |
+| R-04 | done                                    | CI `52447218759` (`check-all` + `native-android`) — success; тег `v0.1.0` и GitHub Release с APK/ZIP/`latest.json`/`SHA256SUMS` опубликованы; `release.yml` исправлен (предустановленный Android SDK)                            |
+| R-05 | done                                    | релизный APK подписан ключом CN=OmniMusic (SHA-256 `b7591ce3…35d5`), секреты `ANDROID_KEYSTORE_*` в GitHub Secrets; keystore вне репозитория                                                                                     |
+| R-06 | done                                    | репозиторий переведён в **public**; URL из `latest.json` доступны анонимно                                                                                                                                                       |
 | R-07 | done                                    | job `native-android` в `.github/workflows/ci.yml`: JDK 21, SDK/NDK 28.2, `cargo ndk`, `gradlew test/assembleDebug`                                                                                                               |
 | R-08 | done (JVM) / external (instrumentation) | новые JVM-тесты нативного клиента; `connectedDebugAndroidTest` требует устройства                                                                                                                                                |
 | R-09 | done (code) / external (device)         | AppWidgetProvider, static/dynamic shortcuts, volume-key receiver, Pocket Lock (proximity EventChannel), manifest/ресурсы                                                                                                         |

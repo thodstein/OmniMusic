@@ -535,7 +535,9 @@ audio_visualizer,hud_page,car_mode_page}.dart`, `features/clips/*`, `features/to
   v1–v3), `PlaybackService.kt` (DSP/Equalizer), `NativeScreens.kt`/`NativeParsers.kt`/`AppDiagnostics.kt`;
   JVM-тесты парсеров и миграций.
 - **Синхронизация:** `sync_server` — token-bucket rate limiting (per-IP/per-username, 429 +
-  `Retry-After`), security-заголовки, 21 тест, `docs/SYNC_SERVER_DEPLOY.md`.
+  `Retry-After`, только неуспешные попытки по username), security-заголовки, 22 теста,
+  `docs/SYNC_SERVER_DEPLOY.md`.
 - **Ограничения:** LAN без TLS/mTLS (только TCP/UDP discovery, состояние без секретов); внешние
-  `ffmpeg`/`fpcalc`/AcoustID key опциональны; GitHub Actions в аккаунте не запускает шаги
-  (инфраструктура); ручная приёмка Android/DHU/AVRCP и бенчмарки на устройстве — внешние шаги.
+  `ffmpeg`/`fpcalc`/AcoustID key опциональны; репозиторий public, CI GitHub Actions зелёный
+  (`check-all` + `native-android`), релиз `v0.1.0` опубликован; ручная приёмка Android/DHU/AVRCP
+  и бенчмарки на устройстве — внешние шаги.

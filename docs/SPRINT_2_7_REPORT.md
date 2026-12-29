@@ -164,14 +164,16 @@ hashes, случайные bearer-токены с TTL и один непрозр
 - **R-20..R-23, R-26, R-29, R-30:** радио «В медиатеку»/«Скачать версию», now-playing log,
   импорт с созданием плейлиста/треков, синхронные тексты в плеере, LAN discovery/Handoff/Jam/QR,
   rate limiting и security-заголовки `sync_server`, паритет нативного Android-клиента (см. §5).
-- **R-01..R-08, R-31..R-33:** live `health-smoke` выполнен 2026-12-29 (YTM напрямую недоступен из
-  сети — ожидаемо); CI добавлена job `native-android`; отчётность синхронизирована; реальные
-  аудио-фикстуры WAV покрывают анализ/спектр/теги/рингтон.
+- **R-01..R-08, R-31..R-33:** live `health-smoke` выполнен 2026-12-29 дважды (повторный перед
+  релизом — все источники, включая YTM InnerTube, OK); CI `check-all` + `native-android` —
+  success; репозиторий public, тег `v0.1.0` и GitHub Release опубликованы; отчётность
+  синхронизирована; реальные аудио-фикстуры WAV покрывают анализ/спектр/теги/рингтон.
 
 Внешние ограничения (не закрываются в коде без оборудования/секретов/инфраструктуры):
-Android-устройство/DHU/AVRCP, зелёный запуск GitHub Actions в аккаунте, релизная подпись без
-keystore, публичный доступ к приватному репозиторию, отсутствие `ffmpeg`/`fpcalc`/AcoustID key
-на машине, YTM cipher-only и намеренно отключённый PromoDJ, LAN без TLS/mTLS.
+Android-устройство/DHU/AVRCP, отсутствие `ffmpeg`/`fpcalc`/AcoustID key на машине, YTM
+cipher-only и намеренно отключённый PromoDJ, LAN без TLS/mTLS; SSH-ключ git-подписи не добавлен
+в GitHub-аккаунт (у токена нет scope `admin:ssh_signing_key`), поэтому подпись на GitHub
+unverified.
 
 ## 9. Осознанные границы и что не проверено
 
@@ -183,8 +185,10 @@ keystore, публичный доступ к приватному репозит
 - **PromoDJ:** намеренно отключён в `config/endpoints_override.json` (поиск/скачивание закрыты
   JS/cookie и требуют разрешения автора); фейковый источник не добавлялся.
 - **FLAC→Opus:** требует внешний `ffmpeg` в PATH; без него возвращается явная ошибка.
-- **GitHub Actions / подпись релиза:** локально секреты keystore и пуш в CI не выполнялись;
-  workflow `release.yml` требует секреты `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`,
-  `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+- **GitHub Actions / подпись релиза:** после перевода репозитория в public CI
+  (`check-all` + `native-android`) зелёный; секреты `ANDROID_KEYSTORE_BASE64`,
+  `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` настроены;
+  `release.yml` запускается по тегу `v0.1.0` и публикует подписанный APK, Windows ZIP,
+  `latest.json` и `SHA256SUMS` (см. `docs/VERIFICATION.md`).
 - **FTS5 на старых Android:** нативный клиент использует системный SQLite; если FTS5 недоступен
   (часть API 26–29), FTS5-таблица/триггеры пропускаются, остальные таблицы создаются.

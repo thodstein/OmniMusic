@@ -93,9 +93,10 @@
   найденных треков; DSP применяет EQ и preamp через системный `Equalizer`/`LoudnessEnhancer`;
   нет UI для Chromaprint/QR-скана; storage scan смотрит `filesDir/storage`, а загрузки/записи
   лежат в app-specific external files.
-- **Живые источники:** `health-smoke` в live-режиме проверен 2026-12-29: Deezer, iTunes, LRCLIB,
-  Radio Browser SRV/API — OK; YouTube Music напрямую из текущей сети недоступен (ожидаемо,
-  требуется встроенный VPN).
+- **Живые источники:** `health-smoke` в live-режиме проверен 2026-12-29 (повторно перед
+  релизом): Deezer, iTunes, LRCLIB, Radio Browser SRV/API и YouTube Music InnerTube — OK
+  (в первой половине дня YTM напрямую был недоступен из-за региональной блокировки и
+  проверялся через встроенный VPN).
 - **YTM cipher-only / n-param:** при ответе только с `signatureCipher` возвращается явная ошибка;
   поддельный поток не генерируется, каскад использует другие источники/Smart Replace.
 - **PromoDJ:** намеренно отключён (закрытый AJAX/cookie-поиск и необходимость разрешения автора).
@@ -108,13 +109,20 @@
 - **LAN:** передача состояния воспроизведения идёт по локальному TCP-протоколу с UDP-discovery;
   TLS/mTLS для LAN-соединения не настроен (в состоянии нет секретов; секреты — только в secure
   storage). Discovery использует UDP-broadcast responder (mDNS-бэкенд не подключён).
-- **GitHub Actions:** на момент подготовки релиза запуск workflow в приватном репозитории
-  падает до старта шагов (инфраструктура аккаунта/раннеров GitHub), поэтому зелёные CI-раны и
-  автоматический release-workflow не подтверждены; локальные гейты и сборка подтверждены.
+- **GitHub Actions:** после публикации репозитория раннеры заработали; CI (`check-all` и
+  `native-android`) зелёный, релизный workflow запускается по тегу `v0.1.0` (исправлен
+  `Setup Android SDK` — используется предустановленный SDK раннера вместо падавшего
+  `android-actions/setup-android@v3`).
 - **Подпись:** релизный APK 0.1.0 подписан ключом CN=OmniMusic (SHA-256 сертификата
   `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5`); keystore хранится вне
   репозитория (`~/.config/omnimusic/release.keystore`), `key.properties` gitignored, секреты
   `ANDROID_KEYSTORE_*` добавлены в GitHub Secrets. Без `key.properties` локальная сборка
   подписывается debug-ключом.
-- **Репозиторий:** приватный; анонимные URL из `latest.json` станут доступны после публикации
-  релиза в публичном репозитории.
+- **Репозиторий:** публичный (`https://github.com/thodstein/OmniMusic`); тег `v0.1.0` и
+  GitHub Release с APK/ZIP/`latest.json`/`SHA256SUMS` опубликованы, URL из `latest.json`
+  доступны анонимно.
+- **Подпись git:** коммиты и тег `v0.1.0` подписаны локальным SSH-ключом
+  `~/.ssh/omnimusic_signing_ed25519` (ED25519, SHA256
+  `MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`); ключ не добавлен в GitHub-аккаунт
+  (у токена нет scope `admin:ssh_signing_key`), поэтому GitHub показывает подпись как
+  непроверенную — проверить локально: `git tag -v v0.1.0`.
