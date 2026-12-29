@@ -93,6 +93,15 @@ UniFFI); заглушек в production-коде нет.
     SHA-256 `7f76e3582c5ecbd4b5d5f8b62708af565ceebd8fc7eb384682f6a0762522f0dd`;
   - `latest.json` (15355 байт), `SHA256SUMS`; `releases/latest/download/latest.json`
     анонимно отдаёт `tag=v0.1.1`, `version=0.1.1`.
+- **Опубликованный GitHub Release `v0.1.2`** (финальное исправление YouTube Music с ретраем
+  bot-check, `https://github.com/thodstein/OmniMusic/releases/tag/v0.1.2`, target commit
+  `3bfe37a`, workflow run `52470330725` — **success**):
+  - `omnimusic-0.1.2-android-arm64-v8a.apk` — 44 223 916 байт,
+    SHA-256 `0cba01e9e59ebd5131b62921c8c588559d23780d451a446fac1631daaaa94e5a`;
+  - `omnimusic-0.1.2-windows-x64.zip` — 65 082 634 байт,
+    SHA-256 `7cbfc42abf32e53a049208996699014bddd0cc824c23cc93a3902667df3e1647`;
+  - `latest.json` (16436 байт), `SHA256SUMS`; `releases/latest/download/latest.json`
+    анонимно отдаёт `tag=v0.1.2`.
 - Локальные артефакты в `dist/` (gitignored, пересобраны после фикса Windows CMake):
   `omnimusic-0.1.0-android-arm64-v8a.apk` — 42 349 828 байт (`456f81c6…4afc6`),
   `omnimusic-0.1.0-windows-x64.zip` — 65 067 206 байт (`5c769dca…9319e3`), `latest.json`,
