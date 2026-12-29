@@ -109,6 +109,12 @@ impl YtmSource {
         }
     }
 
+    fn clear_visitor(&self) {
+        if let Ok(mut guard) = self.visitor_cache.lock() {
+            *guard = None;
+        }
+    }
+
     async fn fetch_visitor_data(&self, url: &str) -> Option<String> {
         let (client, _) = self.network.client_for_url(url).ok()?;
         let response = client
@@ -173,41 +179,59 @@ impl YtmSource {
             "{}/youtubei/v1/player?prettyPrint=false",
             self.player_base_url()
         );
-        let visitor = self.visitor_data().await;
-        let mut errors = Vec::new();
-        for client in player_clients(visitor.as_deref()) {
-            let body = player_request_body(&client, video_id);
-            let headers = player_headers(&client, visitor.as_deref());
-            let response = match post_inner_tube(&self.network, &url, &body, &headers).await {
-                Ok(value) => value,
-                Err(err) => {
-                    errors.push(format!("{}: {err}", client.name));
-                    continue;
-                }
-            };
-            if let Some(fresh) = response_visitor_data(&response) {
-                self.store_visitor(&fresh);
+        let mut last_errors = Vec::new();
+        // YouTube's anti-bot gate is probabilistic per network egress/session: a flagged request
+        // can be followed by an accepted one. Retry a couple of times with a fresh visitor id and
+        // client set before giving up with the explicit bot-check hint.
+        for round in 0..3 {
+            if round > 0 {
+                self.clear_visitor();
+                tokio::time::sleep(Duration::from_millis(350)).await;
             }
-            match parse_player_response(&response, client.user_agent, quality) {
-                Ok(mut stream) => {
-                    stream.source_id = "youtube".into();
-                    stream
-                        .headers
-                        .entry("User-Agent".into())
-                        .or_insert_with(|| client.user_agent.to_string());
-                    return Ok(stream);
+            let visitor = self.visitor_data().await;
+            let mut errors = Vec::new();
+            for client in player_clients(visitor.as_deref()) {
+                let body = player_request_body(&client, video_id);
+                let headers = player_headers(&client, visitor.as_deref());
+                let response = match post_inner_tube(&self.network, &url, &body, &headers).await {
+                    Ok(value) => value,
+                    Err(err) => {
+                        errors.push(format!("{}: {err}", client.name));
+                        continue;
+                    }
+                };
+                if let Some(fresh) = response_visitor_data(&response) {
+                    self.store_visitor(&fresh);
                 }
-                Err(err) => errors.push(format!("{}: {err}", client.name)),
+                match parse_player_response(&response, client.user_agent, quality) {
+                    Ok(mut stream) => {
+                        stream.source_id = "youtube".into();
+                        stream
+                            .headers
+                            .entry("User-Agent".into())
+                            .or_insert_with(|| client.user_agent.to_string());
+                        return Ok(stream);
+                    }
+                    Err(err) => errors.push(format!("{}: {err}", client.name)),
+                }
+            }
+            let bot_checked = errors.iter().any(|error| error.contains("LOGIN_REQUIRED"));
+            last_errors = errors;
+            if !bot_checked {
+                break;
             }
         }
-        let hint = if errors.iter().any(|error| error.contains("LOGIN_REQUIRED")) {
+        let hint = if last_errors
+            .iter()
+            .any(|error| error.contains("LOGIN_REQUIRED"))
+        {
             "; YouTube rejected anonymous player requests from this network (sign-in/bot check) — enable the in-app VPN/proxy or switch network"
         } else {
             ""
         };
         Err(SourceError::Unsupported(format!(
             "no direct playable audio format returned by InnerTube ({}){hint}",
-            errors.join("; ")
+            last_errors.join("; ")
         )))
     }
 }
@@ -1219,5 +1243,115 @@ mod tests {
         assert!(lower.contains("x-youtube-client-version: 21.26.4"));
         assert!(requests[1].contains("\"videoId\":\"K0HSD_i2DvA\""));
         assert!(requests[1].contains("\"visitorData\":\"visitor-from-page%3D%3D\""));
+    }
+
+    #[tokio::test]
+    async fn resolve_video_retries_after_bot_check_round() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let requests_seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen_clone = requests_seen.clone();
+        let server = tokio::spawn(async move {
+            let mut player_posts = 0usize;
+            let mut page_gets = 0usize;
+            // 1 GET + 5 LOGIN_REQUIRED posts, then 1 GET + 1 OK post.
+            for _ in 0..8 {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+                let header_end = loop {
+                    let n = socket.read(&mut tmp).await.unwrap();
+                    if n == 0 {
+                        break None;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                    if let Some(pos) = find_subslice(&buf, b"\r\n\r\n") {
+                        break Some(pos);
+                    }
+                };
+                let Some(pos) = header_end else {
+                    continue;
+                };
+                let head = String::from_utf8_lossy(&buf[..pos]).to_string();
+                let content_length = head
+                    .lines()
+                    .find_map(|line| {
+                        let (key, value) = line.split_once(':')?;
+                        key.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+                while buf.len() < pos + 4 + content_length {
+                    let n = socket.read(&mut tmp).await.unwrap();
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&tmp[..n]);
+                }
+                let request = String::from_utf8_lossy(&buf).to_string();
+                seen_clone.lock().unwrap().push(request);
+                let (content_type, body) = if head.starts_with("GET / ") {
+                    page_gets += 1;
+                    (
+                        "text/html; charset=utf-8",
+                        format!(
+                            "<html><script>{{\"visitorData\":\"visitor-{page_gets}%3D%3D\"}}</script></html>"
+                        ),
+                    )
+                } else {
+                    player_posts += 1;
+                    if player_posts <= 5 {
+                        (
+                            "application/json",
+                            json!({
+                                "playabilityStatus": {
+                                    "status": "LOGIN_REQUIRED",
+                                    "reason": "Sign in to confirm you're not a bot"
+                                }
+                            })
+                            .to_string(),
+                        )
+                    } else {
+                        ("application/json", PLAYER_FIXTURE.to_string())
+                    }
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = socket.write_all(response.as_bytes()).await;
+                let _ = socket.shutdown().await;
+            }
+        });
+
+        let router = network::SplitRouter::default();
+        let client = NetworkClient::new(
+            core_models::VpnMode::DirectOnly,
+            None,
+            router,
+            "OmniMusic/test",
+        )
+        .unwrap();
+        let source = YtmSource::with_base_url(client, format!("http://{addr}"));
+        let stream = source
+            .resolve_video("K0HSD_i2DvA", &QualityProfile::default())
+            .await
+            .unwrap();
+        assert_eq!(stream.codec, AudioCodec::Opus);
+        server.await.unwrap();
+
+        let requests = requests_seen.lock().unwrap();
+        assert_eq!(requests.len(), 8);
+        let post_count = requests
+            .iter()
+            .filter(|r| r.starts_with("POST /youtubei/v1/player"))
+            .count();
+        assert_eq!(post_count, 6);
+        let last = requests.last().unwrap();
+        assert!(last.contains("\"visitorData\":\"visitor-2%3D%3D\""));
     }
 }

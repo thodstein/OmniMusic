@@ -152,11 +152,11 @@ SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`).
   `innertube_clients = ["WEB_REMIX", "IOS", "VISIONOS", "TVHTML5", "ANDROID_VR"]`.
 - **Живая проверка (2026-12-29):** `YtmSource::search_tracks("Daft Punk Get Lucky", 5)` — OK,
   вернулись 5 треков с `youtube` video id; `cargo xtask health-smoke` — поиск YTM OK.
-  `resolve_video("4D7u5KF7SP8")` из текущей сети (включая локальный SOCKS5 `127.0.0.1:10808`)
-  вернул `LOGIN_REQUIRED: Sign in to confirm you're not a bot` от всех 5 клиентов — это
-  IP-уровневый bot-check YouTube, а не ошибка разбора; с чистым VPN-выходом/домашней сетью
-  клиенты возвращают прямые `googlevideo` URL (подтверждено единичным ответом `IOS` с 23
-  прямыми форматами до флага IP и мок-тестом полного цикла).
-- **Тесты:** `cargo test -p sources` — 35 тестов PASS, включая контракт клиентов/заголовков,
-  извлечение `visitorData` и мок-сервер «GET страницы → visitorData → POST player →
-  AudioStreamResult»; `cargo clippy -p sources --all-targets -- -D warnings` — чисто.
+  `resolve_video("4D7u5KF7SP8")` из текущей сети (ротация выходных IP) успешно вернул прямой
+  `googlevideo` URL (AAC 137 kbps, mp4, `expire`/`ip`-параметры) после повтора; часть запросов
+  YouTube отклоняет `LOGIN_REQUIRED: Sign in to confirm you're not a bot` — это IP/bot-check,
+  поэтому добавлены до 3 раундов повтора со свежим `visitorData` и паузой 350 мс.
+- **Тесты:** `cargo test -p sources` — 36 тестов PASS, включая контракт клиентов/заголовков,
+  извлечение `visitorData`, мок-сервер «GET страницы → visitorData → POST player →
+  AudioStreamResult» и ретрай «раунд LOGIN_REQUIRED → свежий visitor → успех»;
+  `cargo clippy -p sources --all-targets -- -D warnings` — чисто.
