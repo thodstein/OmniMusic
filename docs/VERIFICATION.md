@@ -234,4 +234,16 @@ SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`).
   native `cargo ndk ... uniffi_bridge --release` + `gradlew :app:testDebugUnitTest
 :app:assembleDebug` — BUILD SUCCESSFUL, JVM-тестов 24 (5+3+11+5), 0 failures.
 - **Релиз:** версия `0.3.0` (Flutter `0.3.0+5`, native versionCode 5, Rust workspace `0.3.0`);
-  тег `v0.3.0`, CI и Release — см. финальные строки после публикации ниже.
+  коммит `b05c98d`, подписанный тег `v0.3.0`, GitHub Release
+  https://github.com/thodstein/OmniMusic/releases/tag/v0.3.0 (workflow `52608449712` —
+  **success**: verify → android-arm64 + windows-x64 → publish-release; CI `52608422773` на
+  `b05c98d` — **success**: `check-all` + `native-android`):
+  - `omnimusic-0.3.0-android-arm64-v8a.apk` — 44 948 366 байт,
+    SHA-256 `519f8a3e54cbf59f7e7e232c31008e458ce4a58ff82fa6b756b9a6246827a95a`;
+  - `omnimusic-0.3.0-windows-x64.zip` — 66 034 279 байт,
+    SHA-256 `3a5bdb8a59e731ea6a86cbcc30482c5e19af90d13b035e5e5b0f4d8664ab3659`;
+  - `latest.json` (23640 байт), `SHA256SUMS`; `releases/latest/download/latest.json`
+    анонимно отдаёт `tag=v0.3.0`. Скачанный APK проверен `apksigner verify --print-certs`:
+    CN=OmniMusic, SHA-256 сертификата
+    `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5`;
+    SHA-256 совпадает с `latest.json`.
