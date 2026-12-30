@@ -8,7 +8,7 @@
 //! `Unsupported` error instead of returning a fake stream.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -21,7 +21,6 @@ use plugin_traits::{MusicSource, SourceError};
 use serde_json::{json, Value};
 
 pub const YTM_DEFAULT_BASE_URL: &str = "https://music.youtube.com";
-const PUBLIC_INNERTUBE_KEY: &str = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"; // audit:allow-public-key (public InnerTube web key, not a secret)
 const WEB_REMIX_VERSION: &str = "1.20260707.12.00";
 const VISITOR_DATA_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -33,12 +32,19 @@ struct CachedVisitor {
     fetched_at: Instant,
 }
 
+/// Process-wide visitor cache keyed by base URL. Reusing the same anonymous session across
+/// `YtmSource` instances (each cascade resolution creates one) keeps search and player requests
+/// on one session instead of inventing a new fingerprint for every track.
+fn global_visitor_cache() -> &'static Mutex<HashMap<String, CachedVisitor>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, CachedVisitor>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
 /// Public InnerTube client used for search and stream resolution.
 #[derive(Debug, Clone)]
 pub struct YtmSource {
     network: NetworkClient,
     base_url: String,
-    visitor_cache: Arc<Mutex<Option<CachedVisitor>>>,
 }
 
 impl YtmSource {
@@ -50,7 +56,6 @@ impl YtmSource {
         Self {
             network,
             base_url: base_url.into().trim_end_matches('/').to_string(),
-            visitor_cache: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -91,8 +96,8 @@ impl YtmSource {
     }
 
     fn cached_visitor(&self) -> Option<String> {
-        let guard = self.visitor_cache.lock().ok()?;
-        guard.as_ref().and_then(|cached| {
+        let guard = global_visitor_cache().lock().ok()?;
+        guard.get(&self.base_url).and_then(|cached| {
             (cached.fetched_at.elapsed() < VISITOR_DATA_TTL).then(|| cached.value.clone())
         })
     }
@@ -101,17 +106,20 @@ impl YtmSource {
         if value.trim().is_empty() {
             return;
         }
-        if let Ok(mut guard) = self.visitor_cache.lock() {
-            *guard = Some(CachedVisitor {
-                value: value.to_string(),
-                fetched_at: Instant::now(),
-            });
+        if let Ok(mut guard) = global_visitor_cache().lock() {
+            guard.insert(
+                self.base_url.clone(),
+                CachedVisitor {
+                    value: value.to_string(),
+                    fetched_at: Instant::now(),
+                },
+            );
         }
     }
 
     fn clear_visitor(&self) {
-        if let Ok(mut guard) = self.visitor_cache.lock() {
-            *guard = None;
+        if let Ok(mut guard) = global_visitor_cache().lock() {
+            guard.remove(&self.base_url);
         }
     }
 
@@ -144,8 +152,9 @@ impl YtmSource {
             return Ok(Vec::new());
         }
         let url = format!(
-            "{}/youtubei/v1/search?key={PUBLIC_INNERTUBE_KEY}&prettyPrint=false",
-            self.base_url
+            "{}/youtubei/v1/search?key={}&prettyPrint=false",
+            self.base_url,
+            core_models::public_keys::innertube_web_key()
         );
         let visitor = self.visitor_data().await;
         let body = json!({
@@ -176,17 +185,18 @@ impl YtmSource {
             return Err(SourceError::Unsupported("empty YouTube video id".into()));
         }
         let url = format!(
-            "{}/youtubei/v1/player?prettyPrint=false",
-            self.player_base_url()
+            "{}/youtubei/v1/player?key={}&prettyPrint=false",
+            self.player_base_url(),
+            core_models::public_keys::innertube_web_key()
         );
         let mut last_errors = Vec::new();
         // YouTube's anti-bot gate is probabilistic per network egress/session: a flagged request
-        // can be followed by an accepted one. Retry a couple of times with a fresh visitor id and
-        // client set before giving up with the explicit bot-check hint.
-        for round in 0..3 {
+        // can be followed by an accepted one. Retry once with a fresh visitor id and client set
+        // before giving up with the explicit bot-check hint.
+        for round in 0..2 {
             if round > 0 {
                 self.clear_visitor();
-                tokio::time::sleep(Duration::from_millis(350)).await;
+                tokio::time::sleep(Duration::from_millis(500)).await;
             }
             let visitor = self.visitor_data().await;
             let mut errors = Vec::new();
@@ -233,6 +243,61 @@ impl YtmSource {
             "no direct playable audio format returned by InnerTube ({}){hint}",
             last_errors.join("; ")
         )))
+    }
+}
+
+/// Cache key shared by `ytm_resolve` and the cascade so the same video is never resolved twice.
+pub fn ytm_cache_key(video_id: &str, max_bitrate_kbps: Option<u32>, scope: &str) -> String {
+    format!("ytm:{video_id}:{max_bitrate_kbps:?}:{scope}")
+}
+
+/// `YtmSource` wrapper that reuses `core_models::stream_cache` resolutions. Repeated plays of
+/// the same track then cost zero InnerTube player requests for a few minutes, which is both
+/// faster and avoids triggering YouTube's anonymous-player bot check.
+#[derive(Debug, Clone)]
+pub struct CachingYtmSource {
+    inner: YtmSource,
+    scope: String,
+}
+
+impl CachingYtmSource {
+    pub fn new(inner: YtmSource, scope: impl Into<String>) -> Self {
+        Self {
+            inner,
+            scope: scope.into(),
+        }
+    }
+}
+
+#[async_trait]
+impl MusicSource for CachingYtmSource {
+    fn source_id(&self) -> &str {
+        "youtube"
+    }
+
+    async fn search(
+        &self,
+        query: &str,
+        filter: &SearchFilter,
+    ) -> Result<Vec<CanonicalTrack>, SourceError> {
+        self.inner.search(query, filter).await
+    }
+
+    async fn resolve_stream(
+        &self,
+        track: &CanonicalTrack,
+        quality: &QualityProfile,
+    ) -> Result<AudioStreamResult, SourceError> {
+        let Some(video_id) = track.source_hints.get("youtube") else {
+            return self.inner.resolve_stream(track, quality).await;
+        };
+        let key = ytm_cache_key(video_id, quality.max_bitrate_kbps, &self.scope);
+        if let Some(hit) = core_models::stream_cache::get(&key) {
+            return Ok(hit);
+        }
+        let stream = self.inner.resolve_stream(track, quality).await?;
+        core_models::stream_cache::put(key, &stream);
+        Ok(stream)
     }
 }
 
@@ -317,7 +382,10 @@ fn client_context(mut context: Value, visitor_data: Option<&str>) -> Value {
 }
 
 fn player_clients(visitor_data: Option<&str>) -> Vec<PlayerClient> {
-    let ios_ua = "com.google.ios.youtube/21.26.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+    // IOS 20.10.4 is the client version that keeps returning direct `googlevideo` audio URLs
+    // without a PO token; newer IOS builds (21.x) answer `playabilityStatus=OK` with only
+    // ciphered formats, so they are kept strictly as a last-resort fallback.
+    let ios_ua = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_0 like Mac OS X;)";
     let ios_producer_ua =
         "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
     let vision_ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
@@ -327,16 +395,16 @@ fn player_clients(visitor_data: Option<&str>) -> Vec<PlayerClient> {
         PlayerClient {
             name: "IOS",
             header_name: "5",
-            client_version: "21.26.4",
+            client_version: "20.10.4",
             user_agent: ios_ua,
             context: client_context(
                 json!({
                     "clientName": "IOS",
-                    "clientVersion": "21.26.4",
+                    "clientVersion": "20.10.4",
                     "deviceMake": "Apple",
                     "deviceModel": "iPhone16,2",
                     "osName": "iPhone",
-                    "osVersion": "18.3.2.22D82",
+                    "osVersion": "18.3.0.22D72",
                     "platform": "MOBILE",
                     "userAgent": ios_ua
                 }),
@@ -962,6 +1030,8 @@ pub fn describe_network_error(err: &NetworkError) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+
     use super::*;
 
     const SEARCH_FIXTURE: &str = include_str!("../tests/fixtures/ytm_search_response.json");
@@ -1088,6 +1158,18 @@ mod tests {
     }
 
     #[test]
+    fn cache_key_is_stable_and_scope_aware() {
+        let a = ytm_cache_key("K0HSD_i2DvA", None, "DirectOnly:None");
+        let b = ytm_cache_key("K0HSD_i2DvA", None, "DirectOnly:None");
+        let proxied = ytm_cache_key("K0HSD_i2DvA", None, "Auto:Some(10808)");
+        let capped = ytm_cache_key("K0HSD_i2DvA", Some(128), "DirectOnly:None");
+        assert_eq!(a, b);
+        assert_ne!(a, proxied);
+        assert_ne!(a, capped);
+        assert!(a.starts_with("ytm:K0HSD_i2DvA:None:"));
+    }
+
+    #[test]
     fn response_context_visitor_data_is_extracted() {
         let value = json!({"responseContext": {"visitorData": "fresh-visitor"}});
         assert_eq!(
@@ -1107,7 +1189,7 @@ mod tests {
 
         let ios = &clients[0];
         assert_eq!(ios.header_name, "5");
-        assert_eq!(ios.client_version, "21.26.4");
+        assert_eq!(ios.client_version, "20.10.4");
         assert_eq!(ios.context["clientName"], "IOS");
         assert_eq!(ios.context["visitorData"], "visitor-1");
         assert_eq!(ios.context["deviceModel"], "iPhone16,2");
@@ -1124,7 +1206,7 @@ mod tests {
                 .map(|(_, value)| value.as_str())
         };
         assert_eq!(header("X-YouTube-Client-Name"), Some("5"));
-        assert_eq!(header("X-YouTube-Client-Version"), Some("21.26.4"));
+        assert_eq!(header("X-YouTube-Client-Version"), Some("20.10.4"));
         assert_eq!(header("X-Goog-Visitor-Id"), Some("visitor-1"));
         assert_eq!(header("X-Goog-Api-Format-Version"), Some("2"));
         assert_eq!(header("Origin"), Some("https://www.youtube.com"));
@@ -1240,7 +1322,7 @@ mod tests {
         let lower = requests[1].to_ascii_lowercase();
         assert!(lower.contains("x-goog-visitor-id: visitor-from-page%3d%3d"));
         assert!(lower.contains("x-youtube-client-name: 5"));
-        assert!(lower.contains("x-youtube-client-version: 21.26.4"));
+        assert!(lower.contains("x-youtube-client-version: 20.10.4"));
         assert!(requests[1].contains("\"videoId\":\"K0HSD_i2DvA\""));
         assert!(requests[1].contains("\"visitorData\":\"visitor-from-page%3D%3D\""));
     }

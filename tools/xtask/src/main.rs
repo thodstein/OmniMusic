@@ -31,6 +31,9 @@ enum Commands {
     CheckAll(commands::check_all::CheckAllArgs),
     /// Live smoke of open sources + local validation of endpoints and radio fallback assets.
     HealthSmoke(commands::health_smoke::HealthSmokeArgs),
+    /// Live playback smoke: search -> resolve -> download the first audio bytes of YTM, the
+    /// cascade and a radio stream.
+    PlaybackSmoke(commands::playback_smoke::PlaybackSmokeArgs),
     /// Scan Android manifests/Gradle files for unauthorized Google Play Services dependencies.
     GmsAudit(commands::gms_audit::GmsAuditArgs),
     /// Build release artifacts (Android arm64-v8a APK + Windows portable ZIP), SHA-256 and latest.json.
@@ -54,6 +57,7 @@ fn main() {
         Commands::Codegen(args) => commands::codegen::run(&root, args),
         Commands::CheckAll(args) => commands::check_all::run(&root, args),
         Commands::HealthSmoke(args) => commands::health_smoke::run(&root, args),
+        Commands::PlaybackSmoke(args) => commands::playback_smoke::run(&root, args),
         Commands::GmsAudit(args) => commands::gms_audit::run(&root, args),
         Commands::BuildRelease(args) => commands::build_release::run(&root, args),
         Commands::DbMigrationTest(args) => commands::db_migration_test::run(&root, args),

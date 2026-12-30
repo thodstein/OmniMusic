@@ -97,7 +97,7 @@ class _VpnPageState extends ConsumerState<VpnPage> {
                                   Text(
                                     running
                                         ? '${vpn.status.proxyHost}:${vpn.status.proxyPort}'
-                                              '${vpn.status.activeNode != null ? ' · ${vpn.status.activeNode}' : ' · без VPN-узла (только DIRECT)'}'
+                                              '${vpn.status.activeNode != null ? ' · ${vpn.status.activeNode}' : ' · без узла: РФ — напрямую, остальное заблокировано'}'
                                               '${vpn.status.latencyMs != null ? ' · ${vpn.status.latencyMs} мс' : ''}'
                                         : 'Только loopback 127.0.0.1, без TUN / VpnService и прав администратора',
                                     style: TextStyle(

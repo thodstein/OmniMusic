@@ -282,7 +282,12 @@ private fun NativeApp() {
                     } else {
                         core
                             .vpnStart(
-                                mode = OmniCore.VPN_MODE_AUTO,
+                                mode =
+                                    if (VpnPreferences.isVpnOnlySelected(context)) {
+                                        OmniCore.VPN_MODE_VPN_ONLY
+                                    } else {
+                                        OmniCore.VPN_MODE_AUTO
+                                    },
                                 port = OmniCore.DEFAULT_VPN_PORT,
                                 nodePayload = null,
                             ).fold(
@@ -365,8 +370,17 @@ private fun NativeApp() {
         playItems(listOf(track.toLocalMediaItem(CoverArtProvider.cachedCoverUri(context, track.id))))
     }
 
-    fun playYtmTrack(track: NativeTrack) {
-        val item = track.toYtmMediaItem()
+    fun playSearchTrack(
+        track: NativeTrack,
+        requireYoutubeId: Boolean = true,
+    ) {
+        val item =
+            when {
+                !track.localPath.isNullOrBlank() ->
+                    track.toLocalMediaItem(CoverArtProvider.cachedCoverUri(context, track.id))
+                requireYoutubeId -> track.toRemoteMediaItem(requireYoutubeId = true)
+                else -> track.toRemoteMediaItem(requireYoutubeId = false)
+            }
         if (item == null) {
             showMessage(context.getString(R.string.search_no_video_id))
             return
@@ -897,7 +911,7 @@ private fun NativeApp() {
                             performed = searchPerformed,
                             controllerReady = controller != null,
                             onSearch = { runSearch() },
-                            onPlay = { playYtmTrack(it) },
+                            onPlay = { playSearchTrack(it, requireYoutubeId = searchMode == "ytm") },
                             onDownload = { downloadTrack(it) },
                             mode = searchMode,
                             onModeChange = {
@@ -2025,6 +2039,7 @@ private fun VpnNodesDialog(
     var payload by remember { mutableStateOf("") }
     var subscription by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var vpnOnly by remember { mutableStateOf(VpnPreferences.isVpnOnlySelected(context)) }
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
@@ -2034,6 +2049,23 @@ private fun VpnNodesDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
+                OutlinedButton(
+                    enabled = !busy,
+                    onClick = {
+                        vpnOnly = !vpnOnly
+                        VpnPreferences.setVpnOnlySelected(context, vpnOnly)
+                        onMessage(
+                            if (vpnOnly) {
+                                "VPN режим: vpn_only (трафик только через VPN)"
+                            } else {
+                                "VPN режим: auto (Split-Routing)"
+                            },
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(if (vpnOnly) "VPN режим: vpn_only" else "VPN режим: auto")
+                }
                 OutlinedTextField(
                     value = subscription,
                     onValueChange = { subscription = it },

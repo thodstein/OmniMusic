@@ -186,8 +186,14 @@ pub fn audit_secrets(root: &Path) -> Vec<String> {
         let Ok(text) = fs::read_to_string(&path) else {
             continue;
         };
+        // JSON key catalogs cannot carry inline comments (and formatters split object fields
+        // onto separate lines), so the allow marker is honoured for the whole file when the
+        // marker is present anywhere in it. Only the Google API key pattern (public client
+        // keys embedded in open-source apps) is relaxable; every other secret pattern stays
+        // strictly per-line.
+        let file_allows_google = allow_public_re.is_match(&text);
         for (idx, line) in text.lines().enumerate() {
-            let allow_google = allow_public_re.is_match(line);
+            let allow_google = allow_public_re.is_match(line) || file_allows_google;
             for (name, re) in &patterns {
                 if *name == "Google API key" && allow_google {
                     continue;
@@ -596,9 +602,28 @@ mod tests {
             format!("const KEY: &str = \"{fake_google}\"; // audit:allow-public-key"),
         )
         .unwrap();
+        // JSON key catalogs carry the marker on its own line (formatters split fields).
+        fs::write(
+            dir.path().join("public_keys.json"),
+            format!(
+                "{{\n  \"public_web_key\": \"{fake_google}\",\n  \"audit\": \"audit:allow-public-key\"\n}}\n"
+            ),
+        )
+        .unwrap();
         let issues = audit_secrets(dir.path());
         assert_eq!(issues.len(), 1, "{issues:?}");
         assert!(issues[0].contains("GitHub token"));
+
+        // Without the file-level marker the same Google-looking key is still reported.
+        let unmarked = tempfile::tempdir().unwrap();
+        fs::write(
+            unmarked.path().join("keys.json"),
+            format!("{{\n  \"public_web_key\": \"{fake_google}\"\n}}\n"),
+        )
+        .unwrap();
+        let issues = audit_secrets(unmarked.path());
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert!(issues[0].contains("Google API key"));
     }
 
     #[test]

@@ -815,6 +815,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_podcast_search_json(
     ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_public_keys_json(
+    ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_qr_decode_gray(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_qr_encode_json(
@@ -1019,6 +1021,8 @@ internal object UniffiLib {
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_podcast_parse_opml_json(`ptr`: Long,`xml`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_podcast_search_json(`ptr`: Long,`query`: RustBuffer.ByValue,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_public_keys_json(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_qr_decode_gray(`ptr`: Long,`gray`: RustBuffer.ByValue,`width`: Int,`height`: Int,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1354,6 +1358,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_podcast_search_json() and 0xFFFF) != 50254) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_public_keys_json() and 0xFFFF) != 27088) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_qr_decode_gray() and 0xFFFF) != 8692) {
@@ -2155,6 +2162,11 @@ public interface NativeCoreInterface {
      * Podcast search JSON (`Vec<PodcastShow>`).
      */
     fun `podcastSearchJson`(`query`: kotlin.String, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * JSON catalog of embedded public application keys (Last.fm, AcoustID, InnerTube).
+     */
+    fun `publicKeysJson`(): kotlin.String
     
     fun `qrDecodeGray`(`gray`: kotlin.ByteArray, `width`: kotlin.UInt, `height`: kotlin.UInt): kotlin.String
     
@@ -3200,6 +3212,22 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
         FfiConverterUInt.lower(`limit`),
         FfiConverterString.lower(`mode`),
         FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * JSON catalog of embedded public application keys (Last.fm, AcoustID, InnerTube).
+     */override fun `publicKeysJson`(): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_public_keys_json(
+        it,
+        _status)
 }
     }
     )
@@ -4382,6 +4410,17 @@ data class NativeStreamResult (
     var `isLossless`: kotlin.Boolean
     , 
     var `expiresAtMs`: kotlin.Long?
+    , 
+    /**
+     * HTTP request headers required by the stream host (for example the InnerTube client
+     * User-Agent bound to the signed `googlevideo` URL). Never logged or persisted.
+     */
+    var `headers`: Map<kotlin.String, kotlin.String>
+    , 
+    /**
+     * SponsorBlock non-music segments to skip during playback (may be empty).
+     */
+    var `sponsorblockSkipRanges`: List<NativeTimeRange>
     
 ){
     
@@ -4406,6 +4445,8 @@ public object FfiConverterTypeNativeStreamResult: FfiConverterRustBuffer<NativeS
             FfiConverterString.read(buf),
             FfiConverterBoolean.read(buf),
             FfiConverterOptionalLong.read(buf),
+            FfiConverterMapStringString.read(buf),
+            FfiConverterSequenceTypeNativeTimeRange.read(buf),
         )
     }
 
@@ -4417,7 +4458,9 @@ public object FfiConverterTypeNativeStreamResult: FfiConverterRustBuffer<NativeS
             FfiConverterUInt.allocationSize(value.`sampleRateHz`) +
             FfiConverterString.allocationSize(value.`sourceId`) +
             FfiConverterBoolean.allocationSize(value.`isLossless`) +
-            FfiConverterOptionalLong.allocationSize(value.`expiresAtMs`)
+            FfiConverterOptionalLong.allocationSize(value.`expiresAtMs`) +
+            FfiConverterMapStringString.allocationSize(value.`headers`) +
+            FfiConverterSequenceTypeNativeTimeRange.allocationSize(value.`sponsorblockSkipRanges`)
     )
 
     override fun write(value: NativeStreamResult, buf: ByteBuffer) {
@@ -4429,6 +4472,46 @@ public object FfiConverterTypeNativeStreamResult: FfiConverterRustBuffer<NativeS
             FfiConverterString.write(value.`sourceId`, buf)
             FfiConverterBoolean.write(value.`isLossless`, buf)
             FfiConverterOptionalLong.write(value.`expiresAtMs`, buf)
+            FfiConverterMapStringString.write(value.`headers`, buf)
+            FfiConverterSequenceTypeNativeTimeRange.write(value.`sponsorblockSkipRanges`, buf)
+    }
+}
+
+
+
+data class NativeTimeRange (
+    var `startMs`: kotlin.ULong
+    , 
+    var `endMs`: kotlin.ULong
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeNativeTimeRange: FfiConverterRustBuffer<NativeTimeRange> {
+    override fun read(buf: ByteBuffer): NativeTimeRange {
+        return NativeTimeRange(
+            FfiConverterULong.read(buf),
+            FfiConverterULong.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: NativeTimeRange) = (
+            FfiConverterULong.allocationSize(value.`startMs`) +
+            FfiConverterULong.allocationSize(value.`endMs`)
+    )
+
+    override fun write(value: NativeTimeRange, buf: ByteBuffer) {
+            FfiConverterULong.write(value.`startMs`, buf)
+            FfiConverterULong.write(value.`endMs`, buf)
     }
 }
 
@@ -5116,6 +5199,34 @@ public object FfiConverterSequenceTypeNativeScanIssue: FfiConverterRustBuffer<Li
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeNativeTimeRange: FfiConverterRustBuffer<List<NativeTimeRange>> {
+    override fun read(buf: ByteBuffer): List<NativeTimeRange> {
+        val len = buf.getInt()
+        return List<NativeTimeRange>(len) {
+            FfiConverterTypeNativeTimeRange.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<NativeTimeRange>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeNativeTimeRange.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<NativeTimeRange>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeNativeTimeRange.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeNativeTrack: FfiConverterRustBuffer<List<NativeTrack>> {
     override fun read(buf: ByteBuffer): List<NativeTrack> {
         val len = buf.getInt()
@@ -5162,6 +5273,45 @@ public object FfiConverterSequenceTypeNativeVpnNode: FfiConverterRustBuffer<List
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterTypeNativeVpnNode.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterMapStringString: FfiConverterRustBuffer<Map<kotlin.String, kotlin.String>> {
+    override fun read(buf: ByteBuffer): Map<kotlin.String, kotlin.String> {
+        val len = buf.getInt()
+        return buildMap<kotlin.String, kotlin.String>(len) {
+            repeat(len) {
+                val k = FfiConverterString.read(buf)
+                val v = FfiConverterString.read(buf)
+                this[k] = v
+            }
+        }
+    }
+
+    override fun allocationSize(value: Map<kotlin.String, kotlin.String>): ULong {
+        val spaceForMapSize = 4UL
+        val spaceForChildren = value.map { (k, v) ->
+            FfiConverterString.allocationSize(k) +
+            FfiConverterString.allocationSize(v)
+        }.sum()
+        return spaceForMapSize + spaceForChildren
+    }
+
+    override fun write(value: Map<kotlin.String, kotlin.String>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        // The parens on `(k, v)` here ensure we're calling the right method,
+        // which is important for compatibility with older android devices.
+        // Ref https://blog.danlew.net/2017/03/16/kotlin-puzzler-whose-line-is-it-anyways/
+        value.forEach { (k, v) ->
+            FfiConverterString.write(k, buf)
+            FfiConverterString.write(v, buf)
         }
     }
 }

@@ -149,7 +149,7 @@ class FakeCoreBridge extends CoreBridge {
       return rust.RouteDecision(
         host: host,
         routeClass: rust.RouteClass.rfDirect,
-        viaProxy: false,
+        viaProxy: mode == rust.VpnMode.vpnOnly,
         reason: 'rf direct',
       );
     }

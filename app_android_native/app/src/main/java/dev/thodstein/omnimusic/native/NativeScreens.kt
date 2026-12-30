@@ -21,6 +21,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -52,6 +54,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import dev.thodstein.omnimusic.core.NativeTrack
 import kotlinx.coroutines.Dispatchers
@@ -1217,6 +1220,8 @@ internal fun LibraryTab(
     var selectedPlaylist by remember { mutableStateOf<PlaylistRecord?>(null) }
     var playlistTracks by remember { mutableStateOf<List<PlaylistTrackRecord>>(emptyList()) }
     var newPlaylistName by rememberSaveable { mutableStateOf("") }
+    var currentMediaItem by remember { mutableStateOf<MediaItem?>(null) }
+    var playlistDialogTrack by remember { mutableStateOf<TrackRecord?>(null) }
 
     var importText by rememberSaveable { mutableStateOf("") }
     var importHint by rememberSaveable { mutableStateOf("") }
@@ -1249,6 +1254,30 @@ internal fun LibraryTab(
     }
 
     LaunchedEffect(Unit) { refreshPlaylists() }
+    DisposableEffect(controller) {
+        val active = controller
+        if (active == null) {
+            currentMediaItem = null
+            onDispose {}
+        } else {
+            currentMediaItem = active.currentMediaItem
+            val listener =
+                object : Player.Listener {
+                    override fun onMediaItemTransition(
+                        mediaItem: MediaItem?,
+                        reason: Int,
+                    ) {
+                        currentMediaItem = mediaItem
+                    }
+
+                    override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+                        currentMediaItem = active.currentMediaItem
+                    }
+                }
+            active.addListener(listener)
+            onDispose { active.removeListener(listener) }
+        }
+    }
     LaunchedEffect(lyricData?.lines) {
         if (lyricData?.lines.isNullOrEmpty()) return@LaunchedEffect
         while (true) {
@@ -1262,6 +1291,53 @@ internal fun LibraryTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
+        item(key = "now-playing") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Сейчас играет", style = MaterialTheme.typography.titleMedium)
+                val item = currentMediaItem
+                if (item == null) {
+                    Text(
+                        "Ничего не воспроизводится",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    item.mediaMetadata.title?.toString() ?: item.mediaId,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    item.mediaMetadata.artist
+                                        ?.toString()
+                                        .orEmpty()
+                                        .ifBlank { "—" },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    playlistDialogTrack = LibraryStore.mediaItemToTrackRecord(item)
+                                },
+                            ) { Text("Добавить в плейлист") }
+                        }
+                    }
+                }
+            }
+        }
         item(key = "playlists") {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Плейлисты", style = MaterialTheme.typography.titleMedium)
@@ -1357,6 +1433,11 @@ internal fun LibraryTab(
                                 }
                                 TextButton(
                                     onClick = {
+                                        playlistDialogTrack = playlistTrackRecord(track)
+                                    },
+                                ) { Text("В плейлист") }
+                                TextButton(
+                                    onClick = {
                                         val query =
                                             listOf(track.title, track.artists.joinToString(" "))
                                                 .filter { it.isNotBlank() }
@@ -1379,6 +1460,7 @@ internal fun LibraryTab(
                                                         .setTitle(track.title)
                                                         .setArtist(track.artists.joinToString(", "))
                                                         .setAlbumTitle(track.album)
+                                                        .setDurationMs(track.durationMs)
                                                         .setIsBrowsable(false)
                                                         .setIsPlayable(true)
                                                         .build(),
@@ -1796,6 +1878,128 @@ internal fun LibraryTab(
             }
         }
     }
+
+    playlistDialogTrack?.let { track ->
+        AddToPlaylistDialog(
+            track = track,
+            playlists = playlists,
+            onDismiss = { playlistDialogTrack = null },
+            onMessage = onMessage,
+            onChanged = { refreshPlaylists() },
+        )
+    }
+}
+
+private fun playlistTrackRecord(track: PlaylistTrackRecord): TrackRecord =
+    TrackRecord(
+        id = track.id,
+        title = track.title,
+        artists = track.artists,
+        album = track.album,
+        durationMs = track.durationMs,
+        localPath = track.localPath,
+        sourceHints =
+            track.youtubeId
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+                ?.let { mapOf("youtube" to it) }
+                .orEmpty(),
+    )
+
+@Composable
+private fun AddToPlaylistDialog(
+    track: TrackRecord,
+    playlists: List<PlaylistRecord>,
+    onDismiss: () -> Unit,
+    onMessage: (String) -> Unit,
+    onChanged: () -> Unit,
+) {
+    val context = LocalContext.current
+    val db = remember { OmniDatabase.get(context) }
+    var newName by rememberSaveable { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Добавить в плейлист") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    track.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (playlists.isEmpty()) {
+                    Text(
+                        "Плейлистов пока нет — создайте новый",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                playlists.forEach { playlist ->
+                    TextButton(
+                        onClick = {
+                            val added =
+                                runCatching { db.addTrackToPlaylist(playlist.id, track) }.getOrDefault(false)
+                            onMessage(
+                                if (added) {
+                                    "Добавлено в «${playlist.name}»"
+                                } else {
+                                    "Трек уже есть в «${playlist.name}»"
+                                },
+                            )
+                            onChanged()
+                            onDismiss()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text(
+                            "${playlist.name} (${playlist.trackCount})",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+                HorizontalDivider()
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = { Text("Новый плейлист") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Button(
+                    enabled = newName.isNotBlank(),
+                    onClick = {
+                        val name = newName.trim()
+                        val added =
+                            runCatching {
+                                val id = db.createPlaylist(name)
+                                db.addTrackToPlaylist(id, track)
+                            }.getOrDefault(false)
+                        onMessage(
+                            if (added) {
+                                "Создан плейлист «$name» и добавлен трек"
+                            } else {
+                                "Не удалось создать плейлист"
+                            },
+                        )
+                        newName = ""
+                        onChanged()
+                        onDismiss()
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Создать и добавить") }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Закрыть") }
+        },
+    )
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -2091,6 +2295,7 @@ internal fun TagsToolsSection(
     var qrText by rememberSaveable { mutableStateOf("") }
     var qrMatrix by remember { mutableStateOf<QrMatrixData?>(null) }
     var tagsBusy by remember { mutableStateOf(false) }
+    var acoustidText by remember { mutableStateOf<String?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         HorizontalDivider()
@@ -2171,6 +2376,66 @@ internal fun TagsToolsSection(
                     } ?: "—"}",
                 style = MaterialTheme.typography.bodySmall,
             )
+        }
+        OutlinedButton(
+            onClick = {
+                if (path.isBlank() || tagsBusy) return@OutlinedButton
+                tagsBusy = true
+                acoustidText = null
+                scope.launch {
+                    core.radioFpcalcJson(path.trim()).fold(
+                        onSuccess = { fpRaw ->
+                            val fp = runCatching { JSONObject(fpRaw) }.getOrNull()
+                            val fingerprint = fp?.optString("fingerprint").orEmpty()
+                            val duration = fp?.optInt("duration", 0) ?: 0
+                            if (fingerprint.isBlank() || duration <= 0) {
+                                onMessage("fpcalc не вернул отпечаток")
+                            } else {
+                                core
+                                    .acoustidLookupJson(
+                                        fingerprint = fingerprint,
+                                        durationS = duration.toUInt(),
+                                        clientKey = TrackerSecrets.acoustidKey(context),
+                                    ).fold(
+                                        onSuccess = { raw ->
+                                            val matches = runCatching { JSONArray(raw) }.getOrNull()
+                                            val best = matches?.optJSONObject(0)
+                                            if (best == null) {
+                                                onMessage("AcoustID: совпадений нет")
+                                            } else {
+                                                val artists =
+                                                    best
+                                                        .optJSONArray("artists")
+                                                        ?.let { array ->
+                                                            (0 until array.length())
+                                                                .mapNotNull {
+                                                                    array.optString(it).takeIf { value ->
+                                                                        value.isNotBlank()
+                                                                    }
+                                                                }.joinToString(", ")
+                                                        }.orEmpty()
+                                                val label =
+                                                    listOf(best.optString("title"), artists)
+                                                        .filter { it.isNotBlank() }
+                                                        .joinToString(" — ")
+                                                acoustidText = label.ifBlank { best.toString() }
+                                                onMessage("AcoustID: $label")
+                                            }
+                                        },
+                                        onFailure = { onMessage(it.message ?: "AcoustID ошибка") },
+                                    )
+                            }
+                        },
+                        onFailure = { onMessage(it.message ?: "fpcalc ошибка") },
+                    )
+                    tagsBusy = false
+                }
+            },
+            enabled = path.isNotBlank() && !tagsBusy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Распознать по AcoustID") }
+        acoustidText?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall)
         }
         HorizontalDivider()
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2308,10 +2573,16 @@ internal fun TrackerSettingsSection(
     val scope = rememberCoroutineScope()
     var prefs by remember { mutableStateOf(TrackerPrefs.load(context)) }
     var lastfmKey by remember {
-        mutableStateOf(SecureSecretStore.get(context, TrackerSecrets.LASTFM_API_KEY) ?: "")
+        mutableStateOf(
+            SecureSecretStore.get(context, TrackerSecrets.LASTFM_API_KEY)?.takeIf { it.isNotBlank() }
+                ?: PublicKeys.LASTFM_API_KEY,
+        )
     }
     var lastfmSecret by remember {
-        mutableStateOf(SecureSecretStore.get(context, TrackerSecrets.LASTFM_API_SECRET) ?: "")
+        mutableStateOf(
+            SecureSecretStore.get(context, TrackerSecrets.LASTFM_API_SECRET)?.takeIf { it.isNotBlank() }
+                ?: PublicKeys.LASTFM_API_SECRET,
+        )
     }
     var lastfmUser by remember {
         mutableStateOf(SecureSecretStore.get(context, TrackerSecrets.LASTFM_USERNAME) ?: "")
@@ -2324,7 +2595,15 @@ internal fun TrackerSettingsSection(
         mutableStateOf(SecureSecretStore.get(context, TrackerSecrets.LISTENBRAINZ_TOKEN) ?: "")
     }
     var listenbrainzStatus by remember {
-        mutableStateOf(SecureSecretStore.get(context, TrackerSecrets.LISTENBRAINZ_USER) ?: "не настроен")
+        mutableStateOf(
+            SecureSecretStore.get(context, TrackerSecrets.LISTENBRAINZ_USER) ?: "не настроен",
+        )
+    }
+    var acoustidKey by remember {
+        mutableStateOf(
+            SecureSecretStore.get(context, TrackerSecrets.ACOUSTID_APPLICATION_KEY)?.takeIf { it.isNotBlank() }
+                ?: PublicKeys.ACOUSTID_APPLICATION_KEY,
+        )
     }
     var pending by remember { mutableStateOf(0) }
     var busy by remember { mutableStateOf(false) }
@@ -2372,14 +2651,16 @@ internal fun TrackerSettingsSection(
         OutlinedTextField(
             value = lastfmKey,
             onValueChange = { lastfmKey = it },
-            label = { Text("Last.fm API key") },
+            label = { Text("Last.fm API key (встроенный публичный ключ)") },
+            supportingText = { Text("Можно оставить встроенный ключ или указать свой") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
         OutlinedTextField(
             value = lastfmSecret,
             onValueChange = { lastfmSecret = it },
-            label = { Text("Last.fm shared secret") },
+            label = { Text("Last.fm shared secret (встроенный публичный)") },
+            supportingText = { Text("Для входа достаточно логина и пароля: ключи уже встроены") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -2403,10 +2684,24 @@ internal fun TrackerSettingsSection(
                 onClick = {
                     busy = true
                     scope.launch {
-                        core.lastfmAuth(lastfmKey.trim(), lastfmSecret.trim(), lastfmUser.trim(), lastfmPassword).fold(
+                        val effectiveKey = lastfmKey.trim().ifEmpty { PublicKeys.LASTFM_API_KEY }
+                        val effectiveSecret = lastfmSecret.trim().ifEmpty { PublicKeys.LASTFM_API_SECRET }
+                        core.lastfmAuth(effectiveKey, effectiveSecret, lastfmUser.trim(), lastfmPassword).fold(
                             onSuccess = { session ->
-                                SecureSecretStore.put(context, TrackerSecrets.LASTFM_API_KEY, lastfmKey.trim())
-                                SecureSecretStore.put(context, TrackerSecrets.LASTFM_API_SECRET, lastfmSecret.trim())
+                                val keyOverride =
+                                    PublicKeys.storedOverride(effectiveKey, PublicKeys.LASTFM_API_KEY)
+                                val secretOverride =
+                                    PublicKeys.storedOverride(effectiveSecret, PublicKeys.LASTFM_API_SECRET)
+                                if (keyOverride == null) {
+                                    SecureSecretStore.remove(context, TrackerSecrets.LASTFM_API_KEY)
+                                } else {
+                                    SecureSecretStore.put(context, TrackerSecrets.LASTFM_API_KEY, keyOverride)
+                                }
+                                if (secretOverride == null) {
+                                    SecureSecretStore.remove(context, TrackerSecrets.LASTFM_API_SECRET)
+                                } else {
+                                    SecureSecretStore.put(context, TrackerSecrets.LASTFM_API_SECRET, secretOverride)
+                                }
                                 SecureSecretStore.put(context, TrackerSecrets.LASTFM_SESSION_KEY, session)
                                 SecureSecretStore.put(context, TrackerSecrets.LASTFM_USERNAME, lastfmUser.trim())
                                 prefs = prefs.copy(lastfmEnabled = true)
@@ -2479,6 +2774,32 @@ internal fun TrackerSettingsSection(
                 },
             ) { Text("Отключить ListenBrainz") }
         }
+        HorizontalDivider()
+        Text("AcoustID", style = MaterialTheme.typography.labelMedium)
+        OutlinedTextField(
+            value = acoustidKey,
+            onValueChange = { acoustidKey = it },
+            label = { Text("AcoustID application key") },
+            supportingText = {
+                Text("Встроенный публичный ключ: ${PublicKeys.ACOUSTID_APPLICATION_KEY}; свой ключ можно ввести")
+            },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedButton(
+            onClick = {
+                val override = PublicKeys.storedOverride(acoustidKey, PublicKeys.ACOUSTID_APPLICATION_KEY)
+                if (override == null) {
+                    SecureSecretStore.remove(context, TrackerSecrets.ACOUSTID_APPLICATION_KEY)
+                    acoustidKey = PublicKeys.ACOUSTID_APPLICATION_KEY
+                    onMessage("Используется встроенный публичный ключ AcoustID")
+                } else {
+                    SecureSecretStore.put(context, TrackerSecrets.ACOUSTID_APPLICATION_KEY, override)
+                    acoustidKey = override
+                    onMessage("Ключ AcoustID сохранён в SecureSecretStore")
+                }
+            },
+        ) { Text("Сохранить ключ AcoustID") }
     }
 }
 
@@ -2497,6 +2818,9 @@ internal fun PodcastsSection(
     var episodes by remember { mutableStateOf<List<JSONObject>>(emptyList()) }
     var episodeStates by remember { mutableStateOf<Map<String, JSONObject>>(emptyMap()) }
     var busy by remember { mutableStateOf(false) }
+    var opmlInput by rememberSaveable { mutableStateOf("") }
+    var opmlExport by rememberSaveable { mutableStateOf("") }
+    var opmlBusy by remember { mutableStateOf(false) }
 
     fun refreshSubscriptions() {
         subscriptions = runCatching { OmniDatabase.get(context).listPodcastSubscriptions() }.getOrDefault(emptyList())
@@ -2532,6 +2856,90 @@ internal fun PodcastsSection(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(
+                enabled = !opmlBusy && subscriptions.isNotEmpty(),
+                onClick = {
+                    if (opmlBusy) return@OutlinedButton
+                    opmlBusy = true
+                    scope.launch {
+                        val showsJson = buildPodcastShowsJson(subscriptions)
+                        core.podcastExportOpml(showsJson).fold(
+                            onSuccess = { xml ->
+                                opmlExport = xml
+                                onMessage("OPML готов: подписок ${subscriptions.size}")
+                            },
+                            onFailure = { onMessage(it.message ?: "Экспорт OPML не удался") },
+                        )
+                        opmlBusy = false
+                    }
+                },
+            ) { Text("Экспорт OPML") }
+        }
+        OutlinedTextField(
+            value = opmlInput,
+            onValueChange = { opmlInput = it },
+            label = { Text("Вставить OPML (.opml / .xml)") },
+            minLines = 2,
+            maxLines = 5,
+            enabled = !opmlBusy,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            OutlinedButton(
+                enabled = !opmlBusy && opmlInput.isNotBlank(),
+                onClick = {
+                    if (opmlBusy) return@OutlinedButton
+                    opmlBusy = true
+                    scope.launch {
+                        core.podcastParseOpmlJson(opmlInput).fold(
+                            onSuccess = { json ->
+                                val array = runCatching { JSONArray(json) }.getOrNull()
+                                var imported = 0
+                                if (array != null) {
+                                    val db = OmniDatabase.get(context)
+                                    for (i in 0 until array.length()) {
+                                        val show = array.optJSONObject(i) ?: continue
+                                        val feedUrl = show.optString("feed_url").trim()
+                                        if (feedUrl.isEmpty()) continue
+                                        val title = show.optString("title").trim().ifEmpty { feedUrl }
+                                        runCatching {
+                                            db.savePodcastSubscription(
+                                                feedUrl = feedUrl,
+                                                title = title,
+                                                author = show.optString("author").trim(),
+                                                artworkUrl =
+                                                    show
+                                                        .optString(
+                                                            "artwork_url",
+                                                        ).trim()
+                                                        .takeIf { it.isNotEmpty() },
+                                                description = show.optString("description"),
+                                            )
+                                        }.onSuccess { imported += 1 }
+                                    }
+                                }
+                                refreshSubscriptions()
+                                opmlInput = ""
+                                onMessage("Импортировано подписок: $imported")
+                            },
+                            onFailure = { onMessage(it.message ?: "Импорт OPML не удался") },
+                        )
+                        opmlBusy = false
+                    }
+                },
+            ) { Text("Импорт OPML") }
+        }
+        if (opmlExport.isNotBlank()) {
+            OutlinedTextField(
+                value = opmlExport,
+                onValueChange = { opmlExport = it },
+                label = { Text("Экспортированный OPML (можно скопировать)") },
+                minLines = 3,
+                maxLines = 8,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             OutlinedTextField(
                 value = query,

@@ -4,12 +4,14 @@
 Одно Rust-ядро (`rust_core/`) и два клиента: основной Flutter-клиент (`app/`) и резервный нативный
 Android-клиент (`app_android_native/`, Kotlin + Compose + Media3 + UniFFI).
 
-> Статус: **Спринты 0–7 реализованы и локально проверены** (Rust-ядро из 17 крейтов + `sync_server`,
-> Flutter-клиент, нативный Android-клиент, SQLite v3, CI/CD-контуры). Подробности и фактические
+> Статус: **0.4.0** — Спринты 0–7 реализованы и локально проверены, релиз 0.4.0 (Rust-ядро из 17
+> крейтов + `sync_server`, Flutter-клиент, нативный Android-клиент, SQLite v5, CI/CD-контуры,
+> рабочий плеер на Windows/Android, встроенные публичные ключи приложения). Подробности и
 > доказательства — в [docs/SPRINT_0_1_REPORT.md](docs/SPRINT_0_1_REPORT.md),
-> [docs/SPRINT_2_7_REPORT.md](docs/SPRINT_2_7_REPORT.md), [docs/VERIFICATION.md](docs/VERIFICATION.md)
-> и [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md); честный список внешних ограничений и остатка —
-> в [docs/REMAINING_WORK_PLAN.md](docs/REMAINING_WORK_PLAN.md) и [PROGRESS.md](PROGRESS.md).
+> [docs/SPRINT_2_7_REPORT.md](docs/SPRINT_2_7_REPORT.md), [docs/VERIFICATION.md](docs/VERIFICATION.md),
+> [docs/MAX_PLAN.md](docs/MAX_PLAN.md) и [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md); честный
+> список внешних ограничений и остатка — в [docs/REMAINING_WORK_PLAN.md](docs/REMAINING_WORK_PLAN.md)
+> и [PROGRESS.md](PROGRESS.md).
 
 ## Быстрый старт
 
@@ -20,6 +22,9 @@ cargo xtask check-all
 # 2. Живой smoke открытых источников (Deezer, iTunes, LRCLIB, Radio Browser, YTM InnerTube)
 cargo xtask health-smoke
 
+# 2a. Живой smoke воспроизведения: search -> resolve -> первые байты аудиопотока (YTM, каскад, радио)
+cargo xtask playback-smoke
+
 # 3. Аудит GMS-free Android и миграций SQLite
 cargo xtask gms-audit
 cargo xtask db-migration-test
@@ -29,7 +34,7 @@ cd app; flutter run -d windows
 cd app; flutter run -d <android-device>
 
 # 5. Релизная сборка (APK arm64-v8a + Windows portable ZIP), SHA-256 и latest.json
-cargo xtask build-release --version 0.1.0
+cargo xtask build-release --version 0.4.0
 cargo xtask apk-size-check
 ```
 
@@ -40,7 +45,7 @@ cargo xtask apk-size-check
 | `rust_core/`            | Cargo Workspace: `core_models`, `plugin_traits`, `network`, `vpn_engine`, `sources`, `resolver`, `core_api`, `uniffi_bridge`, а также модули следующих спринтов |
 | `app/`                  | Flutter-клиент (Android API 26+, Windows 10/11 x64), `flutter_rust_bridge` v2, `media_kit`, Drift, `audio_service`                                              |
 | `app_android_native/`   | Резервный нативный Android-клиент (Kotlin, Compose, Media3, UniFFI)                                                                                             |
-| `tools/xtask/`          | Единый Rust CLI автоматизации: `codegen`, `check-all`, `health-smoke`, `gms-audit`, `build-release`, `db-migration-test`, `apk-size-check`                      |
+| `tools/xtask/`          | Единый Rust CLI автоматизации: `codegen`, `check-all`, `health-smoke`, `playback-smoke`, `gms-audit`, `build-release`, `db-migration-test`, `apk-size-check`    |
 | `shared/db_migrations/` | Единые SQL-миграции SQLite (WAL + FTS5) для Flutter и нативного клиента                                                                                         |
 | `.agents/skills/`       | 8 специализированных навыков агента                                                                                                                             |
 | `config/`, `assets/`    | Горячие override-эндпоинты и fallback-каталог радиостанций                                                                                                      |

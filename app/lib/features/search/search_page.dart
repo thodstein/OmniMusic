@@ -163,24 +163,34 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     }
   }
 
-  void _play(rust.CanonicalTrack track) {
+  Future<void> _play(rust.CanonicalTrack track) async {
     final player = ref.read(playerControllerProvider.notifier);
+    final PlayerQueueItem item;
     switch (_provider) {
       case SearchProvider.youtube:
-        player.playItem(PlayerQueueItem.fromYoutubeTrack(track));
+        item = PlayerQueueItem.fromYoutubeTrack(track);
       case SearchProvider.catalog:
-        player.playItem(
-          PlayerQueueItem.fromCatalogTrack(track, context: 'catalog'),
-        );
+        item = PlayerQueueItem.fromCatalogTrack(track, context: 'catalog');
       case SearchProvider.subsonic:
-        player.playItem(
-          PlayerQueueItem.fromSubsonicTrack(
-            track,
-            baseUrl: _subsonicBase.text.trim(),
-            username: _subsonicUser.text.trim(),
-            password: _subsonicPassword.text,
-          ),
+        item = PlayerQueueItem.fromSubsonicTrack(
+          track,
+          baseUrl: _subsonicBase.text.trim(),
+          username: _subsonicUser.text.trim(),
+          password: _subsonicPassword.text,
         );
+    }
+    try {
+      await player.playItem(item);
+      final playbackError = ref.read(playerControllerProvider).error;
+      if (playbackError != null && playbackError.trim().isNotEmpty) {
+        throw StateError(playbackError);
+      }
+    } catch (error) {
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.maybeOf(context);
+      messenger?.showSnackBar(
+        SnackBar(content: Text('Не удалось воспроизвести: $error')),
+      );
     }
   }
 

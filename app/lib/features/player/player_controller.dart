@@ -270,6 +270,49 @@ class PlayerState {
   }
 }
 
+/// Decides whether [uri] must be fetched through the in-app sing-box `mixed` loopback proxy.
+///
+/// Returns `http://127.0.0.1:<port>` when the Rust route classifier reports `viaProxy`, and
+/// `null` for direct/local URLs (local files and RF-direct hosts). Throws [StateError] when
+/// the route requires the proxy while the VPN is running without a usable proxy port
+/// (fail-closed: never silently fall back to a direct connection).
+String? resolvePlaybackProxy({
+  required CoreBridge bridge,
+  required String uri,
+  required bool vpnRunning,
+  required int? proxyPort,
+  required rust.VpnMode vpnMode,
+}) {
+  if (!uri.startsWith('http://') && !uri.startsWith('https://')) return null;
+  if (!vpnRunning) return null;
+  final decision = bridge.classifyRoute(uri, vpnMode);
+  if (!decision.viaProxy) return null;
+  if (proxyPort == null || proxyPort <= 0) {
+    throw StateError(
+      'VPN включён, но прокси-порт недоступен. Перезапустите VPN и повторите.',
+    );
+  }
+  return 'http://127.0.0.1:$proxyPort';
+}
+
+/// True when a radio URL points at a playlist that must be resolved to a real stream URL.
+bool isRadioPlaylistUrl(String url) {
+  final lower = url.trim().toLowerCase();
+  if (lower.isEmpty) return false;
+  final uri = Uri.tryParse(lower);
+  final path = uri?.path ?? lower;
+  if (path.endsWith('.m3u') ||
+      path.endsWith('.m3u8') ||
+      path.endsWith('.pls')) {
+    return true;
+  }
+  final query = uri?.query ?? '';
+  if (query.isEmpty) return false;
+  return query.contains('m3u') ||
+      query.contains('pls') ||
+      query.contains('playlist');
+}
+
 class _PlaySession {
   _PlaySession({
     required this.item,
@@ -292,6 +335,11 @@ class PlayerController extends Notifier<PlayerState> {
   StreamSubscription<void>? _shakeSub;
   int _playGeneration = 0;
   int _lastCompletedGeneration = -1;
+  int _autoRetriesUsed = 0;
+  int _errorHandledGeneration = -1;
+  int _sessionStartGeneration = -1;
+  bool _awaitingPlaybackStart = false;
+  bool _currentLoaded = false;
   _PlaySession? _session;
   Timer? _sleepTimer;
   Timer? _sleepFadeTimer;
@@ -373,6 +421,17 @@ class PlayerController extends Notifier<PlayerState> {
   void _onAudioSnapshot(AudioSnapshot snapshot) {
     state = state.copyWith(audio: snapshot);
     final item = state.current;
+    final errorText = snapshot.error;
+    if (errorText != null && errorText.trim().isNotEmpty) {
+      if (item != null) {
+        _handlePlaybackFailure(item, _playGeneration, errorText);
+      }
+    } else if (item != null &&
+        _awaitingPlaybackStart &&
+        _sessionStartGeneration != _playGeneration &&
+        snapshot.playing) {
+      unawaited(_startPlaybackSession(item, _playGeneration));
+    }
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     if (item != null && nowMs - _lastWidgetMs > 1000) {
       _lastWidgetMs = nowMs;
@@ -437,11 +496,16 @@ class PlayerController extends Notifier<PlayerState> {
     await _playCurrent();
   }
 
-  Future<void> _playCurrent() async {
+  Future<void> _playCurrent({bool autoRetry = false}) async {
     final item = state.current;
     if (item == null) return;
+    if (!autoRetry) _autoRetriesUsed = 0;
     final generation = ++_playGeneration;
     _lastCompletedGeneration = -1;
+    _errorHandledGeneration = -1;
+    _sessionStartGeneration = -1;
+    _awaitingPlaybackStart = false;
+    _currentLoaded = false;
     state = state.copyWith(loading: true, clearError: true);
     try {
       var request = await _resolve(item);
@@ -450,13 +514,7 @@ class PlayerController extends Notifier<PlayerState> {
       if (generation != _playGeneration) return;
       final cachedCover = await _cacheCover(request.coverUrl);
       if (generation != _playGeneration) return;
-      final (_, proxyPort) = _route();
-      final proxyUrl =
-          proxyPort == null ||
-              !(request.uri.startsWith('http://') ||
-                  request.uri.startsWith('https://'))
-          ? request.proxyUrl
-          : 'socks5://127.0.0.1:$proxyPort';
+      final proxyUrl = _proxyUrlForUri(request.uri);
       if ((cachedCover != null && cachedCover != request.coverUrl) ||
           proxyUrl != request.proxyUrl) {
         request = PlaybackRequest(
@@ -480,49 +538,152 @@ class PlayerController extends Notifier<PlayerState> {
       _resumeAfterInterruption = false;
       await _engine.play(request);
       if (generation != _playGeneration) return;
-      _session = _PlaySession(
-        item: item,
-        startedAtMs: DateTime.now().millisecondsSinceEpoch,
-        durationMs: item.duration?.inMilliseconds ?? 0,
-      );
-      unawaited(
-        ref
-            .read(trackerControllerProvider.notifier)
-            .onTrackStarted(
-              kind: item.kind.name,
-              title: item.title,
-              artists: item.artists,
-              album: item.album,
-              durationMs: item.duration?.inMilliseconds ?? 0,
-            ),
-      );
-      if (item.kind == PlaybackKind.radio) {
-        final stationId = item.id.startsWith('radio:')
-            ? item.id.substring(6)
-            : item.id;
-        try {
-          _radioHistoryId = await ref
-              .read(appDatabaseProvider)
-              .startRadioHistory(stationId);
-        } catch (_) {
-          _radioHistoryId = null;
-        }
-      } else {
-        _radioHistoryId = null;
+      final snapshot = _engine.snapshot;
+      final engineError = snapshot.error;
+      if (engineError != null && engineError.trim().isNotEmpty) {
+        // The error snapshot is handled through the snapshot stream listener so the
+        // same code path (auto-retry, session discard) applies for sync and async errors.
+        return;
       }
-      unawaited(_loadLyricsForCurrent(loadFromNetwork: false));
-      unawaited(
-        _platform.updateWidget(
-          title: item.title,
-          artist: item.artists.join(', '),
-          playing: true,
-          coverUrl: item.coverUrl,
-        ),
-      );
+      _currentLoaded = true;
+      if (snapshot.playing) {
+        await _startPlaybackSession(item, generation);
+      } else {
+        _awaitingPlaybackStart = true;
+        unawaited(
+          _platform.updateWidget(
+            title: item.title,
+            artist: item.artists.join(', '),
+            playing: true,
+            coverUrl: item.coverUrl,
+          ),
+        );
+      }
     } catch (error) {
       if (generation != _playGeneration) return;
-      state = state.copyWith(loading: false, error: error.toString());
+      _handlePlaybackFailure(item, generation, error.toString());
     }
+  }
+
+  /// Starts the play session, tracker now-playing and radio history only once playback
+  /// actually starts (never for a request that failed to open).
+  Future<void> _startPlaybackSession(
+    PlayerQueueItem item,
+    int generation,
+  ) async {
+    if (generation != _playGeneration) return;
+    if (_sessionStartGeneration == generation) return;
+    _sessionStartGeneration = generation;
+    _awaitingPlaybackStart = false;
+    _currentLoaded = true;
+    _session = _PlaySession(
+      item: item,
+      startedAtMs: DateTime.now().millisecondsSinceEpoch,
+      durationMs: item.duration?.inMilliseconds ?? 0,
+    );
+    unawaited(
+      ref
+          .read(trackerControllerProvider.notifier)
+          .onTrackStarted(
+            kind: item.kind.name,
+            title: item.title,
+            artists: item.artists,
+            album: item.album,
+            durationMs: item.duration?.inMilliseconds ?? 0,
+          ),
+    );
+    if (item.kind == PlaybackKind.radio) {
+      final stationId = item.id.startsWith('radio:')
+          ? item.id.substring(6)
+          : item.id;
+      try {
+        _radioHistoryId = await ref
+            .read(appDatabaseProvider)
+            .startRadioHistory(stationId);
+      } catch (_) {
+        _radioHistoryId = null;
+      }
+    } else {
+      _radioHistoryId = null;
+    }
+    unawaited(_loadLyricsForCurrent(loadFromNetwork: false));
+    unawaited(
+      _platform.updateWidget(
+        title: item.title,
+        artist: item.artists.join(', '),
+        playing: true,
+        coverUrl: item.coverUrl,
+      ),
+    );
+  }
+
+  /// Drops an unfinished session without recording play history/scrobbles.
+  void _discardSession() {
+    _session = null;
+    final radioId = _radioHistoryId;
+    _radioHistoryId = null;
+    if (radioId != null) {
+      unawaited(() async {
+        try {
+          await ref.read(appDatabaseProvider).finishRadioHistory(radioId);
+        } catch (_) {
+          // Radio history cleanup is best-effort.
+        }
+      }());
+    }
+  }
+
+  void _handlePlaybackFailure(
+    PlayerQueueItem item,
+    int generation,
+    String rawError,
+  ) {
+    if (generation != _playGeneration) return;
+    if (_errorHandledGeneration == generation) return;
+    _errorHandledGeneration = generation;
+    _awaitingPlaybackStart = false;
+    _currentLoaded = false;
+    _discardSession();
+    final canAutoRetry =
+        item.kind != PlaybackKind.local && _autoRetriesUsed < 1;
+    if (canAutoRetry) {
+      _autoRetriesUsed++;
+      state = state.copyWith(loading: true, clearError: true);
+      unawaited(_playCurrent(autoRetry: true));
+      return;
+    }
+    state = state.copyWith(
+      loading: false,
+      error: _actionablePlaybackError(rawError),
+    );
+  }
+
+  static String _actionablePlaybackError(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty) {
+      return 'Не удалось воспроизвести трек. Нажмите «Повторить».';
+    }
+    final lower = text.toLowerCase();
+    final needsVpn =
+        lower.contains('bot check') ||
+        lower.contains('login_required') ||
+        lower.contains('login required') ||
+        lower.contains('proxy') ||
+        lower.contains('sign in') ||
+        lower.contains('not a bot');
+    if (needsVpn) {
+      return '$text\nВключите VPN и нажмите «Повторить».';
+    }
+    return '$text\nНажмите «Повторить», чтобы попробовать снова.';
+  }
+
+  /// Manual retry from the player UI: clears the error and re-resolves the current item.
+  Future<void> retryCurrent() async {
+    if (state.current == null) return;
+    _autoRetriesUsed = 0;
+    _errorHandledGeneration = -1;
+    state = state.copyWith(clearError: true, loading: false);
+    await _playCurrent();
   }
 
   Future<PlaybackRequest> _maybeResume(
@@ -570,16 +731,25 @@ class PlayerController extends Notifier<PlayerState> {
   Future<String?> _cacheCover(String? url) async {
     if (url == null || url.isEmpty || !Platform.isAndroid) return url;
     if (url.startsWith('content://')) return url;
-    final (_, proxyPort) = _route();
-    if (proxyPort != null && url.startsWith('http')) {
-      // Never fetch remote artwork directly while the VPN proxy is required.
-      return url;
+    int? coverProxyPort;
+    if (url.startsWith('http://') || url.startsWith('https://')) {
+      try {
+        final proxy = _proxyUrlForUri(url);
+        if (proxy != null) coverProxyPort = Uri.tryParse(proxy)?.port;
+      } on StateError {
+        // Fail closed: never fetch remote artwork directly while the VPN proxy is required.
+        return url;
+      }
     }
     try {
       Uint8List? bytes;
       if (url.startsWith('http://') || url.startsWith('https://')) {
         final client = HttpClient()
           ..connectionTimeout = const Duration(seconds: 6);
+        if (coverProxyPort != null && coverProxyPort > 0) {
+          // sing-box `mixed` inbound supports HTTP CONNECT: local artwork goes via HTTP proxy.
+          client.findProxy = (uri) => 'PROXY 127.0.0.1:$coverProxyPort';
+        }
         try {
           final request = await client
               .getUrl(Uri.parse(url))
@@ -725,8 +895,28 @@ class PlayerController extends Notifier<PlayerState> {
         if (url == null || url.isEmpty) {
           throw StateError('У радиостанции нет URL потока');
         }
+        var resolvedUrl = url;
+        if (isRadioPlaylistUrl(url)) {
+          final (mode, proxyPort) = _route();
+          try {
+            final resolved = await _bridge.radioResolvePlaylist(
+              url: url,
+              regionRoute: rust.RegionRoute.auto,
+              mode: mode,
+              socksPort: proxyPort,
+            );
+            final trimmed = resolved.trim();
+            if (trimmed.isEmpty) {
+              throw StateError('плейлист не содержит URL потока');
+            }
+            resolvedUrl = trimmed;
+          } catch (error) {
+            // A playlist URI passed raw to libmpv is a dead end: surface an explicit error.
+            throw StateError('Не удалось разобрать плейлист радио: $error');
+          }
+        }
         return PlaybackRequest(
-          uri: url,
+          uri: resolvedUrl,
           title: item.title,
           artists: item.artists,
           album: item.album,
@@ -806,10 +996,20 @@ class PlayerController extends Notifier<PlayerState> {
   (rust.VpnMode, int?) _route() {
     final vpn = ref.read(vpnControllerProvider);
     final proxyPort = vpn.isRunning ? vpn.status.proxyPort : null;
-    final mode = proxyPort == null
-        ? rust.VpnMode.directOnly
-        : rust.VpnMode.auto;
+    final mode = proxyPort == null ? rust.VpnMode.directOnly : vpn.mode;
     return (mode, proxyPort);
+  }
+
+  /// Per-URL proxy decision via the Rust route classifier (RF-direct/local => no proxy).
+  String? _proxyUrlForUri(String uri) {
+    final vpn = ref.read(vpnControllerProvider);
+    return resolvePlaybackProxy(
+      bridge: _bridge,
+      uri: uri,
+      vpnRunning: vpn.isRunning,
+      proxyPort: vpn.status.proxyPort,
+      vpnMode: vpn.mode,
+    );
   }
 
   PlaybackRequest _fromStream(
@@ -917,6 +1117,14 @@ class PlayerController extends Notifier<PlayerState> {
       return;
     }
     final audio = _engine.snapshot;
+    final audioError = audio.error;
+    if (state.error != null ||
+        !_currentLoaded ||
+        (audioError != null && audioError.trim().isNotEmpty)) {
+      await retryCurrent();
+      return;
+    }
+    if (state.loading) return;
     if (audio.playing) {
       await _engine.pause();
     } else if (audio.completed) {
@@ -1109,6 +1317,10 @@ class PlayerController extends Notifier<PlayerState> {
   Future<void> stop() async {
     _playGeneration++;
     _resumeAfterInterruption = false;
+    _autoRetriesUsed = 0;
+    _awaitingPlaybackStart = false;
+    _currentLoaded = false;
+    _errorHandledGeneration = -1;
     await _finalizeSession(completed: false);
     await _engine.stop();
     state = state.copyWith(

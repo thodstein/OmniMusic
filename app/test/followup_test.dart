@@ -669,7 +669,7 @@ void main() {
     },
   );
 
-  test('player passes active VPN SOCKS5 proxy to the media backend for remote streams', () async {
+  test('player passes active VPN loopback HTTP proxy to the media backend for proxied streams', () async {
     final (db, dir) = await _openDb();
     addTearDown(() async {
       await db.closeDatabase();
@@ -693,7 +693,7 @@ void main() {
     addTearDown(container.dispose);
     final controller = container.read(playerControllerProvider.notifier);
     await controller.playItem(PlayerQueueItem.fromYoutubeTrack(ytTrack()));
-    expect(engine.requests.single.proxyUrl, 'socks5://127.0.0.1:10809');
+    expect(engine.requests.single.proxyUrl, 'http://127.0.0.1:10809');
     await controller.playItem(PlayerQueueItem.fromLocalTrack(localTrack()));
     expect(engine.requests.last.proxyUrl, isNull);
   });

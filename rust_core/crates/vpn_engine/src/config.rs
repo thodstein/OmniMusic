@@ -93,10 +93,19 @@ pub fn generate_singbox_config(
         }
         object.insert("tag".into(), Value::String("proxy".into()));
         outbounds.push(outbound);
+    } else {
+        // Fail-closed: without a configured node the proxy must not silently leak foreign
+        // traffic direct. RF/local keep working; EU/unknown are rejected until a node is added.
+        outbounds.push(json!({"type": "block", "tag": "block"}));
     }
 
-    let final_tag = if has_node { "proxy" } else { "direct" };
-    let mut rules = Vec::new();
+    let final_tag = if has_node { "proxy" } else { "block" };
+    // Local/LAN/loopback traffic never leaves the device, in every mode.
+    let mut rules = vec![json!({
+        "ip_is_private": true,
+        "action": "route",
+        "outbound": "direct"
+    })];
     match mode {
         VpnMode::Auto => {
             let rf: Vec<String> = split
@@ -112,20 +121,18 @@ pub fn generate_singbox_config(
                     "outbound": "direct"
                 }));
             }
-            if has_node {
-                let eu: Vec<String> = split
-                    .eu_proxy_suffixes
-                    .iter()
-                    .map(|s| s.trim().trim_start_matches('.').to_ascii_lowercase())
-                    .filter(|s| !s.is_empty())
-                    .collect();
-                if !eu.is_empty() {
-                    rules.push(json!({
-                        "domain_suffix": eu,
-                        "action": "route",
-                        "outbound": "proxy"
-                    }));
-                }
+            let eu: Vec<String> = split
+                .eu_proxy_suffixes
+                .iter()
+                .map(|s| s.trim().trim_start_matches('.').to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect();
+            if !eu.is_empty() {
+                rules.push(json!({
+                    "domain_suffix": eu,
+                    "action": "route",
+                    "outbound": if has_node { "proxy" } else { "block" }
+                }));
             }
         }
         VpnMode::VpnOnly | VpnMode::DirectOnly => {}
@@ -282,12 +289,17 @@ mod tests {
         assert_eq!(cfg["inbounds"][0]["listen_port"], 10808);
         assert_eq!(cfg["route"]["final"], "proxy");
         let rules = cfg["route"]["rules"].as_array().unwrap();
-        assert!(rules[0]["domain_suffix"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .any(|v| v == "yandex.ru"));
+        assert_eq!(rules[0]["ip_is_private"], true);
         assert_eq!(rules[0]["outbound"], "direct");
+        let rf_rule = rules
+            .iter()
+            .find(|r| {
+                r["domain_suffix"]
+                    .as_array()
+                    .is_some_and(|s| s.iter().any(|v| v == "yandex.ru"))
+            })
+            .expect("RF rule");
+        assert_eq!(rf_rule["outbound"], "direct");
         assert!(rules.iter().any(|r| r["outbound"] == "proxy"));
         assert!(validate_loopback_only_config(&cfg).is_ok());
         // Node tag is forced to "proxy"; the route never points at a foreign tag.
@@ -295,11 +307,34 @@ mod tests {
     }
 
     #[test]
-    fn auto_without_node_uses_direct_local_proxy() {
+    fn auto_without_node_fails_closed_for_foreign_hosts_and_keeps_rf_direct() {
         let cfg = generate_singbox_config(VpnMode::Auto, 2080, None, &VpnSettings::default().split)
             .unwrap();
-        assert_eq!(cfg["route"]["final"], "direct");
-        assert_eq!(cfg["outbounds"].as_array().unwrap().len(), 1);
+        assert_eq!(cfg["route"]["final"], "block");
+        let outbounds = cfg["outbounds"].as_array().unwrap();
+        assert_eq!(outbounds.len(), 2);
+        assert_eq!(outbounds[1]["type"], "block");
+        let rules = cfg["route"]["rules"].as_array().unwrap();
+        assert_eq!(rules[0]["ip_is_private"], true);
+        assert_eq!(rules[0]["outbound"], "direct");
+        let eu_rule = rules
+            .iter()
+            .find(|r| {
+                r["domain_suffix"]
+                    .as_array()
+                    .is_some_and(|s| s.iter().any(|v| v == "music.youtube.com"))
+            })
+            .expect("EU suffix rule");
+        assert_eq!(eu_rule["outbound"], "block");
+        let rf_rule = rules
+            .iter()
+            .find(|r| {
+                r["domain_suffix"]
+                    .as_array()
+                    .is_some_and(|s| s.iter().any(|v| v == "yandex.ru"))
+            })
+            .expect("RF suffix rule");
+        assert_eq!(rf_rule["outbound"], "direct");
         assert!(validate_loopback_only_config(&cfg).is_ok());
     }
 
@@ -309,7 +344,11 @@ mod tests {
         assert!(generate_singbox_config(VpnMode::VpnOnly, 2080, None, split).is_err());
         let cfg = generate_singbox_config(VpnMode::VpnOnly, 2080, Some(&node()), split).unwrap();
         assert_eq!(cfg["route"]["final"], "proxy");
-        assert!(cfg["route"]["rules"].as_array().unwrap().is_empty());
+        let rules = cfg["route"]["rules"].as_array().unwrap();
+        // Only the local/LAN direct rule is present; no RF domain exception in VpnOnly.
+        assert_eq!(rules.len(), 1);
+        assert_eq!(rules[0]["ip_is_private"], true);
+        assert!(rules[0].get("domain_suffix").is_none());
     }
 
     #[test]

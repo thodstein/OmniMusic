@@ -87,6 +87,16 @@ internal object TrackerSecrets {
     const val LASTFM_USERNAME = "trackers.lastfm.username"
     const val LISTENBRAINZ_TOKEN = "trackers.listenbrainz.token"
     const val LISTENBRAINZ_USER = "trackers.listenbrainz.username"
+    const val ACOUSTID_APPLICATION_KEY = "trackers.acoustid.application_key"
+
+    fun lastfmKey(context: Context): String =
+        PublicKeys.effectiveLastfmKey(SecureSecretStore.get(context, LASTFM_API_KEY))
+
+    fun lastfmSecret(context: Context): String =
+        PublicKeys.effectiveLastfmSecret(SecureSecretStore.get(context, LASTFM_API_SECRET))
+
+    fun acoustidKey(context: Context): String =
+        PublicKeys.effectiveAcoustidKey(SecureSecretStore.get(context, ACOUSTID_APPLICATION_KEY))
 }
 
 /**
@@ -187,11 +197,11 @@ internal class NativeScrobbleTracker(
                     val album = payload.optString("album").ifBlank { null }
                     val timestamp = payload.optLong("timestamp")
                     val durationMs = payload.optLong("duration_ms").coerceAtLeast(0L).toULong()
-                    val apiKey = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_API_KEY)
-                    val secret = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_API_SECRET)
+                    val apiKey = TrackerSecrets.lastfmKey(appContext)
+                    val secret = TrackerSecrets.lastfmSecret(appContext)
                     val session = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_SESSION_KEY)
                     val result =
-                        if (apiKey.isNullOrBlank() || secret.isNullOrBlank() || session.isNullOrBlank()) {
+                        if (session.isNullOrBlank()) {
                             Result.failure(OmniCoreException("Last.fm не настроен"))
                         } else {
                             core.lastfmScrobble(apiKey, secret, session, artist, title, album, timestamp, durationMs)
@@ -284,10 +294,10 @@ internal class NativeScrobbleTracker(
         scope.launch(Dispatchers.IO) {
             val (cleanArtist, cleanTitle) = cleanMetadata(prefs, artist, title)
             if (prefs.lastfmEnabled) {
-                val apiKey = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_API_KEY)
-                val secret = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_API_SECRET)
+                val apiKey = TrackerSecrets.lastfmKey(appContext)
+                val secret = TrackerSecrets.lastfmSecret(appContext)
                 val session = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_SESSION_KEY)
-                if (!apiKey.isNullOrBlank() && !secret.isNullOrBlank() && !session.isNullOrBlank()) {
+                if (!session.isNullOrBlank()) {
                     runCatching {
                         core.lastfmNowPlaying(
                             apiKey,
@@ -344,10 +354,10 @@ internal class NativeScrobbleTracker(
         scope.launch(Dispatchers.IO) {
             val (cleanArtist, cleanTitle) = cleanMetadata(prefs, artist, title)
             if (prefs.lastfmEnabled) {
-                val apiKey = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_API_KEY)
-                val secret = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_API_SECRET)
+                val apiKey = TrackerSecrets.lastfmKey(appContext)
+                val secret = TrackerSecrets.lastfmSecret(appContext)
                 val session = SecureSecretStore.get(appContext, TrackerSecrets.LASTFM_SESSION_KEY)
-                if (!apiKey.isNullOrBlank() && !secret.isNullOrBlank() && !session.isNullOrBlank()) {
+                if (!session.isNullOrBlank()) {
                     val result =
                         core.lastfmScrobble(
                             apiKey,

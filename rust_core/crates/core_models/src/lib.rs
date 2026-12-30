@@ -7,6 +7,10 @@ use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
+pub mod public_keys;
+pub mod stream_cache;
+pub use public_keys::*;
+
 /// Canonical media entity. It never contains a resolved audio stream URL: only stable metadata and
 /// provider remote IDs (`source_hints`). The stream is resolved dynamically by `resolver`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

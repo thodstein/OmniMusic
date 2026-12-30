@@ -227,3 +227,16 @@
   Wrapped 2.0 (top_albums, периоды, heatmap/daily), палитра из обложки/плотность/анимации/фон
   плеера, native-темы и паритет API.
 - Подробности — `docs/MAX_PLAN.md` §4, `docs/VERIFICATION.md` §9, `docs/RELEASE_NOTES.md` 0.3.0.
+
+### 0.4.0 (рабочий плеер, ключи, fail-closed VPN, 2026-12-31)
+
+- Плеер: Flutter — HTTP-прокси для mpv по классификатору маршрута, ошибки движка в UI, авто-повтор
+  и `retryCurrent`, обложки через прокси, радио-плейлисты; YTM — `IOS 20.10.4`, `key=`, visitor-кэш,
+  кэш резолвов, ограниченный Smart Replace; native — OkHttp-прокси и `DefaultDataSource`,
+  заголовки потока через `ResolvingDataSource`, без персистентных URL, `resolveCatalogTrack`.
+- VPN: без узла `auto` блокирует EU/unknown (fail-closed), РФ/локальные direct, hot-reload
+  VpnSettings, `SplitRouter` unknown→proxy, учёт `meta.*.route`; UI «нет узла» и переход на экран VPN.
+- Ключи: `config/public_keys.json` — публичные клиентские ключи Last.fm, AcoustID, InnerTube
+  встроены в Rust/Flutter/native и используются при пустых полях; пользовательские секреты — только
+  secure storage. `cargo xtask playback-smoke` — живая проверка воспроизведения.
+- Детали — `docs/MAX_PLAN.md` §5, `docs/VERIFICATION.md` §10, `docs/RELEASE_NOTES.md` 0.4.0.

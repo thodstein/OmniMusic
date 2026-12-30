@@ -7,6 +7,7 @@ import '../../core/app_settings.dart';
 import '../../core/core_bridge.dart';
 import '../../core/database/app_database_repo.dart';
 import '../../core/providers.dart';
+import '../../core/public_keys.dart';
 import '../../core/secret_store.dart';
 import '../../src/rust/api.dart' as rust;
 import '../vpn/vpn_controller.dart';
@@ -129,18 +130,15 @@ class TrackerController extends Notifier<TrackerState> {
     final store = ref.read(secretStoreProvider);
     final db = ref.read(appDatabaseProvider);
     final settings = ref.read(appSettingsProvider);
-    final lastfmKey = await store.read(TrackerSecretKeys.lastfmApiKey);
-    final lastfmSecret = await store.read(TrackerSecretKeys.lastfmApiSecret);
     final lastfmSession = await store.read(TrackerSecretKeys.lastfmSessionKey);
     final lastfmUser = await store.read(TrackerSecretKeys.lastfmUsername);
     final lbToken = await store.read(TrackerSecretKeys.listenbrainzToken);
     final lbUser = await store.read(TrackerSecretKeys.listenbrainzUser);
     final pending = await db.offlineQueueCount();
     state = state.copyWith(
-      lastfmConfigured:
-          (lastfmKey ?? '').isNotEmpty &&
-          (lastfmSecret ?? '').isNotEmpty &&
-          (lastfmSession ?? '').isNotEmpty,
+      // API key/secret fall back to the public built-in app credentials, so a stored
+      // session key is enough to consider Last.fm configured.
+      lastfmConfigured: (lastfmSession ?? '').isNotEmpty,
       lastfmUsername: lastfmUser ?? '',
       listenbrainzConfigured: (lbToken ?? '').isNotEmpty,
       listenbrainzUsername: lbUser ?? '',
@@ -151,21 +149,44 @@ class TrackerController extends Notifier<TrackerState> {
     );
   }
 
+  /// Resolves Last.fm API credentials: entered value > saved value > public app default.
+  Future<(String, String)> _lastfmCredentials({
+    String? apiKey,
+    String? apiSecret,
+  }) async {
+    final store = ref.read(secretStoreProvider);
+    final savedKey = (await store.read(TrackerSecretKeys.lastfmApiKey))?.trim();
+    final savedSecret = (await store.read(TrackerSecretKeys.lastfmApiSecret))
+        ?.trim();
+    final enteredKey = apiKey?.trim() ?? '';
+    final enteredSecret = apiSecret?.trim() ?? '';
+    final key = enteredKey.isNotEmpty
+        ? enteredKey
+        : (savedKey != null && savedKey.isNotEmpty
+              ? savedKey
+              : PublicKeys.lastFmApiKey);
+    final secret = enteredSecret.isNotEmpty
+        ? enteredSecret
+        : (savedSecret != null && savedSecret.isNotEmpty
+              ? savedSecret
+              : PublicKeys.lastFmApiSecret);
+    return (key, secret);
+  }
+
   Future<void> configureLastfm({
     required String apiKey,
     required String apiSecret,
     required String username,
     required String password,
   }) async {
-    final cleanKey = apiKey.trim();
-    final cleanSecret = apiSecret.trim();
+    final (cleanKey, cleanSecret) = await _lastfmCredentials(
+      apiKey: apiKey,
+      apiSecret: apiSecret,
+    );
     final cleanUser = username.trim();
-    if (cleanKey.isEmpty ||
-        cleanSecret.isEmpty ||
-        cleanUser.isEmpty ||
-        password.isEmpty) {
+    if (cleanUser.isEmpty || password.isEmpty) {
       state = state.copyWith(
-        error: 'Last.fm: заполните API key, secret, логин и пароль',
+        error: 'Last.fm: укажите логин и пароль',
         clearMessages: true,
       );
       return;
@@ -208,13 +229,15 @@ class TrackerController extends Notifier<TrackerState> {
     required String sessionKey,
     required String username,
   }) async {
-    final cleanKey = apiKey.trim();
-    final cleanSecret = apiSecret.trim();
+    final (cleanKey, cleanSecret) = await _lastfmCredentials(
+      apiKey: apiKey,
+      apiSecret: apiSecret,
+    );
     final cleanSession = sessionKey.trim();
     final cleanUser = username.trim().isEmpty ? 'Last.fm' : username.trim();
-    if (cleanKey.isEmpty || cleanSecret.isEmpty || cleanSession.isEmpty) {
+    if (cleanSession.isEmpty) {
       state = state.copyWith(
-        error: 'Last.fm: заполните API key, secret и session key',
+        error: 'Last.fm: укажите session key',
         clearMessages: true,
       );
       return;
@@ -361,10 +384,9 @@ class TrackerController extends Notifier<TrackerState> {
     final store = ref.read(secretStoreProvider);
     final (mode, proxyPort) = _route();
     if (settings.lastfmEnabled) {
-      final apiKey = await store.read(TrackerSecretKeys.lastfmApiKey);
-      final secret = await store.read(TrackerSecretKeys.lastfmApiSecret);
       final session = await store.read(TrackerSecretKeys.lastfmSessionKey);
-      if (apiKey != null && secret != null && session != null) {
+      if (session != null && session.isNotEmpty) {
+        final (apiKey, secret) = await _lastfmCredentials();
         try {
           await _bridge.lastfmNowPlaying(
             apiKey: apiKey,
@@ -432,10 +454,9 @@ class TrackerController extends Notifier<TrackerState> {
     var queued = false;
 
     if (settings.lastfmEnabled) {
-      final apiKey = await store.read(TrackerSecretKeys.lastfmApiKey);
-      final secret = await store.read(TrackerSecretKeys.lastfmApiSecret);
       final session = await store.read(TrackerSecretKeys.lastfmSessionKey);
-      if (apiKey != null && secret != null && session != null) {
+      if (session != null && session.isNotEmpty) {
+        final (apiKey, secret) = await _lastfmCredentials();
         try {
           await _bridge.lastfmScrobble(
             apiKey: apiKey,
@@ -550,12 +571,11 @@ class TrackerController extends Notifier<TrackerState> {
       final timestamp = (payload['timestamp'] as num?)?.toInt() ?? 0;
       final durationMs = (payload['duration_ms'] as num?)?.toInt() ?? 0;
       try {
-        final apiKey = await store.read(TrackerSecretKeys.lastfmApiKey);
-        final secret = await store.read(TrackerSecretKeys.lastfmApiSecret);
         final session = await store.read(TrackerSecretKeys.lastfmSessionKey);
-        if (apiKey == null || secret == null || session == null) {
+        if (session == null || session.isEmpty) {
           throw StateError('Last.fm не настроен');
         }
+        final (apiKey, secret) = await _lastfmCredentials();
         await _bridge.lastfmScrobble(
           apiKey: apiKey,
           apiSecret: secret,
@@ -702,18 +722,13 @@ class TrackerController extends Notifier<TrackerState> {
     );
   }
 
-  /// Last.fm `track.getSimilar` recommendations (requires configured API credentials).
+  /// Last.fm `track.getSimilar` recommendations (uses saved or built-in public app keys).
   Future<List<rust.CanonicalTrack>> similarTracks(
     String artist,
     String title, {
     int limit = 20,
   }) async {
-    final store = ref.read(secretStoreProvider);
-    final apiKey = await store.read(TrackerSecretKeys.lastfmApiKey);
-    final secret = await store.read(TrackerSecretKeys.lastfmApiSecret);
-    if (apiKey == null || secret == null) {
-      throw StateError('Last.fm: укажите API key и secret в настройках');
-    }
+    final (apiKey, secret) = await _lastfmCredentials();
     final (mode, proxyPort) = _route();
     return _bridge.lastfmSimilarTracks(
       apiKey: apiKey,
@@ -728,13 +743,12 @@ class TrackerController extends Notifier<TrackerState> {
 
   Future<void> love(String artist, String title) async {
     final store = ref.read(secretStoreProvider);
-    final apiKey = await store.read(TrackerSecretKeys.lastfmApiKey);
-    final secret = await store.read(TrackerSecretKeys.lastfmApiSecret);
     final session = await store.read(TrackerSecretKeys.lastfmSessionKey);
-    if (apiKey == null || secret == null || session == null) {
+    if (session == null || session.isEmpty) {
       state = state.copyWith(error: 'Last.fm не настроен');
       return;
     }
+    final (apiKey, secret) = await _lastfmCredentials();
     final (mode, proxyPort) = _route();
     try {
       await _bridge.lastfmLove(

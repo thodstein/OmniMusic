@@ -18,6 +18,12 @@
 > 0.3.0 (2026-12-30): закрыты остатки §4 `docs/MAX_PLAN.md` — batch-скробблинг, regex-правила,
 > OPML/скачивание подкастов и миграция 0005, страница плейлистов и экспорт избранного/радио,
 > Wrapped 2.0, палитра из обложки/оформление, native-темы — см. `docs/VERIFICATION.md` §9.
+>
+> 0.4.0 (2026-12-31): рабочий плеер Windows/Android (HTTP-прокси для mpv, proxy/headers в ExoPlayer,
+> авто-повтор и ошибки в UI, кэш резолвов, YTM IOS 20.10.4, каскад без «шторма» Smart Replace),
+> fail-closed VPN без узла, встроенные публичные ключи Last.fm/AcoustID/InnerTube, native OPML и
+> «Добавить в плейлист», живой `cargo xtask playback-smoke` — см. `docs/MAX_PLAN.md` §5,
+> `docs/VERIFICATION.md` §10.
 
 План выполнен по коду и локальным проверкам; ниже — фактический статус каждого R-пункта.
 Доказательства: `docs/VERIFICATION.md`, `docs/RELEASE_NOTES.md`, `PROGRESS.md`.

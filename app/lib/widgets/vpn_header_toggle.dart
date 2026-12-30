@@ -16,16 +16,25 @@ class VpnHeaderToggle extends ConsumerWidget {
     final running = vpn.status.state == rust.VpnState.running;
     final starting = vpn.status.state == rust.VpnState.starting || vpn.busy;
     final error = vpn.status.state == rust.VpnState.error || vpn.error != null;
+    final noNode = running && vpn.status.nodeCount == BigInt.zero;
+    final canStart = vpn.nodes.isNotEmpty || vpn.hasSavedNodes;
 
     final String tooltip;
-    if (running) {
+    if (running && noNode) {
+      tooltip =
+          'VPN без узла · 127.0.0.1:${vpn.status.proxyPort} · '
+          'РФ — напрямую, остальные источники заблокированы. Добавьте узел.';
+    } else if (running) {
       final ping = vpn.status.latencyMs;
       final node = vpn.status.activeNode;
       tooltip =
           'VPN включён · 127.0.0.1:${vpn.status.proxyPort}'
-          '${ping != null ? ' · $ping мс' : ''}${node != null ? ' · $node' : ' · локальный прокси'}';
+          '${ping != null ? ' · $ping мс' : ''}${node != null ? ' · $node' : ''}';
     } else if (error) {
       tooltip = 'VPN: ошибка — нажмите для повтора';
+    } else if (!canStart) {
+      tooltip =
+          'VPN не настроен · нажмите, чтобы добавить узлы или выбрать DIRECT';
     } else {
       tooltip = 'VPN выключен · нажмите, чтобы включить';
     }
@@ -39,20 +48,38 @@ class VpnHeaderToggle extends ConsumerWidget {
           borderRadius: BorderRadius.circular(24),
           onTap: starting
               ? null
-              : () => ref.read(vpnControllerProvider.notifier).toggle(),
+              : () {
+                  if (!running && !canStart) {
+                    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                      const SnackBar(
+                        content: Text(
+                          'Добавьте VPN-узел или выберите режим DIRECT: '
+                          'без узла зарубежные источники недоступны',
+                        ),
+                      ),
+                    );
+                    context.push('/vpn');
+                    return;
+                  }
+                  ref.read(vpnControllerProvider.notifier).toggle();
+                },
           onLongPress: () => context.push('/vpn'),
           child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
             decoration: BoxDecoration(
               color: running
-                  ? scheme.secondary.withValues(alpha: 0.2)
+                  ? (noNode
+                        ? Colors.orangeAccent.withValues(alpha: 0.18)
+                        : scheme.secondary.withValues(alpha: 0.2))
                   : (error
                         ? Colors.redAccent.withValues(alpha: 0.16)
                         : Colors.white.withValues(alpha: 0.06)),
               borderRadius: BorderRadius.circular(24),
               border: Border.all(
                 color: running
-                    ? scheme.secondary.withValues(alpha: 0.6)
+                    ? (noNode
+                          ? Colors.orangeAccent.withValues(alpha: 0.55)
+                          : scheme.secondary.withValues(alpha: 0.6))
                     : (error
                           ? Colors.redAccent.withValues(alpha: 0.5)
                           : Colors.white.withValues(alpha: 0.1)),
@@ -72,7 +99,7 @@ class VpnHeaderToggle extends ConsumerWidget {
                     running ? Icons.shield_rounded : Icons.shield_outlined,
                     size: 18,
                     color: running
-                        ? scheme.secondary
+                        ? (noNode ? Colors.orangeAccent : scheme.secondary)
                         : (error
                               ? Colors.redAccent
                               : Colors.white.withValues(alpha: 0.78)),
@@ -80,13 +107,15 @@ class VpnHeaderToggle extends ConsumerWidget {
                 if (running) ...[
                   const SizedBox(width: 5),
                   Text(
-                    vpn.status.latencyMs != null
-                        ? '${vpn.status.latencyMs} мс'
-                        : 'VPN',
+                    noNode
+                        ? 'нет узла'
+                        : (vpn.status.latencyMs != null
+                              ? '${vpn.status.latencyMs} мс'
+                              : 'VPN'),
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w700,
-                      color: scheme.secondary,
+                      color: noNode ? Colors.orangeAccent : scheme.secondary,
                     ),
                   ),
                 ],

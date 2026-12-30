@@ -142,10 +142,12 @@
       "eu_proxy_suffixes": [
         "youtube.com",
         "youtu.be",
+        "youtube-nocookie.com",
         "music.youtube.com",
         "googlevideo.com",
         "ytimg.com",
         "ggpht.com",
+        "googleusercontent.com",
         "soundcloud.com",
         "sndcdn.com",
         "bandcamp.com",

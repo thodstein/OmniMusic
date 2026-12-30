@@ -247,3 +247,66 @@ SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`).
     CN=OmniMusic, SHA-256 сертификата
     `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5`;
     SHA-256 совпадает с `latest.json`.
+
+## 10. Релиз 0.4.0 (рабочий плеер, публичные ключи, fail-closed VPN, паритет native)
+
+### 10.1. Диагностика и исправления (2026-12-31)
+
+- **Живые пробы до исправлений:** `ytm_resolve` для `IOS 21.26.4` всё чаще возвращал
+  `LOGIN_REQUIRED`/cipher-only; каскад повторял резолв и Smart Replace перебирал до 12 кандидатов
+  × 5 источников; повторные player-запросы за минуту вызывали бот-чек YouTube по IP.
+- **YTM:** первым клиентом `IOS 20.10.4` (проверено curl: `status=OK`, 5 direct audio formats,
+  206 `audio/mp4`); `key=` в `/player`; глобальный visitor-кэш; 1 ретрай с новым visitor;
+  `core_models::stream_cache` (TTL 10 мин, 128 записей, ранний сброс по `expires_at_ms`), ключ
+  `ytm:<video>:<bitrate>:<mode>:<port>` общий для `ytm_resolve` и `CachingYtmSource` каскада;
+  Smart Replace — не более 3 кандидатов, провайдеры с bot-check отключаются.
+- **Flutter:** `resolvePlaybackProxy` (`classifyRoute` → `http://127.0.0.1:<port>` для `viaProxy`,
+  иначе без прокси; VPN без порта → ошибка fail-closed); ошибки снимка → `PlayerState.error`,
+  сессия/трекер только после старта, один авто-повтор, `retryCurrent()`, MiniPlayer с кнопкой
+  «Повторить»; обложки через `HttpClient.findProxy`; радио-плейлисты через `radioResolvePlaylist`;
+  SnackBar ошибок в поиске; VPN-заголовок «нет узла» и переход на `/vpn` без узлов.
+- **Native Android:** `PlaybackRouting.kt` (route/headers/expiry/playlist/local-uri helpers,
+  `StreamHeaderRegistry`), `PlaybackDataSourceFactory.kt` (`DefaultDataSource` + OkHttp прокси
+  `127.0.0.1:<port>` + `ResolvingDataSource`), `LibraryItemCodec.kt` (без http URL в персистенции,
+  `localPath` только `file://`), `PlaybackService` ре-резолвит удалённые треки через
+  `resolveCatalogTrack`/`resolveYtm`, разрешает `.m3u/.m3u8/.pls`, `onSearch` только результаты,
+  `onPlayFromSearch` играет первый результат; `PublicKeys.kt`/`VpnPreferences.kt`; OPML UI и
+  «Добавить в плейлист»; UniFFI `NativeStreamResult.headers`/`sponsorblockSkipRanges`.
+- **VPN/маршрутизация:** `generate_singbox_config(Auto, no node)` → outbound `block`,
+  EU-правило → `block`, РФ → `direct`, `ip_is_private` → `direct`, final `block`;
+  `validate_loopback_only_config` проходит; `SplitRouter` unknown не-локальный → proxy,
+  LAN/loopback → direct, хосты `meta.*` по `route`; `VpnSettings` из hot-reloadable конфига.
+  Живой прогон sidecar (`sing-box.exe run -c cfg`, порт 18080): listener только
+  `127.0.0.1:18080`; `radiorecord.hostingradio.ru` через `-x http://127.0.0.1:18080` → HTTP 200
+  `audio/aac`; `music.youtube.com` через прокси → обрыв TLS (block), утечки direct нет.
+- **Публичные ключи:** `config/public_keys.json` (Last.fm key/secret — Metrolist F-Droid,
+  AcoustID key — Harmony F-Droid, InnerTube web key); `core_models::public_keys` + fallback в
+  `core_api`/`uniffi_bridge`; `public_api_keys_json` (FRB/UniFFI); Flutter `PublicKeys` с тестом
+  соответствия JSON; native `PublicKeys.kt`; пользовательские токены/пароли — только secure storage.
+  `audit:secrets` допускает публичный Google-ключ при маркере `audit:allow-public-key` в файле
+  (JSON-каталог нельзя комментировать построчно) — добавлен тест аудита.
+
+### 10.2. Гейты (2026-12-31, до релиза)
+
+- **`cargo xtask check-all`:** **19/19 PASS** (`check-all: ALL PASSED`), в т.ч. `audit:secrets`,
+  `audit:url-policy`, `audit:structure`, `audit:gms-free`, `db:migrations`; Rust — **218 тестов**
+  (42 бинарника): `core_models` 10, `network` 10, `vpn_engine` 20, `resolver` 6, `sources` 51,
+  `core_api` 8, `uniffi_bridge` 5, `trackers` 10, остальные крейты без регрессий; `sync_server`
+  без регрессий.
+- **Flutter:** `flutter analyze --no-pub` — `No issues found!`; `flutter test --no-pub` —
+  **57 тестов PASS** (`playback_recovery_test.dart` 7, `public_keys_consistency_test.dart`,
+  обновлённые `followup_test.dart`/`widget_test.dart`).
+- **Native Android:** `cargo ndk -t arm64-v8a -P 26 -o app_android_native/app/src/main/jniLibs
+build --manifest-path rust_core/Cargo.toml -p uniffi_bridge --release` — `Finished 'release'`
+  (4m 41s); `gradlew.bat :app:testDebugUnitTest :app:assembleDebug --console=plain` —
+  **BUILD SUCCESSFUL**; JVM-тестов **38** (5+6+3+11+8+5), 0 failures, 0 errors; `app-debug.apk`
+  собран.
+- **`cargo xtask db-migration-test`:** `5 migration(s), 2 snapshot(s), 0 issue(s)`.
+- **`cargo xtask gms-audit`:** `gms-audit: OK — no unauthorized Google Play Services / Firebase references`.
+- **`cargo xtask health-smoke` (живой):** Deezer OK, iTunes OK, LRCLIB OK, Radio Browser SRV+API
+  OK (70 969 станций), YouTube Music InnerTube OK — `health-smoke: all live checks OK`.
+- **`cargo xtask playback-smoke --query "Daft Punk Instant Crush"` (живой):**
+  - YTM search→resolve→audio: `codec=Opus 165kbps; HTTP 206 content-type=audio/webm bytes=65536 magic=webm/ebml`;
+  - Catalog→cascade→audio: `via youtube (Opus, 165kbps); HTTP 206 content-type=audio/webm bytes=65536 magic=webm/ebml`;
+  - Radio stream→audio: `Radio Record: HTTP 200 content-type=audio/aac bytes=18672 magic=mp3/aac-adts`;
+  - итог: `playback-smoke: search -> resolve -> audio bytes OK on every stage`.

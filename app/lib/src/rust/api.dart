@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `base_for`, `binary_in_path`, `build_cascade`, `crash_log_dir`, `current_config`, `endpoint_base`, `endpoints_lock`, `endpoints`, `ensure_vpn_engine`, `extra_str`, `lan_server_slot`, `lastfm_base_url`, `listenbrainz_base_url`, `network_client`, `recording_engines`, `router`, `sanitize_diagnostics_text`, `timed_probe`, `vpn_slot`, `ytm_base_url`
+// These functions are ignored because they are not marked as `pub`: `base_for`, `binary_in_path`, `build_cascade_scoped`, `crash_log_dir`, `current_config`, `endpoint_base`, `endpoints_lock`, `endpoints`, `ensure_vpn_engine`, `extra_str`, `lan_server_slot`, `lastfm_base_url`, `lastfm_client`, `listenbrainz_base_url`, `network_client`, `recording_engines`, `router`, `sanitize_diagnostics_text`, `timed_probe`, `vpn_settings`, `vpn_slot`, `ytm_base_url`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AutoEqPreset`, `DownloadStatus`, `EqPreset`, `IcyStreamMetadata`
 
 /// Returns the Rust core version string shown on the diagnostics screen.
@@ -69,6 +69,10 @@ Future<AudioStreamResult> ytmResolve({
   socksPort: socksPort,
   maxBitrateKbps: maxBitrateKbps,
 );
+
+/// JSON catalog of embedded public application keys (Last.fm, AcoustID, InnerTube) used by the
+/// clients to prefill Settings. Contains no user secrets.
+String publicApiKeysJson() => RustLib.instance.api.crateApiPublicApiKeysJson();
 
 Future<String> lastfmAuth({
   required String apiKey,

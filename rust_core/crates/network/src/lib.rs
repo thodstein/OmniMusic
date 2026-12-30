@@ -242,10 +242,52 @@ impl SplitRouter {
 
     pub fn from_config(config: &EndpointsConfig) -> Self {
         let split = &config.vpn.split_routing;
-        Self::new(
-            split.rf_direct_suffixes.clone(),
-            split.eu_proxy_suffixes.clone(),
-        )
+        let mut rf = split.rf_direct_suffixes.clone();
+        let mut eu = split.eu_proxy_suffixes.clone();
+        // Endpoint groups declare their preferred route (`direct_rf` / `eu_proxy`). Their
+        // base URLs and mirrors must obey that declaration even when the hot-reloaded config adds
+        // a host that is not yet present in the suffix lists.
+        for group in config.meta.values() {
+            let target = match group.route.as_str() {
+                "direct_rf" => &mut rf,
+                "eu_proxy" => &mut eu,
+                _ => continue,
+            };
+            for url in std::iter::once(&group.base_url).chain(group.mirrors.iter()) {
+                if let Some(host) = Self::host_from_url(url) {
+                    if !host.is_empty() && !target.iter().any(|s| normalize_suffix(s) == host) {
+                        target.push(host);
+                    }
+                }
+            }
+        }
+        Self::new(rf, eu)
+    }
+
+    /// Loopback / RFC1918 / link-local hosts and LAN names never leave the local network.
+    pub fn is_local_host(host: &str) -> bool {
+        let host = normalize_suffix(host);
+        if host.is_empty() {
+            return false;
+        }
+        if host == "localhost"
+            || host.ends_with(".localhost")
+            || host.ends_with(".local")
+            || host.ends_with(".lan")
+        {
+            return true;
+        }
+        if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+            return match ip {
+                std::net::IpAddr::V4(v4) => {
+                    v4.is_loopback() || v4.is_private() || v4.is_link_local()
+                }
+                std::net::IpAddr::V6(v6) => {
+                    v6.is_loopback() || v6.is_unique_local() || v6.is_unicast_link_local()
+                }
+            };
+        }
+        false
     }
 
     pub fn rf_suffixes(&self) -> &[String] {
@@ -318,7 +360,15 @@ impl SplitRouter {
                     "EU/world suffix: route through in-app SOCKS5 proxy".to_string(),
                 ),
                 RouteClass::DirectGlobal => {
-                    (false, "unknown/local host: direct by default".to_string())
+                    if Self::is_local_host(&host) {
+                        (false, "local/LAN host: direct".to_string())
+                    } else {
+                        (
+                            true,
+                            "unknown host: route through in-app SOCKS5 proxy (fail-safe)"
+                                .to_string(),
+                        )
+                    }
                 }
             },
         };
@@ -763,9 +813,36 @@ mod tests {
         assert!(!direct.via_proxy);
         let rf_in_vpn_only = router.decide("https://vk.com", VpnMode::VpnOnly);
         assert!(rf_in_vpn_only.via_proxy);
+        // Unknown foreign hosts fail safe through the proxy in Auto mode; local/LAN stay direct.
         let unknown = router.decide("https://example.org", VpnMode::Auto);
         assert_eq!(unknown.route_class, RouteClass::DirectGlobal);
-        assert!(!unknown.via_proxy);
+        assert!(unknown.via_proxy);
+        for local in [
+            "http://127.0.0.1:8080/status",
+            "http://localhost:9000/api",
+            "http://192.168.1.20:8787/",
+            "http://[::1]:8787/",
+            "http://omnimusic.local/state",
+            "http://10.0.0.5/jam",
+        ] {
+            let d = router.decide(local, VpnMode::Auto);
+            assert!(!d.via_proxy, "{local}");
+        }
+    }
+
+    #[test]
+    fn endpoint_group_routes_extend_split_suffixes() {
+        let router = SplitRouter::from_config(&sample_config());
+        // `chords` declares `direct_rf`; `amdm.ru` is therefore direct even though it is not in
+        // the hand-written RF suffix list.
+        let chords = router.decide("https://amdm.ru/akkordi/daft_punk/", VpnMode::Auto);
+        assert_eq!(chords.route_class, RouteClass::RfDirect);
+        assert!(!chords.via_proxy);
+        // A lookalike that merely ends with the same characters must not match.
+        assert_eq!(
+            router.classify_host("notamdm.ru.evil.com"),
+            RouteClass::DirectGlobal
+        );
     }
 
     #[test]

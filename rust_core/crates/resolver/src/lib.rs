@@ -67,9 +67,19 @@ impl CascadeResolver {
                     include_explicit: true,
                     country: None,
                 };
+                // Providers that already refused this egress (anti-bot / proxy required) are not
+                // hammered again for every Smart Replace candidate: that only deepens the block.
+                let mut disabled_sources: Vec<String> = attempts
+                    .iter()
+                    .filter(|line| is_egress_blocked(line))
+                    .filter_map(|line| line.split(':').next().map(ToOwned::to_owned))
+                    .collect();
                 let mut candidates: Vec<CanonicalTrack> = Vec::new();
                 let mut try_attempts = attempts.clone();
                 for source in &self.sources {
+                    if disabled_sources.iter().any(|s| s == source.source_id()) {
+                        continue;
+                    }
                     match source.search(query.trim(), &filter).await {
                         Ok(mut found) => {
                             for candidate in &mut found {
@@ -82,13 +92,24 @@ impl CascadeResolver {
                             candidates.extend(found);
                         }
                         Err(err) => {
-                            try_attempts.push(format!("{} search: {err}", source.source_id()))
+                            let line = format!("{} search: {err}", source.source_id());
+                            if is_egress_blocked(&line)
+                                && !disabled_sources.iter().any(|s| s == source.source_id())
+                            {
+                                disabled_sources.push(source.source_id().to_string());
+                            }
+                            try_attempts.push(line);
                         }
                     }
                 }
                 let ranked = rank_smart_replace(track, &candidates);
-                for (candidate, score) in ranked.into_iter().take(12) {
+                // Bounded fan-out: 3 best candidates × enabled providers keeps the fallback fast
+                // and avoids triggering anti-bot rate limits on any single provider.
+                for (candidate, score) in ranked.into_iter().take(3) {
                     for source in &self.sources {
+                        if disabled_sources.iter().any(|s| s == source.source_id()) {
+                            continue;
+                        }
                         match source.resolve_stream(candidate, quality).await {
                             Ok(stream) => {
                                 try_attempts.push(format!(
@@ -101,11 +122,19 @@ impl CascadeResolver {
                                     attempts: try_attempts,
                                 });
                             }
-                            Err(err) => try_attempts.push(format!(
-                                "smart-replace {} via {}: {err}",
-                                candidate.title,
-                                source.source_id()
-                            )),
+                            Err(err) => {
+                                let line = format!(
+                                    "smart-replace {} via {}: {err}",
+                                    candidate.title,
+                                    source.source_id()
+                                );
+                                if is_egress_blocked(&line)
+                                    && !disabled_sources.iter().any(|s| s == source.source_id())
+                                {
+                                    disabled_sources.push(source.source_id().to_string());
+                                }
+                                try_attempts.push(line);
+                            }
                         }
                     }
                 }
@@ -153,6 +182,17 @@ impl CascadeResolver {
         }
         Err(ResolveError::CascadeExhausted(attempts))
     }
+}
+
+/// True when a provider failure means the whole egress is blocked (anti-bot check or missing
+/// proxy), not just that one title is unavailable. Such providers are skipped for Smart Replace.
+fn is_egress_blocked(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    lower.contains("login_required")
+        || lower.contains("bot check")
+        || lower.contains("proxy is required")
+        || lower.contains("proxy_unavailable")
+        || lower.contains("client challenge")
 }
 
 /// Level 1: a local file that exists on disk and is marked as cached/downloaded.

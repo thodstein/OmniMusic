@@ -1,6 +1,67 @@
-# OmniMusic 0.3.0 — релизные заметки
+# OmniMusic 0.4.0 — релизные заметки
 
-Дата подготовки: 2026-12-30. Версия: `0.3.0` (schema SQLite v5).
+Дата подготовки: 2026-12-31. Версия: `0.4.0` (schema SQLite v5).
+
+## 0.4.0 — рабочий плеер, встроенные публичные ключи, fail-closed VPN, паритет native
+
+Проход /max по обращению пользователя: «плеер реально не работает; все ключи должны быть
+заложены и готовы к использованию». Проведена сквозная диагностика Rust/Flutter/native и живые
+пробы InnerTube/потоков; план и таблица причин — `docs/MAX_PLAN.md` §5.
+
+- **Плеер Flutter (Windows/Android):**
+  - маршрут выбирается классификатором Rust до передачи URL в плеер: libmpv получает
+    `http-proxy=http://127.0.0.1:<port>` (sing-box `mixed` inbound) только для `viaProxy`-URL
+    (вместо несовместимого `socks5://`), РФ/локальные URL и файлы — без прокси; при работающем
+    VPN без порта — fail-closed ошибка;
+  - ошибки libmpv поднимаются в `PlayerState.error`; сессия, now-playing и скробблинг стартуют
+    только после реального старта; один авто-повтор с перерезолвом; `retryCurrent()` и
+    «Повторить» в MiniPlayer; SnackBar ошибок в поиске;
+  - обложки кэшируются через loopback-прокси и при VPN (палитра/artUri уведомления работают);
+  - радио-плейлисты `.m3u/.m3u8/.pls` разрешаются через `radioResolvePlaylist`;
+  - заголовок VPN показывает «нет узла» и ведёт на экран VPN вместо запуска прокси без узлов.
+- **Плеер native Android:**
+  - `PlaybackDataSourceFactory`: `DefaultDataSource` (локальные `file://`/`content://` играют),
+    OkHttp через loopback HTTP-прокси при работающем VPN, `ResolvingDataSource` для заголовков
+    потока; переключение VPN применяется к следующему треку;
+  - UniFFI `NativeStreamResult` дополнен `headers` и `sponsorblockSkipRanges`;
+  - удалённые треки всегда резолвятся заново (Rust-кэш 10 мин), URL/заголовки не сохраняются в
+    БД/истории/избранном, `localPath` только для `file://`;
+  - каскадный `resolveCatalogTrack`, разрешение радио-плейлистов, `onPlayFromSearch`;
+  - паритет UI: OPML импорт/экспорт подкастов, «Добавить в плейлист», публичные ключи в настройках.
+- **YouTube Music InnerTube:** клиент `IOS 20.10.4` первым (прямые `googlevideo`-URL без PO
+  token), `key=` в player-запросе, глобальный visitor-кэш на процесс, один ретрай с новым visitor
+  при `LOGIN_REQUIRED`, кэш резолвов 10 мин (`core_models::stream_cache`, 128 записей, общий для
+  `ytm_resolve` и каскада), Smart Replace ограничен 3 кандидатами и отключает провайдеров с
+  bot-check.
+- **VPN и маршрутизация ([vpn-split-routing-guard]):**
+  - fail-closed: без VPN-узла `auto` генерирует outbound `block` для EU/неизвестных хостов, РФ и
+    `ip_is_private` идут напрямую; `VpnOnly` без узла отклоняется;
+  - `SplitRouter`: неизвестные не-локальные хосты → proxy (fail-safe), LAN/loopback → direct,
+    хосты `meta.*` учитываются по `route` (`direct_rf`/`eu_proxy`), добавлены `youtube-nocookie.com`
+    и `googleusercontent.com`;
+  - `VpnSettings` берётся из hot-reloadable `config/endpoints_override.json`; синглбокс-конфиг
+    проходит `validate_loopback_only_config`, слушатель только `127.0.0.1:<port>`.
+- **Публичные ключи приложения «из коробки»:**
+  - `config/public_keys.json` → `core_models::public_keys` (Rust), `app/lib/core/public_keys.dart`,
+    `native/PublicKeys.kt`; `public_api_keys_json` в FRB/UniFFI;
+  - Last.fm API key/secret (Metrolist, F-Droid), AcoustID application key (Harmony, F-Droid),
+    InnerTube web key — встроены и применяются при пустых полях; в Settings предзаполнены с
+    пометкой «публичный ключ приложения встроен, можно переопределить»;
+  - пользовательские секреты (Last.fm session key/логин/пароль, ListenBrainz token, AcoustID
+    override, VPN-узлы) — только `flutter_secure_storage` / Android Keystore, в БД/логи/репозиторий
+    не попадают.
+- **Проверка воспроизведения:** новый `cargo xtask playback-smoke` (YTM search→resolve→HTTP 206 +
+  аудио-байты + magic; каталог→каскад→аудио-байты; радио→аудио-байты; опционально через
+  `--socks-port`).
+- **Версия:** Flutter `0.4.0+6`, native Android versionCode 6, Rust workspace `0.4.0`; новых
+  миграций нет (schema v5).
+- **Тесты:** Rust — 218 тестов (42 бинарника): `core_models` 10, `network` 10, `vpn_engine` 20,
+  `resolver` 6, `sources` 51, `core_api` 8, `uniffi_bridge` 5, `trackers` 10, остальные без
+  регрессий; Flutter — 57 тестов (`playback_recovery_test.dart` 7,
+  `public_keys_consistency_test.dart`, всего), `flutter analyze` чисто;
+  native — 38 JVM-тестов (8 `PlaybackRoutingTest`, 6 `LibraryStoreCodecTest`, прежние 24),
+  `assembleDebug` успешен; `check-all`, `db-migration-test`, `gms-audit`, `health-smoke`,
+  `playback-smoke` зелёные (см. `docs/VERIFICATION.md` §10).
 
 ## 0.3.0 — продолжение /max: полировка трекеров, подкастов, плейлистов, Wrapped и тем
 

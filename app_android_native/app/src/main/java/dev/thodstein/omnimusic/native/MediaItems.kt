@@ -9,6 +9,8 @@ import java.io.File
 import java.util.Locale
 
 internal const val EXTRA_IS_EXPLICIT = "dev.thodstein.omnimusic.native.extra.IS_EXPLICIT"
+internal const val EXTRA_ISRC = "dev.thodstein.omnimusic.native.extra.ISRC"
+internal const val EXTRA_YOUTUBE_ID = "dev.thodstein.omnimusic.native.extra.YOUTUBE_ID"
 
 /**
  * Stable media ids shared by the Compose UI, the Browse Tree and the playback service.
@@ -39,12 +41,15 @@ object MediaIds {
     private const val LOCAL_PREFIX = "local:"
     private const val YTM_PREFIX = "ytm:"
     private const val RADIO_PREFIX = "radio:"
+    private const val CATALOG_PREFIX = "catalog:"
 
     fun localTrack(trackId: String): String = LOCAL_PREFIX + trackId
 
     fun ytmTrack(videoId: String): String = YTM_PREFIX + videoId
 
     fun radioStation(stationId: String): String = RADIO_PREFIX + stationId
+
+    fun catalogTrack(key: String): String = CATALOG_PREFIX + key
 
     fun localTrackId(mediaId: String): String? =
         mediaId.takeIf { it.startsWith(LOCAL_PREFIX) }?.removePrefix(LOCAL_PREFIX)
@@ -53,6 +58,9 @@ object MediaIds {
 
     fun radioStationId(mediaId: String): String? =
         mediaId.takeIf { it.startsWith(RADIO_PREFIX) }?.removePrefix(RADIO_PREFIX)
+
+    fun catalogTrackKey(mediaId: String): String? =
+        mediaId.takeIf { it.startsWith(CATALOG_PREFIX) }?.removePrefix(CATALOG_PREFIX)
 }
 
 internal fun folderMediaItem(
@@ -92,7 +100,7 @@ internal fun NativeTrack.toLocalMediaItem(artworkUri: Uri? = null): MediaItem {
             .setIsBrowsable(false)
             .setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-            .setExtras(Bundle().apply { putBoolean(EXTRA_IS_EXPLICIT, isExplicit) })
+            .setExtras(metadataExtras())
     if (artworkUri != null) {
         metadataBuilder.setArtworkUri(artworkUri)
     }
@@ -123,9 +131,34 @@ internal fun NativeTrack.toLocalMediaItem(artworkUri: Uri? = null): MediaItem {
     return builder.build()
 }
 
-/** Returns `null` when the search result has no YouTube video id and therefore cannot be resolved. */
-internal fun NativeTrack.toYtmMediaItem(artworkUri: Uri? = null): MediaItem? {
-    val videoId = youtubeId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+private fun NativeTrack.metadataExtras(): Bundle =
+    Bundle().apply {
+        putBoolean(EXTRA_IS_EXPLICIT, isExplicit)
+        isrc?.trim()?.takeIf { it.isNotEmpty() }?.let { putString(EXTRA_ISRC, it) }
+        youtubeId?.trim()?.takeIf { it.isNotEmpty() }?.let { putString(EXTRA_YOUTUBE_ID, it) }
+    }
+
+/**
+ * Builds a re-resolvable remote MediaItem.
+ *
+ * YouTube results keep the stable `ytm:<videoId>` id; catalog tracks without a video id use
+ * `catalog:<key>` and are resolved through the Rust audio cascade when played.
+ * Returns `null` when [requireYoutubeId] is true and the track has no YouTube id.
+ */
+internal fun NativeTrack.toRemoteMediaItem(
+    artworkUri: Uri? = null,
+    requireYoutubeId: Boolean = false,
+): MediaItem? {
+    val videoId = youtubeId?.trim().orEmpty()
+    if (requireYoutubeId && videoId.isEmpty()) return null
+    val mediaId =
+        if (videoId.isNotEmpty()) {
+            MediaIds.ytmTrack(videoId)
+        } else {
+            val key = id.trim().ifEmpty { "${title.trim()}|${artists.joinToString(",").trim()}" }
+            if (key.isBlank()) return null
+            MediaIds.catalogTrack(key)
+        }
     val metadataBuilder =
         MediaMetadata
             .Builder()
@@ -136,16 +169,20 @@ internal fun NativeTrack.toYtmMediaItem(artworkUri: Uri? = null): MediaItem? {
             .setIsBrowsable(false)
             .setIsPlayable(true)
             .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
-            .setExtras(Bundle().apply { putBoolean(EXTRA_IS_EXPLICIT, isExplicit) })
+            .setExtras(metadataExtras())
     if (artworkUri != null) {
         metadataBuilder.setArtworkUri(artworkUri)
     }
     return MediaItem
         .Builder()
-        .setMediaId(MediaIds.ytmTrack(videoId))
+        .setMediaId(mediaId)
         .setMediaMetadata(metadataBuilder.build())
         .build()
 }
+
+/** Returns `null` when the search result has no YouTube video id and therefore cannot be resolved. */
+internal fun NativeTrack.toYtmMediaItem(artworkUri: Uri? = null): MediaItem? =
+    toRemoteMediaItem(artworkUri = artworkUri, requireYoutubeId = true)
 
 internal fun RadioStation.toMediaItem(): MediaItem {
     val subtitle =

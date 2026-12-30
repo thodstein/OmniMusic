@@ -576,3 +576,28 @@ audio_visualizer,hud_page,car_mode_page}.dart`, `features/clips/*`, `features/to
   анимации, фон плеера; native `NativeThemeState`/`ThemeSettingsSection`.
 - **Релиз:** `0.3.0` (Flutter `0.3.0+5`, native versionCode 5, Rust workspace `0.3.0`),
   миграция `0005`, CI/Release по тегу `v0.3.0`.
+
+## 0.4.0 — рабочий плеер, публичные ключи, fail-closed VPN
+
+- **Маршрут до плеера:** `classifyRoute` (Rust `SplitRouter`) решает `viaProxy` для конкретного
+  URL; Flutter передаёт в libmpv `http-proxy=http://127.0.0.1:<port>` (sing-box `mixed`),
+  РФ/локальные URL и файлы идут без прокси; при работающем VPN без порта — fail-closed ошибка.
+  Native передаёт `PlaybackRoute` в `PlaybackDataSourceFactory` (OkHttp через loopback HTTP-прокси,
+  `DefaultDataSource` для `file://`/`content://`, `ResolvingDataSource` для заголовков потока).
+- **Кэш резолвов:** `core_models::stream_cache` (10 мин, 128 записей, ранний сброс по `expires_at_ms`);
+  ключ `ytm:<videoId>:<bitrate>:<mode>:<port>` общий для `ytm_resolve` и `CachingYtmSource` в каскаде.
+- **InnerTube:** `IOS 20.10.4` первым клиентом (прямые `googlevideo` URL), `key=` в `/player`,
+  глобальный visitor-кэш на процесс, один ретрай с новым visitor при `LOGIN_REQUIRED`.
+- **VPN fail-closed:** без узла `auto` генерирует outbound `block` для EU/unknown, РФ и
+  `ip_is_private` — `direct`; `VpnOnly` требует узел; `VpnSettings` берётся из hot-reloadable
+  `endpoints_override.json`; `SplitRouter` неизвестные не-локальные хосты отправляет через proxy.
+- **Публичные ключи:** `config/public_keys.json` (Last.fm, AcoustID, InnerTube web key) →
+  `core_models::public_keys` (fallback при пустых значениях в core_api/uniffi) +
+  `app/lib/core/public_keys.dart` + `native/PublicKeys.kt`; пользовательские секреты не меняются.
+- **Ошибки и самовосстановление:** Flutter `PlayerController` поднимает `snapshot.error` в
+  `PlayerState.error`, не начинает сессию/скробблинг при ошибке, делает один авто-повтор с
+  перерезолвом, `retryCurrent()` из MiniPlayer; native всегда резолвит удалённые треки заново и не
+  сохраняет URL/заголовки в БД/истории/избранном.
+- **Playback-smoke:** `cargo xtask playback-smoke` запускает `core_api` example
+  `playback_probe`: YTM search→resolve→первые байты, каталог→каскад→первые байты, радио→первые
+  байты; опционально через `--socks-port` (проверка sidecar).

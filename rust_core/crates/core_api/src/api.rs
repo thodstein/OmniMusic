@@ -756,6 +756,17 @@ fn ytm_base_url() -> String {
         .unwrap_or_else(|| "https://music.youtube.com".to_string())
 }
 
+/// VPN settings derived from the hot-reloadable endpoints config so the sidecar split rules
+/// match the Rust router (`SplitRouter`) instead of a stale compile-time snapshot.
+fn vpn_settings() -> VpnSettings {
+    let cfg = endpoints();
+    VpnSettings {
+        listen_host: cfg.vpn.listen_host,
+        default_port: cfg.vpn.default_port,
+        split: cfg.vpn.split_routing,
+    }
+}
+
 fn ensure_vpn_engine(binary_path: Option<String>) -> Result<Arc<VpnEngine>, String> {
     let mut slot = vpn_slot().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(path) = binary_path {
@@ -763,7 +774,7 @@ fn ensure_vpn_engine(binary_path: Option<String>) -> Result<Arc<VpnEngine>, Stri
         if !path.is_file() {
             return Err(format!("sing-box binary not found at {}", path.display()));
         }
-        let engine = Arc::new(VpnEngine::new(path, VpnSettings::default()));
+        let engine = Arc::new(VpnEngine::new(path, vpn_settings()));
         *slot = Some(engine.clone());
         return Ok(engine);
     }
@@ -773,7 +784,7 @@ fn ensure_vpn_engine(binary_path: Option<String>) -> Result<Arc<VpnEngine>, Stri
     let binary = resolve_singbox_binary().ok_or_else(|| {
         "sing-box binary not found: pass the platform path or bundle it with the app".to_string()
     })?;
-    let engine = Arc::new(VpnEngine::new(binary, VpnSettings::default()));
+    let engine = Arc::new(VpnEngine::new(binary, vpn_settings()));
     *slot = Some(engine.clone());
     Ok(engine)
 }
@@ -902,6 +913,11 @@ pub async fn ytm_resolve(
     socks_port: Option<u16>,
     max_bitrate_kbps: Option<u32>,
 ) -> Result<AudioStreamResult, String> {
+    let scope = format!("{mode:?}:{socks_port:?}");
+    let cache_key = sources::ytm::ytm_cache_key(&video_id, max_bitrate_kbps, &scope);
+    if let Some(hit) = core_models::stream_cache::get(&cache_key) {
+        return Ok(hit);
+    }
     let client = network_client(mode, socks_port)?;
     let source = YtmSource::with_base_url(client, ytm_base_url());
     let quality = QualityProfile {
@@ -909,10 +925,12 @@ pub async fn ytm_resolve(
         max_bitrate_kbps,
         allow_video_fallback: true,
     };
-    source
+    let stream = source
         .resolve_video(&video_id, &quality)
         .await
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    core_models::stream_cache::put(cache_key, &stream);
+    Ok(stream)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -945,6 +963,19 @@ fn listenbrainz_base_url() -> String {
     endpoint_base("listenbrainz", trackers::LISTENBRAINZ_DEFAULT_BASE_URL)
 }
 
+/// Builds a Last.fm client; empty user keys fall back to the embedded public application pair.
+fn lastfm_client(client: network::NetworkClient, api_key: &str, api_secret: &str) -> LastFmClient {
+    let (key, secret) = core_models::public_keys::resolve_lastfm(api_key, api_secret);
+    LastFmClient::new(client, key, secret).with_base_url(lastfm_base_url())
+}
+
+/// JSON catalog of embedded public application keys (Last.fm, AcoustID, InnerTube) used by the
+/// clients to prefill Settings. Contains no user secrets.
+#[flutter_rust_bridge::frb(sync)]
+pub fn public_api_keys_json() -> String {
+    core_models::public_keys::public_keys_json()
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn lastfm_auth(
     api_key: String,
@@ -955,8 +986,7 @@ pub async fn lastfm_auth(
     socks_port: Option<u16>,
 ) -> Result<String, String> {
     let client = network_client(mode, socks_port)?;
-    LastFmClient::new(client, api_key, api_secret)
-        .with_base_url(lastfm_base_url())
+    lastfm_client(client, &api_key, &api_secret)
         .auth_mobile_session(&username, &password)
         .await
         .map_err(|e| e.to_string())
@@ -978,8 +1008,7 @@ pub async fn lastfm_now_playing(
     let track = ScrobbleTrack::new(artist, title)
         .with_album(album)
         .with_duration_ms(Some(duration_ms));
-    LastFmClient::new(client, api_key, api_secret)
-        .with_base_url(lastfm_base_url())
+    lastfm_client(client, &api_key, &api_secret)
         .update_now_playing(&session_key, &track)
         .await
         .map_err(|e| e.to_string())
@@ -1002,8 +1031,7 @@ pub async fn lastfm_scrobble(
     let track = ScrobbleTrack::new(artist, title)
         .with_album(album)
         .with_duration_ms(Some(duration_ms));
-    LastFmClient::new(client, api_key, api_secret)
-        .with_base_url(lastfm_base_url())
+    lastfm_client(client, &api_key, &api_secret)
         .scrobble(&session_key, &track, timestamp)
         .await
         .map_err(|e| e.to_string())
@@ -1019,8 +1047,7 @@ pub async fn lastfm_love(
     socks_port: Option<u16>,
 ) -> Result<(), String> {
     let client = network_client(mode, socks_port)?;
-    LastFmClient::new(client, api_key, api_secret)
-        .with_base_url(lastfm_base_url())
+    lastfm_client(client, &api_key, &api_secret)
         .love(&session_key, &artist, &title)
         .await
         .map_err(|e| e.to_string())
@@ -1036,8 +1063,7 @@ pub async fn lastfm_similar_tracks(
     socks_port: Option<u16>,
 ) -> Result<Vec<CanonicalTrack>, String> {
     let client = network_client(mode, socks_port)?;
-    LastFmClient::new(client, api_key, api_secret)
-        .with_base_url(lastfm_base_url())
+    lastfm_client(client, &api_key, &api_secret)
         .similar_tracks(&artist, &title, limit)
         .await
         .map_err(|e| e.to_string())
@@ -1378,19 +1404,20 @@ fn extra_str(cfg: &EndpointsConfig, group: &str, key: &str) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
-fn build_cascade(
+fn build_cascade_scoped(
     client: NetworkClient,
     cfg: &EndpointsConfig,
     allow_video: bool,
+    cache_scope: String,
 ) -> CascadeResolver {
     let mut sources: Vec<Arc<dyn MusicSource>> = Vec::new();
     for relay in sources::parse_relay_endpoints(cfg) {
         sources.push(Arc::new(LosslessRelaySource::new(client.clone(), relay)));
     }
     let ytm_base = base_for(cfg, "ytm", "https://music.youtube.com");
-    sources.push(Arc::new(YtmSource::with_base_url(
-        client.clone(),
-        ytm_base.clone(),
+    sources.push(Arc::new(sources::ytm::CachingYtmSource::new(
+        YtmSource::with_base_url(client.clone(), ytm_base.clone()),
+        cache_scope,
     )));
     if allow_video {
         let video_enabled = cfg
@@ -1497,9 +1524,23 @@ pub async fn resolve_track(
     max_bitrate_kbps: Option<u32>,
     allow_video_fallback: bool,
 ) -> Result<AudioStreamResult, String> {
+    let cache_key = format!(
+        "cascade:{}:{}:{}:{prefer_lossless}:{max_bitrate_kbps:?}:{allow_video_fallback}:{mode:?}:{socks_port:?}",
+        track.artists.first().cloned().unwrap_or_default(),
+        track.title,
+        track
+            .source_hints
+            .get("youtube")
+            .cloned()
+            .unwrap_or_else(|| track.id.clone()),
+    );
+    if let Some(hit) = core_models::stream_cache::get(&cache_key) {
+        return Ok(hit);
+    }
     let client = network_client(mode, socks_port)?;
     let cfg = current_config();
-    let cascade = build_cascade(client, &cfg, allow_video_fallback);
+    let scope = format!("{mode:?}:{socks_port:?}");
+    let cascade = build_cascade_scoped(client, &cfg, allow_video_fallback, scope);
     let quality = QualityProfile {
         prefer_lossless,
         max_bitrate_kbps,
@@ -1509,6 +1550,7 @@ pub async fn resolve_track(
         .resolve_with_smart_replace(&track, &quality)
         .await
         .map_err(|e| e.to_string())?;
+    core_models::stream_cache::put(cache_key, &resolved.stream);
     Ok(resolved.stream)
 }
 
@@ -1835,7 +1877,8 @@ pub async fn download_track(
     let format = request.format.to_ascii_lowercase();
     let prefer_lossless = matches!(format.as_str(), "" | "auto" | "flac");
     let allow_video = !matches!(format.as_str(), "opus" | "mp3" | "aac" | "m4a");
-    let cascade = build_cascade(client.clone(), &cfg, allow_video);
+    let scope = format!("{mode:?}:{socks_port:?}");
+    let cascade = build_cascade_scoped(client.clone(), &cfg, allow_video, scope);
     let quality = QualityProfile {
         prefer_lossless,
         max_bitrate_kbps: request.max_bitrate_kbps,
@@ -2981,9 +3024,7 @@ pub async fn acoustid_lookup_json(
     mode: VpnMode,
     socks_port: Option<u16>,
 ) -> Result<String, String> {
-    if client_key.trim().is_empty() {
-        return Err("AcoustID application key is not configured".into());
-    }
+    let client_key = core_models::public_keys::resolve_acoustid(&client_key);
     if fingerprint.trim().is_empty() || duration_s == 0 {
         return Err("fingerprint and positive duration are required".into());
     }
@@ -3118,6 +3159,49 @@ mod tests {
         assert_eq!(after["track_number"], 2);
         assert!(
             tags_read_json(dir.path().join("missing.wav").to_string_lossy().to_string()).is_err()
+        );
+    }
+
+    #[test]
+    fn embedded_public_keys_are_exposed_to_clients() {
+        let value: serde_json::Value = serde_json::from_str(&public_api_keys_json()).unwrap();
+        assert_eq!(value["schema_version"], 1);
+        assert_eq!(value["lastfm"]["api_key"].as_str().unwrap().len(), 32);
+        assert_eq!(value["lastfm"]["api_secret"].as_str().unwrap().len(), 32);
+        assert!(!value["acoustid"]["application_key"]
+            .as_str()
+            .unwrap()
+            .is_empty());
+        assert!(value["innertube"]["public_web_key"]
+            .as_str()
+            .unwrap()
+            .starts_with("AIza"));
+    }
+
+    #[test]
+    fn stream_cache_reuses_resolved_urls_and_respects_expiry() {
+        use core_models::stream_cache;
+        let key = "unit-test:stream-cache".to_string();
+        let stream = AudioStreamResult {
+            url_or_path: "https://example.invalid/audio".into(),
+            codec: AudioCodec::Aac,
+            container: "mp4".into(),
+            bitrate_kbps: 128,
+            sample_rate_hz: 48_000,
+            bit_depth: None,
+            replay_gain_db: None,
+            source_id: "youtube".into(),
+            is_lossless: false,
+            expires_at_ms: Some(core_models::now_ms() + 3_600_000),
+            sponsorblock_skip_ranges: Vec::new(),
+            headers: HashMap::from([("User-Agent".to_string(), "test-ua".to_string())]),
+        };
+        stream_cache::put(key.clone(), &stream);
+        let hit = stream_cache::get(&key).expect("cached stream");
+        assert_eq!(hit.url_or_path, stream.url_or_path);
+        assert_eq!(
+            hit.headers.get("User-Agent").map(String::as_str),
+            Some("test-ua")
         );
     }
 }

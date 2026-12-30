@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "updated_at": "2026-12-31",
+  "audit": "audit:allow-public-key",
+  "notes": "Public CLIENT credentials of the OmniMusic application (not user secrets). They identify the app to public APIs and are safe to ship in source and binaries, following the F-Droid reproducible-build practice used by Metrolist and Harmony Music. User tokens, passwords, session keys and VPN credentials are never stored here: they live only in flutter_secure_storage / Android Keystore. Users can override every value in Settings.",
+  "lastfm": {
+    "api_key": "b78b45822bf96da886e41623cd85a280",
+    "api_secret": "2194dc94997f0d60e65266c8fb832095",
+    "source": "Metrolist (GPL-3.0-or-later, F-Droid reproducible build) public app credentials",
+    "audit": "audit:allow-public-key"
+  },
+  "acoustid": {
+    "application_key": "ytsV9dEEIa",
+    "source": "Harmony Music (GPL-3.0-or-later, F-Droid reproducible build) public application key",
+    "audit": "audit:allow-public-key"
+  },
+  "innertube": {
+    "public_web_key": "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8",
+    "audit": "audit:allow-public-key",
+    "source": "Public YouTube web client key embedded in youtube.com pages; no account required"
+  }
+}

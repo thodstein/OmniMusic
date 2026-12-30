@@ -167,10 +167,14 @@ class VpnController extends Notifier<VpnUiState> {
 
   Future<void> setMode(rust.VpnMode mode) async {
     await _secrets.writeMode(_modeToString(mode));
+    final wasRunning = state.isRunning;
     state = state.copyWith(mode: mode, clearError: true);
-    if (state.isRunning) {
+    if (wasRunning) {
+      // Restart the loopback proxy so sing-box picks up the new routing mode. DIRECT stops
+      // the proxy instead of trying to start it (the sidecar never runs in DirectOnly).
       await toggle();
-      if (state.status.state == rust.VpnState.stopped) {
+      if (mode != rust.VpnMode.directOnly &&
+          state.status.state == rust.VpnState.stopped) {
         await toggle();
       }
     }

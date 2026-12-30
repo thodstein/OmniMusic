@@ -78,6 +78,17 @@ pub struct NativeStreamResult {
     pub source_id: String,
     pub is_lossless: bool,
     pub expires_at_ms: Option<i64>,
+    /// HTTP request headers required by the stream host (for example the InnerTube client
+    /// User-Agent bound to the signed `googlevideo` URL). Never logged or persisted.
+    pub headers: std::collections::HashMap<String, String>,
+    /// SponsorBlock non-music segments to skip during playback (may be empty).
+    pub sponsorblock_skip_ranges: Vec<NativeTimeRange>,
+}
+
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct NativeTimeRange {
+    pub start_ms: u64,
+    pub end_ms: u64,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -193,6 +204,11 @@ impl NativeCore {
         max_bitrate_kbps: Option<u32>,
     ) -> Result<NativeStreamResult, BridgeError> {
         let mode = parse_mode(&mode)?;
+        let scope = format!("{mode:?}:{socks_port:?}");
+        let cache_key = sources::ytm::ytm_cache_key(&video_id, max_bitrate_kbps, &scope);
+        if let Some(hit) = core_models::stream_cache::get(&cache_key) {
+            return Ok(map_stream(hit));
+        }
         let client = make_client(mode, socks_port)?;
         let source = YtmSource::with_base_url(client, ytm_base_url());
         let quality = QualityProfile {
@@ -202,6 +218,7 @@ impl NativeCore {
         };
         let stream = block_on(source.resolve_video(&video_id, &quality))
             .map_err(|e| bridge_err(e.to_string()))?;
+        core_models::stream_cache::put(cache_key, &stream);
         Ok(map_stream(stream))
     }
 
@@ -318,9 +335,9 @@ impl NativeCore {
         for relay in sources::parse_relay_endpoints(cfg) {
             cascade_sources.push(Arc::new(LosslessRelaySource::new(client.clone(), relay)));
         }
-        cascade_sources.push(Arc::new(YtmSource::with_base_url(
-            client.clone(),
-            ytm_base.clone(),
+        cascade_sources.push(Arc::new(sources::ytm::CachingYtmSource::new(
+            YtmSource::with_base_url(client.clone(), ytm_base.clone()),
+            format!("{mode:?}:{socks_port:?}"),
         )));
         let sb_base = cfg
             .meta
@@ -353,8 +370,22 @@ impl NativeCore {
             max_bitrate_kbps,
             allow_video_fallback: true,
         };
+        let cache_key = format!(
+            "cascade:{}:{}:{}:true:{max_bitrate_kbps:?}:true:{mode:?}:{socks_port:?}",
+            track.artists.first().cloned().unwrap_or_default(),
+            track.title,
+            track
+                .source_hints
+                .get("youtube")
+                .cloned()
+                .unwrap_or_else(|| track.id.clone()),
+        );
+        if let Some(hit) = core_models::stream_cache::get(&cache_key) {
+            return Ok(map_stream(hit));
+        }
         let resolved = block_on(cascade.resolve_with_smart_replace(&track, &quality))
             .map_err(|e| bridge_err(e.to_string()))?;
+        core_models::stream_cache::put(cache_key, &resolved.stream);
         Ok(map_stream(resolved.stream))
     }
 
@@ -396,6 +427,11 @@ impl NativeCore {
     }
 
     // ---- Trackers / podcasts / export (0.2.0) ---------------------------------------------
+    /// JSON catalog of embedded public application keys (Last.fm, AcoustID, InnerTube).
+    pub fn public_keys_json(&self) -> String {
+        core_models::public_keys::public_keys_json()
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn lastfm_auth(
         &self,
@@ -408,8 +444,7 @@ impl NativeCore {
     ) -> Result<String, BridgeError> {
         let mode = parse_mode(&mode)?;
         let client = make_client(mode, socks_port)?;
-        let lastfm = LastFmClient::new(client, api_key, api_secret)
-            .with_base_url(base_for("lastfm", trackers::LASTFM_DEFAULT_BASE_URL));
+        let lastfm = lastfm_client(client, &api_key, &api_secret);
         block_on(lastfm.auth_mobile_session(&username, &password))
             .map_err(|e| bridge_err(e.to_string()))
     }
@@ -433,9 +468,7 @@ impl NativeCore {
             .with_album(album)
             .with_duration_ms(Some(duration_ms));
         block_on(
-            LastFmClient::new(client, api_key, api_secret)
-                .with_base_url(base_for("lastfm", trackers::LASTFM_DEFAULT_BASE_URL))
-                .update_now_playing(&session_key, &track),
+            lastfm_client(client, &api_key, &api_secret).update_now_playing(&session_key, &track),
         )
         .map_err(|e| bridge_err(e.to_string()))
     }
@@ -459,11 +492,11 @@ impl NativeCore {
         let track = ScrobbleTrack::new(artist, title)
             .with_album(album)
             .with_duration_ms(Some(duration_ms));
-        block_on(
-            LastFmClient::new(client, api_key, api_secret)
-                .with_base_url(base_for("lastfm", trackers::LASTFM_DEFAULT_BASE_URL))
-                .scrobble(&session_key, &track, timestamp),
-        )
+        block_on(lastfm_client(client, &api_key, &api_secret).scrobble(
+            &session_key,
+            &track,
+            timestamp,
+        ))
         .map_err(|e| bridge_err(e.to_string()))
     }
 
@@ -480,12 +513,8 @@ impl NativeCore {
     ) -> Result<(), BridgeError> {
         let mode = parse_mode(&mode)?;
         let client = make_client(mode, socks_port)?;
-        block_on(
-            LastFmClient::new(client, api_key, api_secret)
-                .with_base_url(base_for("lastfm", trackers::LASTFM_DEFAULT_BASE_URL))
-                .love(&session_key, &artist, &title),
-        )
-        .map_err(|e| bridge_err(e.to_string()))
+        block_on(lastfm_client(client, &api_key, &api_secret).love(&session_key, &artist, &title))
+            .map_err(|e| bridge_err(e.to_string()))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -502,9 +531,7 @@ impl NativeCore {
         let mode = parse_mode(&mode)?;
         let client = make_client(mode, socks_port)?;
         let tracks = block_on(
-            LastFmClient::new(client, api_key, api_secret)
-                .with_base_url(base_for("lastfm", trackers::LASTFM_DEFAULT_BASE_URL))
-                .similar_tracks(&artist, &title, limit),
+            lastfm_client(client, &api_key, &api_secret).similar_tracks(&artist, &title, limit),
         )
         .map_err(|e| bridge_err(e.to_string()))?;
         let native: Vec<NativeTrack> = tracks.into_iter().map(map_track).collect();
@@ -1270,9 +1297,7 @@ impl NativeCore {
         mode: String,
         socks_port: Option<u16>,
     ) -> Result<String, BridgeError> {
-        if client_key.trim().is_empty() {
-            return Err(bridge_err("AcoustID application key is not configured"));
-        }
+        let client_key = core_models::public_keys::resolve_acoustid(&client_key);
         if fingerprint.trim().is_empty() || duration_s == 0 {
             return Err(bridge_err("fingerprint and positive duration are required"));
         }
@@ -1846,6 +1871,21 @@ fn vpn_slot() -> &'static Mutex<Option<Arc<VpnEngine>>> {
     VPN.get_or_init(|| Mutex::new(None))
 }
 
+fn lastfm_client(client: network::NetworkClient, api_key: &str, api_secret: &str) -> LastFmClient {
+    let (key, secret) = core_models::public_keys::resolve_lastfm(api_key, api_secret);
+    LastFmClient::new(client, key, secret)
+        .with_base_url(base_for("lastfm", trackers::LASTFM_DEFAULT_BASE_URL))
+}
+
+fn vpn_settings() -> VpnSettings {
+    let cfg = endpoints();
+    VpnSettings {
+        listen_host: cfg.vpn.listen_host.clone(),
+        default_port: cfg.vpn.default_port,
+        split: cfg.vpn.split_routing.clone(),
+    }
+}
+
 fn ensure_engine(binary_path: Option<String>) -> Result<Arc<VpnEngine>, BridgeError> {
     let mut slot = vpn_slot().lock().unwrap_or_else(|e| e.into_inner());
     if let Some(path) = binary_path {
@@ -1856,7 +1896,7 @@ fn ensure_engine(binary_path: Option<String>) -> Result<Arc<VpnEngine>, BridgeEr
                 path.display()
             )));
         }
-        let engine = Arc::new(VpnEngine::new(path, VpnSettings::default()));
+        let engine = Arc::new(VpnEngine::new(path, vpn_settings()));
         *slot = Some(engine.clone());
         return Ok(engine);
     }
@@ -1865,7 +1905,7 @@ fn ensure_engine(binary_path: Option<String>) -> Result<Arc<VpnEngine>, BridgeEr
     }
     let binary = resolve_singbox_binary()
         .ok_or_else(|| bridge_err("sing-box binary not found; call vpnInitialize first"))?;
-    let engine = Arc::new(VpnEngine::new(binary, VpnSettings::default()));
+    let engine = Arc::new(VpnEngine::new(binary, vpn_settings()));
     *slot = Some(engine.clone());
     Ok(engine)
 }
@@ -1933,6 +1973,15 @@ fn map_stream(s: AudioStreamResult) -> NativeStreamResult {
         source_id: s.source_id,
         is_lossless: s.is_lossless,
         expires_at_ms: s.expires_at_ms,
+        headers: s.headers,
+        sponsorblock_skip_ranges: s
+            .sponsorblock_skip_ranges
+            .into_iter()
+            .map(|range| NativeTimeRange {
+                start_ms: range.start_ms,
+                end_ms: range.end_ms,
+            })
+            .collect(),
     }
 }
 
@@ -2000,6 +2049,48 @@ fn map_node(n: core_models::VpnNodeSummary) -> NativeVpnNode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn map_stream_preserves_headers_expiry_and_skip_ranges() {
+        let mut headers = std::collections::HashMap::new();
+        headers.insert("User-Agent".to_string(), "InnerTube-client-ua".to_string());
+        let mapped = map_stream(AudioStreamResult {
+            url_or_path: "https://rr1---sn.googlevideo.com/videoplayback".into(), // audit:allow-fixture-url
+            codec: core_models::AudioCodec::Opus,
+            container: "webm".into(),
+            bitrate_kbps: 160,
+            sample_rate_hz: 48_000,
+            bit_depth: None,
+            replay_gain_db: None,
+            source_id: "youtube".into(),
+            is_lossless: false,
+            expires_at_ms: Some(1_800_000_000_000),
+            sponsorblock_skip_ranges: vec![core_models::TimeRange {
+                start_ms: 1_000,
+                end_ms: 2_500,
+            }],
+            headers,
+        });
+        assert_eq!(mapped.expires_at_ms, Some(1_800_000_000_000));
+        assert_eq!(
+            mapped.headers.get("User-Agent").map(String::as_str),
+            Some("InnerTube-client-ua")
+        );
+        assert_eq!(mapped.sponsorblock_skip_ranges.len(), 1);
+        assert_eq!(mapped.sponsorblock_skip_ranges[0].start_ms, 1_000);
+        assert_eq!(mapped.sponsorblock_skip_ranges[0].end_ms, 2_500);
+    }
+
+    #[test]
+    fn native_bridge_exposes_embedded_public_keys() {
+        let core = NativeCore::new();
+        let value: serde_json::Value = serde_json::from_str(&core.public_keys_json()).unwrap();
+        assert_eq!(value["lastfm"]["api_key"].as_str().unwrap().len(), 32);
+        assert!(!value["acoustid"]["application_key"]
+            .as_str()
+            .unwrap()
+            .is_empty());
+    }
 
     #[test]
     fn native_bridge_maps_version_and_routes() {

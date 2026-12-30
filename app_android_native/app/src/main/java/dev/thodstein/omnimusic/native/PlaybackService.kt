@@ -9,6 +9,9 @@ import android.media.audiofx.Equalizer
 import android.media.audiofx.LoudnessEnhancer
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -16,7 +19,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CommandButton
@@ -31,6 +33,7 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
+import dev.thodstein.omnimusic.core.NativeStreamResult
 import dev.thodstein.omnimusic.core.NativeTrack
 import dev.thodstein.omnimusic.nativeclient.R
 import kotlinx.coroutines.CancellationException
@@ -55,9 +58,12 @@ import kotlin.math.roundToInt
  * - The Browse Tree exposes exactly four stable roots: `wave`, `library`, `radio`,
  *   `smart_playlists`; every list is served in pages (max 50 items).
  * - Search is executed through [OmniCore.searchYtm]; legacy `playFromSearch` requests arrive as
- *   MediaItems with [MediaItem.RequestMetadata.searchQuery] and are resolved through
- *   [OmniCore.resolveYtm] before ExoPlayer plays the first result (Media3 1.11 removed the
- *   dedicated `onPlayFromSearch` callback).
+ *   MediaItems with [MediaItem.RequestMetadata.searchQuery] and play the first result after
+ *   resolving it through the Rust cascade (Media3 1.11 removed the dedicated
+ *   `onPlayFromSearch` callback).
+ * - ExoPlayer data is loaded through [DefaultDataSource] (file/content supported), routed
+ *   through the in-app sing-box loopback proxy while VPN is running, and enriched with the
+ *   per-stream request headers returned by the Rust resolver.
  * - Custom commands: like/dislike, wave-from-track, -15s, +30s, Smart Replace.
  */
 @OptIn(UnstableApi::class)
@@ -77,6 +83,9 @@ class PlaybackService : MediaLibraryService() {
 
     private val searchCache = ConcurrentHashMap<String, List<MediaItem>>()
 
+    /** Transient per-URL stream headers (never persisted); bounded to the last 64 URLs. */
+    private val streamHeaders = StreamHeaderRegistry()
+
     override fun onCreate() {
         super.onCreate()
         core = OmniCore.get(this)
@@ -89,14 +98,15 @@ class PlaybackService : MediaLibraryService() {
         scope.launch { core.ensureVpnInitialized() }
         scrobbleTracker.flushQueue()
 
-        val httpDataSourceFactory =
-            DefaultHttpDataSource
-                .Factory()
-                .setUserAgent(USER_AGENT)
-                .setAllowCrossProtocolRedirects(true)
-                .setConnectTimeoutMs(15_000)
-                .setReadTimeoutMs(30_000)
-        val mediaSourceFactory = DefaultMediaSourceFactory(httpDataSourceFactory)
+        val mediaSourceFactory =
+            DefaultMediaSourceFactory(
+                PlaybackDataSourceFactory(
+                    context = applicationContext,
+                    routeProvider = { currentPlaybackRoute() },
+                    headerRegistry = streamHeaders,
+                    defaultUserAgent = USER_AGENT,
+                ),
+            )
         val audioSessionId =
             (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.generateAudioSessionId() ?: 0
 
@@ -178,6 +188,7 @@ class PlaybackService : MediaLibraryService() {
             persistCurrentState()
         }
         if (instance === this) instance = null
+        streamHeaders.clear()
         releaseEqualizer()
         mediaSession?.release()
         mediaSession = null
@@ -370,30 +381,18 @@ class PlaybackService : MediaLibraryService() {
             item.localConfiguration == null &&
             (item.mediaId.isEmpty() || item.mediaId.startsWith("search:"))
         ) {
-            return resolveSearchRequest(searchQuery)
+            // Voice / Android Auto play-from-search: play only the best match.
+            return listOfNotNull(resolvePlayFromSearch(searchQuery))
         }
 
         val mediaId = item.mediaId
         if (mediaId.isEmpty()) {
-            return if (item.localConfiguration != null) listOf(item) else emptyList()
+            return listOfNotNull(resolveToPlayable(item))
         }
         return when {
             mediaId == MediaIds.WAVE_QUICK || mediaId.startsWith("wave:preset:") ->
                 waveQueue(mediaId)
-            mediaId.startsWith("local:") ->
-                if (item.localConfiguration != null) listOf(item) else listOfNotNull(resolveToPlayable(item))
-            mediaId.startsWith("ytm:") ->
-                listOfNotNull(resolveToPlayable(item))
-            mediaId.startsWith("radio:") -> {
-                val stationId = MediaIds.radioStationId(mediaId)
-                val station = radioStations().firstOrNull { it.id == stationId }
-                when {
-                    station != null -> listOf(station.toMediaItem())
-                    item.localConfiguration != null -> listOf(item)
-                    else -> emptyList()
-                }
-            }
-            else -> if (item.localConfiguration != null) listOf(item) else listOfNotNull(resolveToPlayable(item))
+            else -> listOfNotNull(resolveToPlayable(item))
         }
     }
 
@@ -402,29 +401,207 @@ class PlaybackService : MediaLibraryService() {
             items.map { item -> async { resolveToPlayable(item) } }.awaitAll().filterNotNull()
         }
 
-    private suspend fun resolveToPlayable(item: MediaItem): MediaItem? {
-        if (item.localConfiguration != null) return item
-        val mediaId = item.mediaId
-        return when {
-            mediaId.startsWith("ytm:") -> {
-                val videoId = MediaIds.ytmVideoId(mediaId)?.takeIf { it.isNotBlank() } ?: return null
-                val stream = core.resolveYtm(videoId).getOrNull() ?: return null
-                if (stream.urlOrPath.isBlank()) return null
-                item.buildUpon().setUri(Uri.parse(stream.urlOrPath)).build()
-            }
-            mediaId.startsWith("local:") -> {
-                val trackId = MediaIds.localTrackId(mediaId) ?: return null
-                val track = LibraryStore.localTrack(trackId) ?: return null
-                if (track.localPath.isNullOrBlank()) return null
-                track.toLocalMediaItem(CoverArtProvider.cachedCoverUri(this, track.id))
-            }
-            mediaId.startsWith("radio:") -> {
-                val stationId = MediaIds.radioStationId(mediaId) ?: return null
-                val station = radioStations().firstOrNull { it.id == stationId } ?: return null
-                station.toMediaItem()
-            }
-            else -> null
+    /** Play-from-search entry point: resolves the query and returns only its best match. */
+    private suspend fun resolvePlayFromSearch(rawQuery: String): MediaItem? =
+        resolveSearchRequest(rawQuery).firstOrNull()
+
+    private fun currentPlaybackRoute(): PlaybackRoute {
+        val status = core.vpnStatusSnapshot()
+        return PlaybackRouteResolver.resolve(
+            vpnState = status?.state ?: OmniCore.VPN_STATE_STOPPED,
+            vpnRequestedMode = status?.mode,
+            proxyHost = status?.proxyHost,
+            proxyPort = status?.proxyPort?.toInt() ?: 0,
+            vpnOnlySelected = VpnPreferences.isVpnOnlySelected(applicationContext),
+        )
+    }
+
+    private fun ensurePlaybackRoute(): Boolean {
+        if (currentPlaybackRoute().requiresVpnProxy) {
+            reportPlaybackFailure(VPN_REQUIRED_MESSAGE)
+            return false
         }
+        return true
+    }
+
+    private fun reportPlaybackFailure(message: String) {
+        Handler(Looper.getMainLooper()).post {
+            runCatching {
+                Toast.makeText(applicationContext, message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun hasCatalogMetadata(item: MediaItem): Boolean {
+        val meta = item.mediaMetadata
+        val title =
+            meta.title
+                ?.toString()
+                ?.trim()
+                .orEmpty()
+        val artist =
+            meta.artist
+                ?.toString()
+                ?.trim()
+                .orEmpty()
+        return title.isNotEmpty() && artist.isNotEmpty()
+    }
+
+    private suspend fun resolveToPlayable(item: MediaItem): MediaItem? {
+        val uriString = item.localConfiguration?.uri?.toString()
+        // Local file / content playback is used directly (DefaultDataSource handles file://).
+        if (PlaybackRequestBuilder.isLocalFileUri(uriString) || PlaybackRequestBuilder.isContentUri(uriString)) {
+            return item
+        }
+        val mediaId = item.mediaId
+        if (mediaId.startsWith("local:")) {
+            val trackId = MediaIds.localTrackId(mediaId) ?: return null
+            val track = LibraryStore.localTrack(trackId) ?: return null
+            if (track.localPath.isNullOrBlank()) return null
+            return track.toLocalMediaItem(CoverArtProvider.cachedCoverUri(this, track.id))
+        }
+        if (mediaId.startsWith("radio:")) {
+            val stationId = MediaIds.radioStationId(mediaId)
+            val station = stationId?.let { id -> radioStations().firstOrNull { it.id == id } }
+            if (station != null) {
+                if (!ensurePlaybackRoute()) return null
+                val resolvedUrl = resolveStreamUrlIfPlaylist(station.streamUrl, station.regionRoute) ?: return null
+                val base = station.toMediaItem()
+                return if (resolvedUrl == station.streamUrl) {
+                    base
+                } else {
+                    base.buildUpon().setUri(Uri.parse(resolvedUrl)).build()
+                }
+            }
+            // Unknown station: only a direct stream URL carried by the item can still play.
+            if (!PlaybackRequestBuilder.isRemoteHttpUri(uriString)) return null
+        }
+        if (mediaId.startsWith("podcast:") &&
+            !PlaybackRequestBuilder.isRemoteHttpUri(uriString) &&
+            !PlaybackRequestBuilder.isLocalFileUri(uriString)
+        ) {
+            // Podcast enclosure URLs are transient and never persisted; without one nothing plays.
+            return null
+        }
+        val hasDirectStreamUrl = PlaybackRequestBuilder.isRemoteHttpUri(uriString)
+        val isRemoteTrack =
+            mediaId.startsWith("ytm:") ||
+                mediaId.startsWith("catalog:") ||
+                (!hasDirectStreamUrl && hasCatalogMetadata(item))
+        if (isRemoteTrack) {
+            if (!ensurePlaybackRoute()) return null
+            return resolveRemoteTrack(item)
+        }
+        if (hasDirectStreamUrl) {
+            // Direct radio/podcast stream URLs: resolve playlist URLs, never attach item headers.
+            if (!ensurePlaybackRoute()) return null
+            val url = uriString.orEmpty()
+            val resolvedUrl = resolveStreamUrlIfPlaylist(url, "Auto") ?: return null
+            return if (resolvedUrl == url) item else item.buildUpon().setUri(Uri.parse(resolvedUrl)).build()
+        }
+        return null
+    }
+
+    private suspend fun resolveStreamUrlIfPlaylist(
+        url: String,
+        regionRoute: String,
+    ): String? {
+        val trimmed = url.trim()
+        if (!PlaybackRequestBuilder.isPlaylistUrl(trimmed)) return trimmed
+        return core.radioResolvePlaylist(trimmed, regionRoute.trim().ifEmpty { "Auto" }).fold(
+            onSuccess = { raw ->
+                val resolved = raw.trim()
+                if (resolved.isEmpty()) {
+                    reportPlaybackFailure(PLAYLIST_RESOLVE_FAILED_MESSAGE)
+                    null
+                } else {
+                    resolved
+                }
+            },
+            onFailure = { error ->
+                reportPlaybackFailure("${PLAYLIST_RESOLVE_FAILED_MESSAGE}: ${error.message ?: "ошибка сети"}")
+                null
+            },
+        )
+    }
+
+    private suspend fun resolveRemoteTrack(item: MediaItem): MediaItem? {
+        val meta = item.mediaMetadata
+        val title =
+            meta.title
+                ?.toString()
+                ?.trim()
+                .orEmpty()
+        val artist =
+            meta.artist
+                ?.toString()
+                ?.trim()
+                .orEmpty()
+        val artists = artist.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        val album =
+            meta.albumTitle
+                ?.toString()
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        val durationMs = (meta.durationMs ?: 0L).coerceAtLeast(0L).toULong()
+        val extras = meta.extras
+        val youtubeId =
+            MediaIds.ytmVideoId(item.mediaId)?.trim()?.takeIf { it.isNotEmpty() }
+                ?: extras?.getString(EXTRA_YOUTUBE_ID)?.trim()?.takeIf { it.isNotEmpty() }
+        val isrc = extras?.getString(EXTRA_ISRC)?.trim()?.takeIf { it.isNotEmpty() }
+        val stream: NativeStreamResult? =
+            if (title.isNotEmpty() && artists.isNotEmpty()) {
+                core
+                    .resolveCatalogTrack(
+                        title = title,
+                        artists = artists,
+                        album = album,
+                        durationMs = durationMs,
+                        isrc = isrc,
+                        youtubeId = youtubeId,
+                    ).onFailure {
+                        reportPlaybackFailure("Не удалось получить поток: ${it.message ?: title}")
+                    }.getOrNull()
+            } else {
+                val videoId = youtubeId ?: MediaIds.ytmVideoId(item.mediaId)?.trim()
+                if (videoId.isNullOrEmpty()) {
+                    reportPlaybackFailure("Недостаточно метаданных для воспроизведения трека")
+                    null
+                } else {
+                    core
+                        .resolveYtm(videoId)
+                        .onFailure {
+                            reportPlaybackFailure("Не удалось получить поток: ${it.message ?: title}")
+                        }.getOrNull()
+                }
+            }
+        if (stream == null) return null
+        val streamUrl = stream.urlOrPath.trim()
+        if (streamUrl.isEmpty()) {
+            reportPlaybackFailure("Ядро вернуло пустой URL потока")
+            return null
+        }
+        val expiresAtMs = stream.expiresAtMs
+        if (PlaybackRequestBuilder.isExpired(expiresAtMs, System.currentTimeMillis(), safetyMarginMs = 0L)) {
+            reportPlaybackFailure("Срок действия ссылки на поток истёк")
+            return null
+        }
+        if (stream.headers.isNotEmpty()) {
+            streamHeaders.remember(streamUrl, stream.headers)
+        }
+        val newExtras = Bundle()
+        if (extras != null) newExtras.putAll(extras)
+        if (expiresAtMs != null) {
+            newExtras.putLong(PlaybackRequestBuilder.EXTRA_EXPIRES_AT_MS, expiresAtMs)
+        } else {
+            newExtras.remove(PlaybackRequestBuilder.EXTRA_EXPIRES_AT_MS)
+        }
+        val updatedMeta = meta.buildUpon().setExtras(newExtras).build()
+        return item
+            .buildUpon()
+            .setUri(Uri.parse(streamUrl))
+            .setMediaMetadata(updatedMeta)
+            .build()
     }
 
     /**
@@ -464,7 +641,7 @@ class PlaybackService : MediaLibraryService() {
                     }
                 }
             if (match != null) {
-                return listOf(match.toMediaItem())
+                return listOfNotNull(resolveToPlayable(match.toMediaItem()))
             }
         }
 
@@ -681,7 +858,8 @@ class PlaybackService : MediaLibraryService() {
             }
         val (queue, index, position) = snapshot
         if (queue.isNotEmpty()) {
-            return resumptionResult(queue, index, position, isForPlayback)
+            val refreshed = refreshQueueOnResume(queue)
+            return resumptionResult(refreshed, index.coerceAtMost(refreshed.lastIndex), position, isForPlayback)
         }
 
         val saved = readSavedPlaybackState()
@@ -698,6 +876,32 @@ class PlaybackService : MediaLibraryService() {
         }
         throw IllegalStateException("Nothing to resume")
     }
+
+    /**
+     * Re-resolves every remote queue item on resumption so expired signed URLs are replaced with
+     * fresh ones (the Rust core caches resolutions for ~10 minutes). Local file items are kept.
+     */
+    private suspend fun refreshQueueOnResume(items: List<MediaItem>): List<MediaItem> =
+        coroutineScope {
+            items
+                .map { item ->
+                    async {
+                        val uri = item.localConfiguration?.uri?.toString()
+                        if (PlaybackRequestBuilder.isLocalFileUri(uri) || PlaybackRequestBuilder.isContentUri(uri)) {
+                            return@async item
+                        }
+                        val mediaId = item.mediaId
+                        val resolvable =
+                            mediaId.startsWith("ytm:") ||
+                                mediaId.startsWith("catalog:") ||
+                                mediaId.startsWith("radio:") ||
+                                PlaybackRequestBuilder.isRemoteHttpUri(uri) ||
+                                hasCatalogMetadata(item)
+                        if (!resolvable) return@async item
+                        resolveToPlayable(item) ?: item
+                    }
+                }.awaitAll()
+        }
 
     private fun resumptionResult(
         items: List<MediaItem>,
@@ -734,8 +938,19 @@ class PlaybackService : MediaLibraryService() {
         meta.title?.let { obj.put("title", it.toString()) }
         meta.artist?.let { obj.put("artist", it.toString()) }
         meta.albumTitle?.let { obj.put("album", it.toString()) }
+        meta.durationMs?.takeIf { it > 0L }?.let { obj.put("durationMs", it) }
         meta.artworkUri?.let { obj.put("artworkUri", it.toString()) }
-        item.localConfiguration?.uri?.let { obj.put("uri", it.toString()) }
+        // Never persist remote stream URLs or headers: only stable metadata/source hints and
+        // local file locations are stored, so remote items are re-resolved when resumed.
+        item.localConfiguration
+            ?.uri
+            ?.toString()
+            ?.takeIf { PlaybackRequestBuilder.isLocalFileUri(it) }
+            ?.let { obj.put("uri", it) }
+        meta.extras
+            ?.getString(EXTRA_ISRC)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { obj.put("isrc", it) }
         if (meta.extras?.containsKey(EXTRA_IS_EXPLICIT) == true) {
             obj.put("explicit", meta.extras?.getBoolean(EXTRA_IS_EXPLICIT, false) ?: false)
         }
@@ -758,15 +973,25 @@ class PlaybackService : MediaLibraryService() {
                     .setExtras(
                         Bundle().apply {
                             putBoolean(EXTRA_IS_EXPLICIT, obj.optBoolean("explicit", false))
+                            obj.optStringOrNull("isrc")?.let { putString(EXTRA_ISRC, it) }
+                            MediaIds.ytmVideoId(mediaId)?.takeIf { it.isNotBlank() }?.let {
+                                putString(EXTRA_YOUTUBE_ID, it)
+                            }
                         },
                     )
+            val durationMs = obj.optLong("durationMs", 0L)
+            if (durationMs > 0L) metadata.setDurationMs(durationMs)
             obj.optStringOrNull("artworkUri")?.let { metadata.setArtworkUri(Uri.parse(it)) }
             val builder =
                 MediaItem
                     .Builder()
                     .setMediaId(mediaId)
                     .setMediaMetadata(metadata.build())
-            obj.optStringOrNull("uri")?.let { builder.setUri(Uri.parse(it)) }
+            // Legacy persisted http(s) stream URLs are dropped; items re-resolve on play.
+            obj
+                .optStringOrNull("uri")
+                ?.takeIf { PlaybackRequestBuilder.isLocalFileUri(it) }
+                ?.let { builder.setUri(Uri.parse(it)) }
             SavedPlayback(
                 item = builder.build(),
                 positionMs = obj.optLong("positionMs", 0L).coerceAtLeast(0L),
@@ -1141,20 +1366,9 @@ class PlaybackService : MediaLibraryService() {
                 try {
                     val results = searchAll(query)
                     cacheSearch(query, results)
+                    // Search only returns results; playback starts via onPlayFromSearch
+                    // (Media3 delivers it as RequestMetadata.searchQuery -> resolvePlayFromSearch).
                     session.notifySearchResultChanged(browser, query, results.size, params)
-                    // Play the best match after resolving it through the Rust core (searchYtm
-                    // -> resolveYtm for YTM hits; local/radio items already carry their URI).
-                    val first = results.firstOrNull()
-                    if (first != null) {
-                        val playable = resolveToPlayable(first)
-                        if (playable != null) {
-                            onPlayerThread {
-                                player.setMediaItem(playable)
-                                player.prepare()
-                                player.play()
-                            }
-                        }
-                    }
                     LibraryResult.ofVoid(params)
                 } catch (e: CancellationException) {
                     throw e
@@ -1219,6 +1433,10 @@ class PlaybackService : MediaLibraryService() {
 
         private const val USER_AGENT =
             "OmniMusic/0.1 (Android native; +https://github.com/thodstein/OmniMusic)"
+        private const val VPN_REQUIRED_MESSAGE =
+            "VPN обязателен для воспроизведения, но не запущен"
+        private const val PLAYLIST_RESOLVE_FAILED_MESSAGE =
+            "Не удалось разрешить плейлист радио"
         private const val PREFS_NAME = "omnimusic_native_playback"
         private const val KEY_LAST_PLAYBACK = "last_playback_v1"
 

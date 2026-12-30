@@ -73,3 +73,30 @@ Metrolist, Namida, SimpMusic, OuterTune, MusicPod):
   `cargo xtask check-all` 19/19 PASS, `db-migration-test` 5 миграций/0 issues. Релиз `0.3.0`
   (tag `v0.3.0`). Внешние ограничения: устройство/DHU/AVRCP, `ffmpeg`/`fpcalc`/AcoustID key,
   бенчмарки 10k, пользовательские ключи Last.fm, упрощённый native OPML/плейлисты.
+
+## 0.4.0 — рабочий плеер, публичные ключи, паритет native (2026-12-31)
+
+Повторный проход /max после обращения пользователя: «плеер реально не работает, все ключи должны
+быть заложены». Проведена сквозная диагностика Rust/Flutter/native и живые HTTP-пробы.
+
+- **Плеер Flutter:** mpv получает HTTP-прокси `http://127.0.0.1:<port>` (вместо несовместимого
+  `socks5://`) только для URL, которые классификатор Rust отправил через proxy; РФ/локальные — без
+  прокси; ошибки движка доходят до UI, сессия/скробблинг стартуют только после реального старта,
+  один авто-повтор с перерезолвом, кнопка «Повторить» в MiniPlayer, SnackBar ошибок в поиске,
+  обложки через loopback-прокси, разрешение радио-плейлистов `.m3u/.pls`.
+- **Плеер native Android:** `DefaultDataSource` + OkHttp-прокси на loopback при работающем VPN,
+  заголовки потока через `ResolvingDataSource`, `NativeStreamResult.headers`/`sponsorblock` в
+  UniFFI, повторный резолв вместо протухших URL, `localPath` только для `file://`,
+  `resolveCatalogTrack`/`radioResolvePlaylist`/`publicKeysJson` обёртки, OPML и «Добавить в плейлист».
+- **YTM InnerTube:** клиент `IOS 20.10.4` (прямые `googlevideo` URL), `key=` в player-запросе,
+  глобальный visitor-кэш, кэш резолвов 10 мин (`core_models::stream_cache`), общий ключ для
+  `ytm_resolve` и каскада, ограничение Smart Replace (3 кандидата, отключение bot-check провайдеров).
+- **VPN/маршрутизация:** fail-closed без узла (`block` outbound для EU/unknown), `ip_is_private`
+  direct во всех режимах, `SplitRouter` unknown→proxy, учёт `meta.*.route`, горячий VpnSettings из
+  конфига; UI заголовка показывает «нет узла» и ведёт на экран VPN вместо запуска без узла.
+- **Публичные ключи приложения:** `config/public_keys.json` + `core_models::public_keys` +
+  Flutter/нативные константы; Last.fm (key/secret), AcoustID, InnerTube web key встроены и
+  используются при пустых полях; пользовательские токены/пароли — только secure storage.
+- **Проверка:** `cargo xtask playback-smoke` (YTM/каскад/радио — HTTP 206/200 + audio bytes),
+  `check-all`, `health-smoke`, `db-migration-test`, `gms-audit`, native build/JVM, CI/Release `0.4.0`.
+  Детали — `docs/MAX_PLAN.md` §5, `docs/VERIFICATION.md` §10, `docs/RELEASE_NOTES.md` 0.4.0.

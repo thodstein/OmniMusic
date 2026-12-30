@@ -18,6 +18,15 @@ void main() {
       addTearDown(() async {
         await tester.runAsync(h.dispose);
       });
+      h.bridge.nodes = [
+        const rust.VpnNodeSummary(
+          id: 'node-1',
+          label: 'Test Node',
+          protocol: 'vless',
+          host: 'vpn.example.org',
+          port: 443,
+        ),
+      ];
       await tester.pumpWidget(
         ProviderScope(overrides: h.overrides(), child: const OmniMusicApp()),
       );
@@ -50,9 +59,8 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('42 мс'), findsNothing);
       expect(
-        find.descendant(of: vpnToggle, matching: find.text('VPN')),
+        find.descendant(of: vpnToggle, matching: find.text('42 мс')),
         findsOneWidget,
       );
 
@@ -65,6 +73,28 @@ void main() {
           of: vpnToggle,
           matching: find.byIcon(Icons.shield_outlined),
         ),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'VPN toggle without configured nodes opens VPN page instead of starting proxy',
+    (tester) async {
+      final h = (await tester.runAsync(createHarness))!;
+      addTearDown(() async {
+        await tester.runAsync(h.dispose);
+      });
+      await tester.pumpWidget(
+        ProviderScope(overrides: h.overrides(), child: const OmniMusicApp()),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('vpn-toggle')));
+      await tester.pumpAndSettle();
+      expect(h.bridge.startCalls, 0);
+      expect(
+        find.textContaining('без узла зарубежные источники недоступны'),
         findsOneWidget,
       );
     },

@@ -25,8 +25,8 @@ android {
         applicationId = "dev.thodstein.omnimusic.native"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.3.0"
+        versionCode = 6
+        versionName = "0.4.0"
         ndk {
             // The native client ships arm64-v8a only (matches libsingbox.so and cargo-ndk output).
             abiFilters += listOf("arm64-v8a")
@@ -101,6 +101,8 @@ dependencies {
     implementation("androidx.media3:media3-session:1.11.2")
     implementation("androidx.media3:media3-common:1.11.2")
     implementation("androidx.media3:media3-ui:1.11.2")
+    implementation("androidx.media3:media3-datasource-okhttp:1.11.2")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     implementation("net.java.dev.jna:jna:5.14.0@aar")
 

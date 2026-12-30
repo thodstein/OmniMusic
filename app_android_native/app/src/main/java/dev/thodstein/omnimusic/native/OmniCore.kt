@@ -65,14 +65,19 @@ class OmniCore private constructor(
 
     private fun currentRoute(): Route {
         val status = nativeCore().vpnStatus()
-        val running = status.state == VPN_STATE_RUNNING && status.proxyPort != 0.toUShort()
-        return if (running) {
-            Route(VPN_MODE_AUTO, status.proxyPort)
-        } else {
-            // Without a running sidecar the core must not require a SOCKS port.
-            Route(VPN_MODE_DIRECT_ONLY, null)
-        }
+        val route =
+            PlaybackRouteResolver.resolve(
+                vpnState = status.state,
+                vpnRequestedMode = status.mode,
+                proxyHost = status.proxyHost,
+                proxyPort = status.proxyPort.toInt(),
+                vpnOnlySelected = VpnPreferences.isVpnOnlySelected(appContext),
+            )
+        return Route(route.mode, route.socksPort)
     }
+
+    /** Synchronous VPN status snapshot for ExoPlayer's data-source factory (called off main). */
+    fun vpnStatusSnapshot(): NativeVpnStatus? = runCatching { nativeCore().vpnStatus() }.getOrNull()
 
     suspend fun coreVersion(): Result<String> = call { nativeCore().coreVersion() }
 
@@ -98,6 +103,32 @@ class OmniCore private constructor(
             val route = currentRoute()
             nativeCore().resolveYtm(videoId, route.mode, route.socksPort, maxBitrateKbps)
         }
+
+    suspend fun resolveCatalogTrack(
+        title: String,
+        artists: List<String>,
+        album: String? = null,
+        durationMs: ULong = 0u,
+        isrc: String? = null,
+        youtubeId: String? = null,
+        maxBitrateKbps: UInt? = null,
+    ): Result<NativeStreamResult> =
+        call {
+            val route = currentRoute()
+            nativeCore().resolveCatalogTrack(
+                title,
+                artists,
+                album?.trim()?.takeIf { it.isNotEmpty() },
+                durationMs,
+                isrc?.trim()?.takeIf { it.isNotEmpty() },
+                youtubeId?.trim()?.takeIf { it.isNotEmpty() },
+                route.mode,
+                route.socksPort,
+                maxBitrateKbps,
+            )
+        }
+
+    suspend fun publicKeysJson(): Result<String> = call { nativeCore().publicKeysJson() }
 
     suspend fun classifyRoute(
         hostOrUrl: String,
@@ -795,6 +826,7 @@ class OmniCore private constructor(
         const val DEFAULT_SEARCH_LIMIT: UInt = 20u
 
         const val VPN_MODE_AUTO = "auto"
+        const val VPN_MODE_VPN_ONLY = "vpn_only"
         const val VPN_MODE_DIRECT_ONLY = "direct_only"
         const val VPN_STATE_STOPPED = "stopped"
         const val VPN_STATE_STARTING = "starting"

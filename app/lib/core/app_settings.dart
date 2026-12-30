@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'database/app_database_repo.dart';
 import 'providers.dart';
+import 'public_keys.dart';
 
 /// User-facing runtime switches introduced by Sprint 5/6 (persisted in the `settings` table).
 class AppSettingsState {
@@ -17,7 +18,7 @@ class AppSettingsState {
     this.pocketLockEnabled = false,
     this.carMode = false,
     this.volumeKeysMedia = false,
-    this.acoustidKey = '',
+    this.acoustidKey = PublicKeys.acoustidApplicationKey,
     this.focusMode = false,
     this.themeMode = 'amoled',
     this.accentPreset = 'violet',
@@ -128,6 +129,7 @@ class AppSettingsState {
     'visualizerMode': visualizerMode,
     'pocketLockEnabled': pocketLockEnabled,
     'carMode': carMode,
+    'acoustidKey': acoustidKey,
     'volumeKeysMedia': volumeKeysMedia,
     'focusMode': focusMode,
     'themeMode': themeMode,
@@ -152,6 +154,9 @@ class AppSettingsState {
         visualizerMode: (json['visualizerMode'] as String?) ?? 'economy',
         pocketLockEnabled: json['pocketLockEnabled'] == true,
         carMode: json['carMode'] == true,
+        acoustidKey: ((json['acoustidKey'] as String?) ?? '').trim().isEmpty
+            ? PublicKeys.acoustidApplicationKey
+            : (json['acoustidKey'] as String).trim(),
         volumeKeysMedia: json['volumeKeysMedia'] == true,
         focusMode: json['focusMode'] == true,
         themeMode: (json['themeMode'] as String?) ?? 'amoled',

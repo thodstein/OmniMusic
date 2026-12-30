@@ -9,7 +9,6 @@ import androidx.media3.common.MediaMetadata
 import dev.thodstein.omnimusic.core.NativeScanReport
 import dev.thodstein.omnimusic.core.NativeTrack
 import org.json.JSONArray
-import org.json.JSONObject
 
 /**
  * Process-wide library state shared by [MainActivity] and [PlaybackService].
@@ -152,41 +151,72 @@ internal object LibraryStore {
         }
     }
 
-    private fun mediaItemToTrackRecord(item: MediaItem): TrackRecord {
+    fun mediaItemToTrackRecord(item: MediaItem): TrackRecord {
         val meta = item.mediaMetadata
-        val artists =
-            meta.artist
-                ?.toString()
-                .orEmpty()
-                .split(",")
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-        val localPath =
-            item.localConfiguration
-                ?.uri
-                ?.path
-                ?.takeIf { it.startsWith("/") }
-        val sourceHints =
-            MediaIds.ytmVideoId(item.mediaId)?.let { mapOf("youtube" to it) }.orEmpty()
-        return TrackRecord(
-            id = item.mediaId,
-            title =
-                meta.title
-                    ?.toString()
-                    ?.trim()
-                    .orEmpty()
-                    .ifEmpty { item.mediaId },
-            artists = artists,
-            album =
-                meta.albumTitle
-                    ?.toString()
-                    ?.trim()
-                    ?.takeIf { it.isNotEmpty() },
+        return trackRecordFromMediaFields(
+            mediaId = item.mediaId,
+            title = meta.title?.toString(),
+            artist = meta.artist?.toString(),
+            album = meta.albumTitle?.toString(),
             durationMs = (meta.durationMs ?: 0L).coerceAtLeast(0L),
-            isExplicit = meta.extras?.getBoolean(EXTRA_IS_EXPLICIT, false) ?: false,
-            localPath = localPath,
-            sourceHints = sourceHints,
+            explicit = meta.extras?.getBoolean(EXTRA_IS_EXPLICIT, false) ?: false,
+            uri = item.localConfiguration?.uri?.toString(),
+            youtubeId = meta.extras?.getString(EXTRA_YOUTUBE_ID),
+            isrc = meta.extras?.getString(EXTRA_ISRC),
         )
+    }
+
+    private fun toStoredItem(item: MediaItem): StoredMediaItem {
+        val meta = item.mediaMetadata
+        return StoredMediaItem(
+            mediaId = item.mediaId,
+            title = meta.title?.toString(),
+            artist = meta.artist?.toString(),
+            album = meta.albumTitle?.toString(),
+            durationMs = (meta.durationMs ?: 0L).coerceAtLeast(0L),
+            artworkUri = meta.artworkUri?.toString(),
+            explicit = meta.extras?.getBoolean(EXTRA_IS_EXPLICIT, false) ?: false,
+            clipStartMs = item.clippingConfiguration.startPositionMs,
+            clipEndMs = item.clippingConfiguration.endPositionMs,
+            uri = item.localConfiguration?.uri?.toString(),
+            youtubeId = meta.extras?.getString(EXTRA_YOUTUBE_ID),
+            isrc = meta.extras?.getString(EXTRA_ISRC),
+        )
+    }
+
+    private fun fromStoredItem(stored: StoredMediaItem): MediaItem {
+        val metadata =
+            MediaMetadata
+                .Builder()
+                .setTitle(stored.title)
+                .setArtist(stored.artist)
+                .setAlbumTitle(stored.album)
+                .setIsBrowsable(false)
+                .setIsPlayable(true)
+                .setExtras(
+                    Bundle().apply {
+                        putBoolean(EXTRA_IS_EXPLICIT, stored.explicit)
+                        stored.youtubeId?.let { putString(EXTRA_YOUTUBE_ID, it) }
+                        stored.isrc?.let { putString(EXTRA_ISRC, it) }
+                    },
+                )
+        if (stored.durationMs > 0L) {
+            metadata.setDurationMs(stored.durationMs)
+        }
+        stored.artworkUri?.let { metadata.setArtworkUri(Uri.parse(it)) }
+        val builder =
+            MediaItem
+                .Builder()
+                .setMediaId(stored.mediaId)
+                .setMediaMetadata(metadata.build())
+        stored.uri?.let { builder.setUri(Uri.parse(it)) }
+        if (stored.clipStartMs > 0L || stored.clipEndMs > 0L) {
+            val clip = MediaItem.ClippingConfiguration.Builder()
+            if (stored.clipStartMs > 0L) clip.setStartPositionMs(stored.clipStartMs)
+            if (stored.clipEndMs > 0L) clip.setEndPositionMs(stored.clipEndMs)
+            builder.setClippingConfiguration(clip.build())
+        }
+        return builder.build()
     }
 
     fun addRecent(item: MediaItem) {
@@ -214,87 +244,9 @@ internal object LibraryStore {
         db.putSetting(KEY_DISLIKED, JSONArray(LinkedHashSet(disliked)).toString())
     }
 
-    private fun encodeItems(items: Collection<MediaItem>): String {
-        val array = JSONArray()
-        for (item in items) {
-            array.put(encodeItem(item))
-        }
-        return array.toString()
-    }
+    private fun encodeItems(items: Collection<MediaItem>): String =
+        LibraryItemCodec.encodeItems(items.map { toStoredItem(it) })
 
-    private fun encodeItem(item: MediaItem): JSONObject {
-        val meta = item.mediaMetadata
-        val obj = JSONObject()
-        obj.put("mediaId", item.mediaId)
-        meta.title?.let { obj.put("title", it.toString()) }
-        meta.artist?.let { obj.put("artist", it.toString()) }
-        meta.albumTitle?.let { obj.put("album", it.toString()) }
-        if (meta.durationMs != null && meta.durationMs!! > 0L) {
-            obj.put("durationMs", meta.durationMs!!)
-        }
-        meta.artworkUri?.let { obj.put("artworkUri", it.toString()) }
-        item.localConfiguration?.uri?.let { obj.put("uri", it.toString()) }
-        obj.put("explicit", meta.extras?.getBoolean(EXTRA_IS_EXPLICIT, false) ?: false)
-        val clip = item.clippingConfiguration
-        if (clip.startPositionMs > 0L) {
-            obj.put("clipStartMs", clip.startPositionMs)
-        }
-        if (clip.endPositionMs > 0L) {
-            obj.put("clipEndMs", clip.endPositionMs)
-        }
-        return obj
-    }
-
-    private fun decodeItems(raw: String?): List<MediaItem> {
-        if (raw.isNullOrBlank()) return emptyList()
-        return try {
-            val array = JSONArray(raw)
-            val out = ArrayList<MediaItem>(array.length())
-            for (i in 0 until array.length()) {
-                val obj = array.optJSONObject(i) ?: continue
-                decodeItem(obj)?.let { out.add(it) }
-            }
-            out
-        } catch (_: Exception) {
-            emptyList()
-        }
-    }
-
-    private fun decodeItem(obj: JSONObject): MediaItem? {
-        val mediaId = obj.optString("mediaId").takeIf { it.isNotBlank() && it != "null" } ?: return null
-        val metadata =
-            MediaMetadata
-                .Builder()
-                .setTitle(obj.optStringOrNull("title"))
-                .setArtist(obj.optStringOrNull("artist"))
-                .setAlbumTitle(obj.optStringOrNull("album"))
-                .setIsBrowsable(false)
-                .setIsPlayable(true)
-                .setExtras(Bundle().apply { putBoolean(EXTRA_IS_EXPLICIT, obj.optBoolean("explicit", false)) })
-        val duration = obj.optLong("durationMs", 0L)
-        if (duration > 0L) {
-            metadata.setDurationMs(duration)
-        }
-        obj.optStringOrNull("artworkUri")?.let { metadata.setArtworkUri(Uri.parse(it)) }
-
-        val builder =
-            MediaItem
-                .Builder()
-                .setMediaId(mediaId)
-                .setMediaMetadata(metadata.build())
-        obj.optStringOrNull("uri")?.let { builder.setUri(Uri.parse(it)) }
-
-        val clipStart = obj.optLong("clipStartMs", 0L)
-        val clipEnd = obj.optLong("clipEndMs", 0L)
-        if (clipStart > 0L || clipEnd > 0L) {
-            val clip = MediaItem.ClippingConfiguration.Builder()
-            if (clipStart > 0L) clip.setStartPositionMs(clipStart)
-            if (clipEnd > 0L) clip.setEndPositionMs(clipEnd)
-            builder.setClippingConfiguration(clip.build())
-        }
-        return builder.build()
-    }
-
-    private fun JSONObject.optStringOrNull(key: String): String? =
-        optString(key).takeIf { it.isNotBlank() && it != "null" }
+    private fun decodeItems(raw: String?): List<MediaItem> =
+        LibraryItemCodec.decodeItems(raw).map { fromStoredItem(it) }
 }

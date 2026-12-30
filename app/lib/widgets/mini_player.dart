@@ -16,6 +16,7 @@ class MiniPlayer extends ConsumerWidget {
     if (current == null) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
     final audio = player.audio;
+    final errorText = player.error ?? audio.error;
     final durationMs = audio.duration.inMilliseconds;
     final positionMs = audio.position.inMilliseconds.clamp(
       0,
@@ -68,28 +69,59 @@ class MiniPlayer extends ConsumerWidget {
                           ),
                         ),
                         const SizedBox(height: 1),
-                        Text(
-                          [
-                            if (current.artists.isNotEmpty)
-                              current.artists.join(', '),
-                            if (current.codecLabel != null) current.codecLabel!,
-                            if (current.bitrateKbps != null &&
-                                current.bitrateKbps! > 0)
-                              '${current.bitrateKbps} kbps',
-                            if (audio.detectedSampleRateHz != null)
-                              '${(audio.detectedSampleRateHz! / 1000).toStringAsFixed(1)} kHz',
-                          ].join(' · '),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: Colors.white.withValues(alpha: 0.56),
-                            fontSize: 11.5,
+                        if (errorText != null && errorText.trim().isNotEmpty)
+                          Semantics(
+                            liveRegion: true,
+                            label: 'Ошибка воспроизведения: $errorText',
+                            child: Text(
+                              errorText,
+                              key: const ValueKey('mini-error'),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.redAccent,
+                                fontSize: 11.5,
+                                height: 1.25,
+                              ),
+                            ),
+                          )
+                        else
+                          Text(
+                            [
+                              if (current.artists.isNotEmpty)
+                                current.artists.join(', '),
+                              if (current.codecLabel != null)
+                                current.codecLabel!,
+                              if (current.bitrateKbps != null &&
+                                  current.bitrateKbps! > 0)
+                                '${current.bitrateKbps} kbps',
+                              if (audio.detectedSampleRateHz != null)
+                                '${(audio.detectedSampleRateHz! / 1000).toStringAsFixed(1)} kHz',
+                            ].join(' · '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.56),
+                              fontSize: 11.5,
+                            ),
                           ),
-                        ),
                       ],
                     ),
                   ),
-                  if (player.loading || audio.buffering)
+                  if (errorText != null && errorText.trim().isNotEmpty)
+                    Semantics(
+                      button: true,
+                      label: 'Повторить воспроизведение',
+                      child: IconButton(
+                        key: const ValueKey('mini-retry'),
+                        tooltip: 'Повторить',
+                        onPressed: () => ref
+                            .read(playerControllerProvider.notifier)
+                            .retryCurrent(),
+                        icon: const Icon(Icons.refresh_rounded),
+                      ),
+                    )
+                  else if (player.loading || audio.buffering)
                     const Padding(
                       padding: EdgeInsets.all(12),
                       child: SizedBox(
@@ -99,16 +131,20 @@ class MiniPlayer extends ConsumerWidget {
                       ),
                     )
                   else
-                    IconButton(
-                      key: const ValueKey('mini-play-pause'),
-                      tooltip: audio.playing ? 'Пауза' : 'Играть',
-                      onPressed: () => ref
-                          .read(playerControllerProvider.notifier)
-                          .togglePlayPause(),
-                      icon: Icon(
-                        audio.playing
-                            ? Icons.pause_rounded
-                            : Icons.play_arrow_rounded,
+                    Semantics(
+                      button: true,
+                      label: audio.playing ? 'Пауза' : 'Играть',
+                      child: IconButton(
+                        key: const ValueKey('mini-play-pause'),
+                        tooltip: audio.playing ? 'Пауза' : 'Играть',
+                        onPressed: () => ref
+                            .read(playerControllerProvider.notifier)
+                            .togglePlayPause(),
+                        icon: Icon(
+                          audio.playing
+                              ? Icons.pause_rounded
+                              : Icons.play_arrow_rounded,
+                        ),
                       ),
                     ),
                   IconButton(

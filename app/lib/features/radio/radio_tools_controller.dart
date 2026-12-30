@@ -10,6 +10,7 @@ import '../../core/core_bridge.dart';
 import '../../core/database/app_database_repo.dart';
 import '../../core/platform_services.dart';
 import '../../core/providers.dart';
+import '../../core/public_keys.dart';
 import '../../core/secret_store.dart';
 import '../../src/rust/api.dart' as rust;
 import '../downloads/downloads_controller.dart';
@@ -420,14 +421,15 @@ class RadioToolsController extends Notifier<RadioToolsState> {
       final fp = (jsonDecode(fpRaw) as Map).cast<String, dynamic>();
       final fingerprint = fp['fingerprint'] as String;
       final duration = (fp['duration'] as num).toInt();
-      var key = ref.read(appSettingsProvider).acoustidKey.trim();
+      // Precedence: key saved in secure storage > settings value > public app default.
+      var key =
+          (await ref.read(secretStoreProvider).read('acoustid.key'))?.trim() ??
+          '';
       if (key.isEmpty) {
-        key = (await ref.read(secretStoreProvider).read('acoustid.key')) ?? '';
+        key = ref.read(appSettingsProvider).acoustidKey.trim();
       }
       if (key.isEmpty) {
-        throw StateError(
-          'Укажите AcoustID application key в настройках (секретное хранилище)',
-        );
+        key = PublicKeys.acoustidApplicationKey;
       }
       final (mode, proxyPort) = _route();
       final raw = await _bridge.acoustidLookupJson(

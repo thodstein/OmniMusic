@@ -145,6 +145,32 @@ internal data class ImportReportData(
     }
 }
 
+/**
+ * Converts stored podcast subscription rows (`podcast_subscriptions`) into the
+ * `Vec<PodcastShow>` JSON expected by the Rust OPML exporter.
+ */
+internal fun buildPodcastShowsJson(subscriptions: List<JSONObject>): String {
+    val shows = JSONArray()
+    val seen = HashSet<String>()
+    for (sub in subscriptions) {
+        val feedUrl = sub.optString("feed_url").trim()
+        if (feedUrl.isEmpty() || !seen.add(feedUrl)) continue
+        val title = sub.optString("title").trim().ifEmpty { feedUrl }
+        val artwork = sub.optString("artwork_url").trim().takeIf { it.isNotEmpty() }
+        shows.put(
+            JSONObject()
+                .put("id", sub.optString("id").trim().ifEmpty { "feed:$feedUrl" })
+                .put("title", title)
+                .put("author", sub.optString("author").trim())
+                .put("feed_url", feedUrl)
+                .put("artwork_url", artwork ?: JSONObject.NULL)
+                .put("description", sub.optString("description"))
+                .put("episode_count", 0),
+        )
+    }
+    return shows.toString()
+}
+
 internal fun parseImportReport(json: String): ImportReportData {
     val root = JSONObject(json)
     val items = root.optJSONArray("items")

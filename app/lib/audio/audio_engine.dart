@@ -92,7 +92,9 @@ class PlaybackRequest {
   /// SponsorBlock non-music segments to skip during playback.
   final List<rust.TimeRange> skipRanges;
 
-  /// Optional SOCKS5 proxy URL (`socks5://127.0.0.1:<port>`) for the media backend when VPN is on.
+  /// Optional loopback HTTP proxy URL (`http://127.0.0.1:<port>`) passed to libmpv's
+  /// `http-proxy` option. The sing-box sidecar exposes a `mixed` inbound that accepts HTTP
+  /// CONNECT, so an `http://` URL is required (not `socks5://`).
   final String? proxyUrl;
 }
 
@@ -189,6 +191,7 @@ class MediaKitAudioEngine implements AudioEngine {
   bool _initialized = false;
   bool _swallowCompleted = false;
   int _playGeneration = 0;
+  String? _errorDuringOpen;
   OmniMusicAudioHandler? _handler;
   AudioSession? _audioSession;
   SMTCWindows? _smtc;
@@ -292,9 +295,15 @@ class MediaKitAudioEngine implements AudioEngine {
         );
       }),
       _player.stream.error.listen((error) {
-        if (error.trim().isNotEmpty) {
+        final message = error.trim();
+        if (message.isNotEmpty) {
+          _errorDuringOpen = message;
           _emit(
-            _snapshot.copyWith(error: error, playing: false, buffering: false),
+            _snapshot.copyWith(
+              error: message,
+              playing: false,
+              buffering: false,
+            ),
           );
         }
       }),
@@ -482,6 +491,7 @@ class MediaKitAudioEngine implements AudioEngine {
   @override
   Future<void> play(PlaybackRequest request) async {
     final generation = ++_playGeneration;
+    _errorDuringOpen = null;
     _cueEnd = request.endPosition;
     _skipRanges = request.skipRanges;
     _lastSkipEndMs = null;
@@ -526,7 +536,8 @@ class MediaKitAudioEngine implements AudioEngine {
         // Audio focus is best-effort; playback continues if the session cannot be activated.
       }
       final platform = _player.platform;
-      if (request.proxyUrl != null) {
+      final proxyUrl = request.proxyUrl;
+      if (proxyUrl != null) {
         if (platform is! NativePlayer) {
           _emit(
             _snapshot.copyWith(
@@ -537,8 +548,21 @@ class MediaKitAudioEngine implements AudioEngine {
           );
           return;
         }
+        if (!proxyUrl.startsWith('http://') &&
+            !proxyUrl.startsWith('https://')) {
+          _emit(
+            _snapshot.copyWith(
+              error:
+                  'Unsupported media proxy URL (expected http://): $proxyUrl',
+              playing: false,
+              buffering: false,
+            ),
+          );
+          return;
+        }
         try {
-          await platform.setProperty('http-proxy', request.proxyUrl!);
+          // libmpv expects an HTTP proxy URL; sing-box `mixed` accepts HTTP CONNECT.
+          await platform.setProperty('http-proxy', proxyUrl);
         } catch (error) {
           // Never fall back to a direct connection while VPN is expected to route the stream.
           _emit(
@@ -563,11 +587,18 @@ class MediaKitAudioEngine implements AudioEngine {
       );
       await _player.open(media, play: true);
       if (generation != _playGeneration) return;
+      // A libmpv error may arrive while `open` is still awaited; never clear it.
+      if (_errorDuringOpen != null) return;
       if (request.startPosition > Duration.zero) {
         await _player.seek(request.startPosition);
       }
-      _emit(_snapshot.copyWith(error: null, clearError: true));
+      if (generation != _playGeneration) return;
+      if (_errorDuringOpen == null) {
+        _emit(_snapshot.copyWith(error: null, clearError: true));
+      }
     } catch (error) {
+      if (generation != _playGeneration) return;
+      _errorDuringOpen = error.toString();
       _emit(
         _snapshot.copyWith(
           error: error.toString(),

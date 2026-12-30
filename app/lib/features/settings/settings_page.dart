@@ -8,6 +8,7 @@ import '../../core/app_settings.dart';
 import '../../core/core_bridge.dart';
 import '../../core/platform_services.dart';
 import '../../core/providers.dart';
+import '../../core/public_keys.dart';
 import '../../core/secret_store.dart';
 import '../../src/rust/api.dart' as rust;
 import '../trackers/tracker_controller.dart';
@@ -49,13 +50,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     _endpointsPath.text = p.join(root, 'endpoints_override.json');
     Future.microtask(() async {
       try {
-        final key = await ref.read(secretStoreProvider).read('acoustid.key');
-        if (!mounted) return;
-        if (key != null) _acoustidKey.text = key;
+        final store = ref.read(secretStoreProvider);
+        final key = await store.read('acoustid.key');
         final settings = ref.read(appSettingsProvider);
+        if (!mounted) return;
+        _acoustidKey.text = (key != null && key.trim().isNotEmpty)
+            ? key
+            : settings.acoustidKey;
         _sleepFade.text = '${settings.sleepFadeSeconds}';
         _trackerRules.text = settings.scrobbleRulesJson;
-        final store = ref.read(secretStoreProvider);
         final lastfmKey = await store.read(TrackerSecretKeys.lastfmApiKey);
         final lastfmSecret = await store.read(
           TrackerSecretKeys.lastfmApiSecret,
@@ -63,8 +66,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         final lastfmUser = await store.read(TrackerSecretKeys.lastfmUsername);
         final lbToken = await store.read(TrackerSecretKeys.listenbrainzToken);
         if (!mounted) return;
-        if (lastfmKey != null) _lastfmKey.text = lastfmKey;
-        if (lastfmSecret != null) _lastfmSecret.text = lastfmSecret;
+        _lastfmKey.text = (lastfmKey != null && lastfmKey.trim().isNotEmpty)
+            ? lastfmKey
+            : PublicKeys.lastFmApiKey;
+        _lastfmSecret.text =
+            (lastfmSecret != null && lastfmSecret.trim().isNotEmpty)
+            ? lastfmSecret
+            : PublicKeys.lastFmApiSecret;
         if (lastfmUser != null) _lastfmUser.text = lastfmUser;
         if (lbToken != null) _listenbrainzToken.text = lbToken;
         await ref.read(trackerControllerProvider.notifier).refreshStatus();
@@ -630,7 +638,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                             obscureText: true,
                             decoration: const InputDecoration(
                               isDense: true,
-                              labelText: 'AcoustID application key (секрет)',
+                              labelText: 'AcoustID application key (публичный ключ встроен)',
                             ),
                           ),
                         ),
@@ -838,6 +846,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         isDense: true,
                         labelText: 'Last.fm shared secret',
                       ),
+                    ),
+                    const SizedBox(height: 4),
+                    const Text(
+                      'Публичный API key/secret приложения уже встроены — '
+                      'достаточно ввести логин и пароль. Поля можно изменить '
+                      'для переопределения.',
+                      key: ValueKey('settings-lastfm-public-note'),
+                      style: TextStyle(fontSize: 11),
                     ),
                     const SizedBox(height: 6),
                     TextField(
