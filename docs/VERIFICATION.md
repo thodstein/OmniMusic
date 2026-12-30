@@ -310,3 +310,27 @@ build --manifest-path rust_core/Cargo.toml -p uniffi_bridge --release` — `Fini
   - Catalog→cascade→audio: `via youtube (Opus, 165kbps); HTTP 206 content-type=audio/webm bytes=65536 magic=webm/ebml`;
   - Radio stream→audio: `Radio Record: HTTP 200 content-type=audio/aac bytes=18672 magic=mp3/aac-adts`;
   - итог: `playback-smoke: search -> resolve -> audio bytes OK on every stage`.
+- **`cargo xtask apk-size-check` (скачанные релизные ассеты):** APK 44 973 950 байт (≤ 220 MiB,
+  только `arm64-v8a`, обязательные `.so` на месте), Windows ZIP 66 062 668 байт (63.0 MiB,
+  37 записей, `omnimusic.exe=true sing-box.exe=true`) — `apk-size-check: OK`.
+
+### 10.3. Релиз 0.4.0
+
+- **Версия:** Flutter `0.4.0+6`, native Android versionCode 6 / versionName 0.4.0, Rust workspace
+  `0.4.0`; новых миграций нет (schema v5).
+- **Git:** коммит `c118c45b7b1d1905b06fe5c4e1db1ce9395dee15` в `main`, подписанный тег `v0.4.0`
+  (`Good "git" signature ... ED25519 SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`).
+- **CI:** run `52797895294` на `c118c45` — **success**: job `check-all` success,
+  job `native-android` success.
+- **Release workflow:** run `52797904995` по тегу `v0.4.0` — **success**:
+  verify → android-arm64 + windows-x64 → publish-release.
+  GitHub Release https://github.com/thodstein/OmniMusic/releases/tag/v0.4.0
+  (`latest.json` 29 920 байт, анонимно отдаёт `tag=v0.4.0`, `version=0.4.0`):
+  - `omnimusic-0.4.0-android-arm64-v8a.apk` — 44 973 950 байт,
+    SHA-256 `af35c7b055ff0d762829e5ea696b947667f7aab1141d95d17bb7198c02af4aa8`;
+  - `omnimusic-0.4.0-windows-x64.zip` — 66 062 668 байт,
+    SHA-256 `a3c632aac90e03f274e0193a36968268ad9af084240d89516421f7783b3ccc63`;
+  - `SHA256SUMS` совпадает с `latest.json` и фактическими хешами анонимно скачанных файлов;
+  - APK проверен `apksigner verify --print-certs`: `CN=OmniMusic, OU=Personal, O=OmniMusic,
+L=Local, ST=Local, C=RU`, SHA-256 сертификата
+    `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5` (тот же релизный ключ).
