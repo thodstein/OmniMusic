@@ -85,8 +85,11 @@ Metrolist, Namida, SimpMusic, OuterTune, MusicPod):
 - **Версии:** Flutter `0.5.1+8`, native versionCode 8 / 0.5.1, Rust `0.5.1`; schema v5.
 - **Проверки:** `check-all` 19/19 PASS (Rust 225, Flutter 82); старый APK 0.5.0 отклонён
   гейтом (`v1=false v2=true v3=false`); локальная релизная сборка — `v1=true v2=true v3=true`
-  (сертификат `CN=OmniMusic`, SHA-256 `b7591ce3…35d5`), `apk-size-check: OK`. Релиз — см.
-  `docs/VERIFICATION.md` §12.
+  (сертификат `CN=OmniMusic`, SHA-256 `b7591ce3…35d5`), `apk-size-check: OK`.
+- **Релиз:** коммит `6f01c41`, подписанный тег `v0.5.1`; CI run `52913843693` и Release run
+  `52913850341` — success; APK `45 168 961` байт (SHA-256 `b7f65617…6f7b`), ZIP `66 254 461`
+  байт (SHA-256 `941d49c8…95ce`); скачанный APK — `v1/v2/v3 = true`, версия 0.5.1 (2008). Детали
+  — `docs/VERIFICATION.md` §12.
 
 ## 0.5.0 — плеер без VPN, единый поиск, «Моя волна» 2.0, редизайн (2026-12-31)
 

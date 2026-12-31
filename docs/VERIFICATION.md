@@ -489,3 +489,27 @@ android-arm64 --split-per-abi`, релизный keystore): 43.1 MiB;
 - **`cargo xtask apk-size-check` на локальном APK 0.5.1:**
   `signature schemes: v1(JAR)=true v2=true v3=true v3.1=false`, `required arm64 libs: OK`,
   `apk-size-check: OK`.
+
+### 12.4. Релиз 0.5.1
+
+- **Git:** коммит `6f01c41899c26600fd06c23d917ee1e5ea7609ed` в `main`, подписанный тег `v0.5.1`
+  (`Good "git" signature ... ED25519 SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`).
+- **CI:** run `52913843693` на `6f01c41` — **success**: job `check-all` success,
+  job `native-android` success.
+- **Release workflow:** run `52913850341` по тегу `v0.5.1` — **success**:
+  verify → android-arm64 + windows-x64 → publish-release.
+  GitHub Release https://github.com/thodstein/OmniMusic/releases/tag/v0.5.1
+  (`latest.json` 41 963 байт, анонимно отдаёт `tag=v0.5.1`, `version=0.5.1`):
+  - `omnimusic-0.5.1-android-arm64-v8a.apk` — 45 168 961 байт (43.1 MiB),
+    SHA-256 `b7f65617f7be2197f973cc13989462e47ac2fbae4ac4eaaf23ed61bd8b196f7b`;
+  - `omnimusic-0.5.1-windows-x64.zip` — 66 254 461 байт (63.2 MiB),
+    SHA-256 `941d49c80572b3f1eaf4b239e76402a5e27cc13337db04ab3d04fbd2c75e95ce`;
+  - `SHA256SUMS` совпадает с `latest.json` и фактическими хешами анонимно скачанных файлов;
+  - `apksigner verify --verbose --print-certs --min-sdk-version 23` на скачанном APK:
+    `Verified using v1 scheme (JAR signing): true`, `v2 ...: true`, `v3 ...: true`,
+    `Signer #1 certificate DN: CN=OmniMusic, ...`, SHA-256
+    `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5` (тот же ключ);
+    `aapt dump badging`: `versionCode='2008' versionName='0.5.1'`, `sdkVersion:'26'`;
+  - `cargo xtask apk-size-check` по скачанным ассетам: APK 43.1 MiB (91 запись, ABIs:
+    `arm64-v8a`, `signature schemes: v1(JAR)=true v2=true v3=true`, libs OK), Windows ZIP
+    63.2 MiB (37 записей, `omnimusic.exe=true sing-box.exe=true`) — `apk-size-check: OK`.
