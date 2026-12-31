@@ -877,7 +877,7 @@ async fn record_once(
     let mut headers = HashMap::new();
     headers.insert("Icy-MetaData".into(), "1".into());
     let response = network
-        .get_with_headers(url, &headers)
+        .get_stream_with_headers(url, &headers)
         .await
         .map_err(|e| RadioError::Network(e.to_string()))?;
     let metaint = response

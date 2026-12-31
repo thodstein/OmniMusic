@@ -9,7 +9,14 @@ import '../../widgets/media_tile.dart';
 import '../player/player_controller.dart';
 import '../vpn/vpn_controller.dart';
 
-enum SearchProvider { youtube, catalog, subsonic }
+const _suggestions = ['Daft Punk', 'Кино', 'The Weeknd', 'Radiohead'];
+
+class _SearchHit {
+  const _SearchHit({required this.track, required this.isSubsonic});
+
+  final rust.CanonicalTrack track;
+  final bool isSubsonic;
+}
 
 class SearchPage extends ConsumerStatefulWidget {
   const SearchPage({super.key});
@@ -20,33 +27,31 @@ class SearchPage extends ConsumerStatefulWidget {
 
 class _SearchPageState extends ConsumerState<SearchPage> {
   final TextEditingController _controller = TextEditingController();
-  final TextEditingController _subsonicBase = TextEditingController();
-  final TextEditingController _subsonicUser = TextEditingController();
-  final TextEditingController _subsonicPassword = TextEditingController();
-  SearchProvider _provider = SearchProvider.youtube;
-  List<rust.CanonicalTrack> _results = const [];
-  List<String> _providersOk = const [];
-  List<String> _providerErrors = const [];
+  String _subsonicBase = '';
+  String _subsonicUser = '';
+  String _subsonicPassword = '';
+  List<_SearchHit> _results = const [];
   bool _loading = false;
   String? _error;
+  String? _notice;
   String? _searchedFor;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadSubsonic());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _reloadSubsonic());
   }
 
-  Future<void> _loadSubsonic() async {
+  Future<void> _reloadSubsonic() async {
     try {
       final secrets = ref.read(secretStoreProvider);
-      final base = await secrets.read('subsonic.baseUrl') ?? '';
-      final user = await secrets.read('subsonic.username') ?? '';
+      final base = (await secrets.read('subsonic.baseUrl') ?? '').trim();
+      final user = (await secrets.read('subsonic.username') ?? '').trim();
       final pass = await secrets.read('subsonic.password') ?? '';
       if (!mounted) return;
-      if (base.isNotEmpty) _subsonicBase.text = base;
-      if (user.isNotEmpty) _subsonicUser.text = user;
-      if (pass.isNotEmpty) _subsonicPassword.text = pass;
+      _subsonicBase = base;
+      _subsonicUser = user;
+      _subsonicPassword = pass;
     } catch (_) {
       // Secure storage may be unavailable before the platform channel is ready.
     }
@@ -55,9 +60,6 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   @override
   void dispose() {
     _controller.dispose();
-    _subsonicBase.dispose();
-    _subsonicUser.dispose();
-    _subsonicPassword.dispose();
     super.dispose();
   }
 
@@ -76,108 +78,134 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     setState(() {
       _loading = true;
       _error = null;
+      _notice = null;
       _searchedFor = query;
       _results = const [];
-      _providersOk = const [];
-      _providerErrors = const [];
     });
     final (mode, proxyPort) = _route();
     final bridge = ref.read(coreBridgeProvider);
-    try {
-      switch (_provider) {
-        case SearchProvider.youtube:
-          final tracks = await bridge.ytmSearch(
-            query: query,
-            limit: 20,
-            mode: mode,
-            socksPort: proxyPort,
-          );
-          if (!mounted) return;
-          setState(() {
-            _results = tracks;
-            _loading = false;
-            _error = tracks.isEmpty
-                ? 'Ничего не найдено в YouTube Music'
-                : null;
-          });
-        case SearchProvider.catalog:
-          final response = await bridge.catalogSearch(
-            query: query,
-            limit: 30,
-            mode: mode,
-            socksPort: proxyPort,
-            includeYtm: true,
-          );
-          if (!mounted) return;
-          setState(() {
-            _results = response.tracks;
-            _providersOk = response.providersOk;
-            _providerErrors = response.providerErrors;
-            _loading = false;
-            _error = response.tracks.isEmpty
-                ? 'Мета-каталог не нашёл совпадений'
-                : null;
-          });
-        case SearchProvider.subsonic:
-          final base = _subsonicBase.text.trim();
-          final user = _subsonicUser.text.trim();
-          final pass = _subsonicPassword.text;
-          if (base.isEmpty || user.isEmpty) {
-            if (!mounted) return;
-            setState(() {
-              _loading = false;
-              _error = 'Укажите URL и пользователя OpenSubsonic';
-            });
-            return;
-          }
-          final tracks = await bridge.opensubsonicSearch(
-            baseUrl: base,
-            username: user,
-            password: pass,
-            query: query,
-            limit: 20,
-            mode: mode,
-            socksPort: proxyPort,
-          );
-          try {
-            final secrets = ref.read(secretStoreProvider);
-            await secrets.write('subsonic.baseUrl', base);
-            await secrets.write('subsonic.username', user);
-            await secrets.write('subsonic.password', pass);
-          } catch (_) {}
-          if (!mounted) return;
-          setState(() {
-            _results = tracks;
-            _loading = false;
-            _error = tracks.isEmpty
-                ? 'OpenSubsonic не вернул результатов'
-                : null;
-          });
+    await _reloadSubsonic();
+    final hasSubsonic = _subsonicBase.isNotEmpty && _subsonicUser.isNotEmpty;
+
+    final collected = <_SearchHit>[];
+    final seenIds = <String>{};
+    final seenKeys = <String>{};
+    final notes = <String>[];
+    var anyProviderOk = false;
+    var catalogFailed = false;
+
+    void addTracks(List<rust.CanonicalTrack> tracks, {bool subsonic = false}) {
+      for (final track in tracks) {
+        final key =
+            '${track.title.trim().toLowerCase()}|'
+            '${track.artists.join(',').trim().toLowerCase()}';
+        if (seenIds.contains(track.id) || seenKeys.contains(key)) continue;
+        seenIds.add(track.id);
+        seenKeys.add(key);
+        collected.add(_SearchHit(track: track, isSubsonic: subsonic));
       }
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _loading = false;
-        _error = 'Поиск не удался: $e';
-      });
     }
+
+    Future<void> runCatalog() async {
+      try {
+        final response = await bridge.catalogSearch(
+          query: query,
+          limit: 30,
+          mode: mode,
+          socksPort: proxyPort,
+          includeYtm: true,
+        );
+        final responseOk =
+            response.tracks.isNotEmpty ||
+            response.providersOk.isNotEmpty ||
+            response.providerErrors.isEmpty;
+        if (responseOk) {
+          anyProviderOk = true;
+        } else {
+          catalogFailed = true;
+        }
+        addTracks(response.tracks);
+      } catch (_) {
+        catalogFailed = true;
+      }
+    }
+
+    Future<void> runSubsonic() async {
+      if (!hasSubsonic) return;
+      try {
+        final tracks = await bridge.opensubsonicSearch(
+          baseUrl: _subsonicBase,
+          username: _subsonicUser,
+          password: _subsonicPassword,
+          query: query,
+          limit: 20,
+          mode: mode,
+          socksPort: proxyPort,
+        );
+        anyProviderOk = true;
+        addTracks(tracks, subsonic: true);
+      } catch (_) {
+        notes.add(
+          'OpenSubsonic сейчас недоступен — показаны результаты остальных источников.',
+        );
+      }
+    }
+
+    await Future.wait([runCatalog(), runSubsonic()]);
+
+    if (collected.isEmpty) {
+      try {
+        final fallback = await bridge.ytmSearch(
+          query: query,
+          limit: 20,
+          mode: mode,
+          socksPort: proxyPort,
+        );
+        anyProviderOk = true;
+        addTracks(fallback);
+      } catch (_) {
+        // Catalog and fallback both failed; reported below when nothing answered.
+      }
+    }
+
+    if (catalogFailed && collected.isNotEmpty) {
+      notes.add('Часть источников временно недоступна.');
+    }
+
+    String? error;
+    if (collected.isEmpty && !anyProviderOk) {
+      error = 'Не удалось выполнить поиск. Проверьте подключение и попробуйте ещё раз.';
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _loading = false;
+      _results = collected;
+      _error = error;
+      _notice = notes.isEmpty ? null : notes.join(' ');
+    });
   }
 
-  Future<void> _play(rust.CanonicalTrack track) async {
+  Future<void> _runSuggestion(String query) async {
+    _controller.text = query;
+    await _search();
+  }
+
+  Future<void> _play(_SearchHit hit) async {
+    final track = hit.track;
     final player = ref.read(playerControllerProvider.notifier);
     final PlayerQueueItem item;
-    switch (_provider) {
-      case SearchProvider.youtube:
-        item = PlayerQueueItem.fromYoutubeTrack(track);
-      case SearchProvider.catalog:
-        item = PlayerQueueItem.fromCatalogTrack(track, context: 'catalog');
-      case SearchProvider.subsonic:
-        item = PlayerQueueItem.fromSubsonicTrack(
-          track,
-          baseUrl: _subsonicBase.text.trim(),
-          username: _subsonicUser.text.trim(),
-          password: _subsonicPassword.text,
-        );
+    if (hit.isSubsonic) {
+      item = PlayerQueueItem.fromSubsonicTrack(
+        track,
+        baseUrl: _subsonicBase,
+        username: _subsonicUser,
+        password: _subsonicPassword,
+      );
+    } else if (track.localPath != null && track.localPath!.isNotEmpty) {
+      item = PlayerQueueItem.fromLocalTrack(track, context: 'search');
+    } else {
+      item = PlayerQueueItem.fromCatalogTrack(track, context: 'search');
     }
     try {
       await player.playItem(item);
@@ -187,16 +215,49 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       }
     } catch (error) {
       if (!mounted) return;
-      final messenger = ScaffoldMessenger.maybeOf(context);
-      messenger?.showSnackBar(
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
         SnackBar(content: Text('Не удалось воспроизвести: $error')),
       );
     }
   }
 
+  static String _sourceLabel(rust.CanonicalTrack track) {
+    for (final raw in track.sourceHints.keys) {
+      final key = raw.toLowerCase();
+      if (key == 'youtube' || key == 'ytm' || key.contains('youtube')) {
+        return 'YouTube Music';
+      }
+      if (key.contains('deezer')) return 'Deezer';
+      if (key.contains('itunes')) return 'iTunes';
+      if (key.contains('musicbrainz')) return 'MusicBrainz';
+      if (key.contains('soundcloud')) return 'SoundCloud';
+      if (key.contains('bandcamp')) return 'Bandcamp';
+    }
+    if (track.localPath != null && track.localPath!.isNotEmpty) {
+      return 'Локально';
+    }
+    return 'Каталог';
+  }
+
+  Widget _suggestionsWrap({String keyPrefix = 'search-suggestion'}) {
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      alignment: WrapAlignment.center,
+      children: [
+        for (final suggestion in _suggestions)
+          ActionChip(
+            key: ValueKey('$keyPrefix-$suggestion'),
+            avatar: const Icon(Icons.search_rounded, size: 16),
+            label: Text(suggestion),
+            onPressed: _loading ? null : () => _runSuggestion(suggestion),
+          ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final vpn = ref.watch(vpnControllerProvider);
     ref.listen<String?>(pendingSearchQueryProvider, (previous, next) {
       if (next == null || next.trim().isEmpty) return;
       _controller.text = next.trim();
@@ -205,225 +266,345 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         if (mounted) _search();
       });
     });
+    final player = ref.watch(playerControllerProvider);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final hasQuery = _searchedFor != null;
+    final fieldFill = isDark
+        ? const Color(0xFF0D121C)
+        : scheme.surfaceContainerLow;
+    final fieldBorder = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : scheme.outlineVariant.withValues(alpha: 0.35);
+    final skeletonColor = isDark
+        ? Colors.white.withValues(alpha: 0.04)
+        : scheme.onSurface.withValues(alpha: 0.04);
+
     return CustomScrollView(
       key: const PageStorageKey('search-scroll'),
       slivers: [
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+          padding: const EdgeInsets.fromLTRB(24, 20, 20, 8),
           sliver: SliverToBoxAdapter(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    for (final entry in const [
-                      (
-                        SearchProvider.youtube,
-                        'YouTube Music',
-                        'search-provider-youtube',
-                      ),
-                      (
-                        SearchProvider.catalog,
-                        'Мета-каталог + Smart Replace',
-                        'search-provider-catalog',
-                      ),
-                      (
-                        SearchProvider.subsonic,
-                        'OpenSubsonic',
-                        'search-provider-subsonic',
-                      ),
-                    ])
-                      ChoiceChip(
-                        key: ValueKey(entry.$3),
-                        label: Text(entry.$2),
-                        selected: _provider == entry.$1,
-                        onSelected: (_) => setState(() {
-                          _provider = entry.$1;
-                          _error = null;
-                          _results = const [];
-                          _providersOk = const [];
-                          _providerErrors = const [];
-                        }),
-                      ),
-                  ],
-                ),
-                if (_provider == SearchProvider.subsonic) ...[
-                  const SizedBox(height: 8),
-                  TextField(
-                    key: const ValueKey('search-subsonic-base'),
-                    controller: _subsonicBase,
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      labelText: 'URL сервера (https://music.example.org)',
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          key: const ValueKey('search-subsonic-user'),
-                          controller: _subsonicUser,
-                          decoration: const InputDecoration(
-                            isDense: true,
-                            labelText: 'Логин',
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: TextField(
-                          key: const ValueKey('search-subsonic-pass'),
-                          controller: _subsonicPassword,
-                          obscureText: true,
-                          decoration: const InputDecoration(
-                            isDense: true,
-                            labelText: 'Пароль',
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-                const SizedBox(height: 8),
-                TextField(
-                  key: const ValueKey('search-field'),
-                  controller: _controller,
-                  textInputAction: TextInputAction.search,
-                  onSubmitted: (_) => _search(),
-                  decoration: InputDecoration(
-                    hintText: 'Исполнитель, трек или альбом',
-                    prefixIcon: const Icon(Icons.search_rounded),
-                    suffixIcon: IconButton(
-                      key: const ValueKey('search-submit'),
-                      tooltip: 'Найти',
-                      onPressed: _loading ? null : _search,
-                      icon: _loading
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.arrow_forward_rounded),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 8),
                 Text(
-                  _provider == SearchProvider.youtube
-                      ? 'Каталог: YouTube Music InnerTube (WEB_REMIX), без аккаунта и подписки. '
-                            '${vpn.isRunning ? 'Запрос идёт через встроенный SOCKS5-прокси 127.0.0.1:${vpn.status.proxyPort}.' : 'VPN выключен — запрос идёт напрямую; для зарубежных источников включите VPN в шапке.'}'
-                      : _provider == SearchProvider.catalog
-                      ? 'Единый мета-каталог (Deezer, iTunes, MusicBrainz, SoundCloud, Bandcamp, Lossless-реле и YTM) с каскадным разрешением и Smart Replace при недоступности источника.'
-                      : 'OpenSubsonic/Navidrome: логин и пароль хранятся только в защищённом хранилище ОС.',
+                  'Поиск',
                   style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.55),
-                    fontSize: 12,
-                    height: 1.35,
+                    fontSize: 28,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: -0.5,
+                    height: 1.15,
+                    color: scheme.onSurface,
                   ),
                 ),
-                if (_providersOk.isNotEmpty || _providerErrors.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    [
-                      if (_providersOk.isNotEmpty)
-                        'Ответили: ${_providersOk.join(', ')}',
-                      if (_providerErrors.isNotEmpty)
-                        'Ошибки: ${_providerErrors.join('; ')}',
-                    ].join(' · '),
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.5),
-                      fontSize: 11,
+                const SizedBox(height: 4),
+                Text(
+                  'Треки, исполнители и альбомы из всех источников',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Container(
+                  height: 56,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: fieldFill,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: fieldBorder),
+                  ),
+                  child: TextField(
+                    key: const ValueKey('search-field'),
+                    controller: _controller,
+                    textInputAction: TextInputAction.search,
+                    onSubmitted: (_) => _search(),
+                    style: TextStyle(fontSize: 15, color: scheme.onSurface),
+                    decoration: InputDecoration(
+                      hintText: 'Трек, исполнитель или альбом',
+                      hintStyle: TextStyle(
+                        color: scheme.onSurfaceVariant,
+                        fontSize: 14.5,
+                      ),
+                      prefixIcon: Icon(
+                        Icons.search_rounded,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      suffixIcon: IconButton(
+                        key: const ValueKey('search-submit'),
+                        tooltip: 'Найти',
+                        onPressed: _loading ? null : _search,
+                        icon: _loading
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : Icon(
+                                Icons.arrow_forward_rounded,
+                                color: scheme.primary,
+                              ),
+                      ),
+                      filled: false,
+                      isDense: true,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 16),
                     ),
                   ),
-                ],
+                ),
               ],
             ),
           ),
         ),
-        if (_error != null)
+        if (_notice != null)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            padding: const EdgeInsets.fromLTRB(24, 0, 24, 6),
             sliver: SliverToBoxAdapter(
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: Colors.redAccent.withValues(alpha: 0.12),
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(
-                    color: Colors.redAccent.withValues(alpha: 0.35),
-                  ),
+              child: Text(
+                _notice!,
+                key: const ValueKey('search-notice'),
+                style: TextStyle(
+                  color: scheme.onSurfaceVariant,
+                  fontSize: 12,
+                  height: 1.3,
                 ),
-                child: Text(_error!, style: const TextStyle(fontSize: 13)),
               ),
             ),
           ),
         if (_loading)
-          const SliverPadding(
-            padding: EdgeInsets.all(28),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
             sliver: SliverToBoxAdapter(
-              child: Center(child: CircularProgressIndicator()),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (var i = 0; i < 4; i++)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Container(
+                        height: 72,
+                        decoration: BoxDecoration(
+                          color: skeletonColor,
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 4),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    child: Text(
+                      'Ищем по каталогам…',
+                      style: TextStyle(
+                        color: scheme.onSurfaceVariant,
+                        fontSize: 12.5,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-        if (!_loading && _results.isNotEmpty)
+        if (!_loading && _error != null)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+            sliver: SliverToBoxAdapter(
+              child: Container(
+                key: const ValueKey('search-error'),
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: scheme.errorContainer.withValues(alpha: 0.55),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: scheme.error.withValues(alpha: 0.35),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(
+                          Icons.wifi_off_rounded,
+                          color: scheme.error,
+                          size: 22,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Text(
+                            _error!,
+                            style: TextStyle(
+                              fontSize: 13,
+                              height: 1.35,
+                              color: scheme.onErrorContainer,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton.tonalIcon(
+                      key: const ValueKey('search-retry'),
+                      onPressed: _search,
+                      icon: const Icon(Icons.refresh_rounded, size: 18),
+                      label: const Text('Повторить'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        if (!_loading && _results.isNotEmpty) ...[
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(24, 8, 24, 6),
+            sliver: SliverToBoxAdapter(
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Результаты',
+                      style: TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.2,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '${_results.length} треков',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
             sliver: SliverList.builder(
               itemCount: _results.length,
               itemBuilder: (context, index) {
-                final track = _results[index];
+                final hit = _results[index];
+                final track = hit.track;
                 final subtitle = [
                   if (track.artists.isNotEmpty)
                     track.artists.join(', ')
                   else
                     'Неизвестный исполнитель',
-                  if (track.album != null) track.album!,
+                  if (track.album != null && track.album!.isNotEmpty)
+                    track.album!,
                 ].join(' · ');
-                final providerBadge = switch (_provider) {
-                  SearchProvider.youtube => 'YTM',
-                  SearchProvider.catalog => 'Meta · Smart Replace',
-                  SearchProvider.subsonic => 'OpenSubsonic',
-                };
+                final source = hit.isSubsonic
+                    ? 'OpenSubsonic'
+                    : _sourceLabel(track);
                 return MediaTile(
                   key: ValueKey('search-result-${track.id}'),
+                  coverUrl: track.coverUrl,
                   title: track.title,
                   subtitle: subtitle,
                   badges: [
-                    providerBadge,
-                    if (track.sourceHints.isNotEmpty)
-                      track.sourceHints.keys.take(2).join(', '),
+                    source,
                     if (track.isExplicit) 'Explicit',
-                    if (track.hasCleanVersion) 'Clean',
-                    if (track.sourceHints['youtube'] != null &&
-                        _provider == SearchProvider.youtube)
-                      track.sourceHints['youtube']!,
+                    if (!hit.isSubsonic && track.hasCleanVersion) 'Clean',
                   ],
                   trailingText: track.durationMs > BigInt.zero
                       ? formatDuration(
                           Duration(milliseconds: track.durationMs.toInt()),
                         )
                       : null,
-                  onTap: () => _play(track),
+                  highlighted: player.current?.track?.id == track.id,
+                  onTap: () => _play(hit),
                 );
               },
             ),
           ),
-        if (!_loading && _results.isEmpty && _error == null)
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 24, 16, 24),
-            sliver: SliverToBoxAdapter(
-              child: Text(
-                _searchedFor == null
-                    ? 'Введите запрос и нажмите Enter. Результаты можно сразу воспроизводить: аудиопоток разрешается в Rust-ядре через InnerTube, а media_kit играет его без браузера.'
-                    : 'Введите новый запрос.',
-                style: TextStyle(
-                  color: Colors.white.withValues(alpha: 0.55),
-                  height: 1.4,
+        ],
+        if (!_loading && _error == null && _results.isEmpty)
+          SliverLayoutBuilder(
+            builder: (context, constraints) {
+              final remaining =
+                  (constraints.viewportMainAxisExtent -
+                          constraints.precedingScrollExtent)
+                      .clamp(0.0, double.infinity);
+              return SliverToBoxAdapter(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: remaining),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 520),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Container(
+                              width: 88,
+                              height: 88,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [
+                                    scheme.primary.withValues(alpha: 0.85),
+                                    scheme.secondary.withValues(alpha: 0.50),
+                                  ],
+                                ),
+                              ),
+                              child: const Icon(
+                                Icons.search_rounded,
+                                size: 40,
+                                color: Colors.white,
+                              ),
+                            ),
+                            const SizedBox(height: 18),
+                            Text(
+                              hasQuery
+                                  ? 'По запросу «$_searchedFor» ничего не найдено'
+                                  : 'Найдите любую музыку',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: -0.3,
+                                color: scheme.onSurface,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 360),
+                              child: Text(
+                                hasQuery
+                                    ? 'Попробуйте изменить запрос или выберите один из вариантов.'
+                                    : 'Треки, исполнители и альбомы из каталога, YouTube Music и ваших источников — в одной выдаче.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: scheme.onSurfaceVariant,
+                                  fontSize: 13,
+                                  height: 1.4,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 18),
+                            _suggestionsWrap(),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
       ],
     );

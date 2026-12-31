@@ -10,6 +10,7 @@ pub mod cue;
 pub mod local_fs;
 pub mod playlist_import;
 pub mod podcasts;
+pub mod preview;
 pub mod relay;
 pub mod soundcloud;
 pub mod sponsorblock;
@@ -24,6 +25,7 @@ pub use playlist_import::{
     parse_import_input, DeepLink,
 };
 pub use podcasts::{export_opml, parse_opml, parse_podcast_feed, PodcastClient};
+pub use preview::PreviewSource;
 pub use relay::{parse_relay_endpoints, LosslessRelaySource, RelayEndpoint};
 pub use soundcloud::SoundCloudSource;
 pub use sponsorblock::SponsorBlockClient;
@@ -44,6 +46,16 @@ pub fn is_parasite_title(original_title: &str, candidate_title: &str) -> bool {
         "reverb",
         "sped up",
         "nightcore",
+        "parody",
+        "lullaby",
+        "lullabies",
+        "originally performed",
+        "in the style of",
+        "made famous",
+        "8-bit",
+        "chiptune",
+        "music box",
+        "piano version",
     ]
     .iter()
     .any(|marker| {

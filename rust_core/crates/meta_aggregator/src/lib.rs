@@ -68,18 +68,55 @@ impl MetaAggregator {
             };
         }
         let limit = limit.clamp(1, 100);
-        let deezer = self.search_deezer(query, limit);
-        let itunes = self.search_itunes(query, limit);
-        let musicbrainz = self.search_musicbrainz(query, limit);
+        // Every provider gets its own hard budget so one blocked/slow service (MusicBrainz and
+        // YouTube are often unreachable directly in RF) cannot stall the unified search.
+        let deezer = async {
+            match tokio::time::timeout(
+                std::time::Duration::from_secs(4),
+                self.search_deezer(query, limit),
+            )
+            .await
+            {
+                Ok(result) => result,
+                Err(_) => Err("timeout 4s".to_string()),
+            }
+        };
+        let itunes = async {
+            match tokio::time::timeout(
+                std::time::Duration::from_secs(4),
+                self.search_itunes(query, limit),
+            )
+            .await
+            {
+                Ok(result) => result,
+                Err(_) => Err("timeout 4s".to_string()),
+            }
+        };
+        let musicbrainz = async {
+            match tokio::time::timeout(
+                std::time::Duration::from_millis(2200),
+                self.search_musicbrainz(query, limit),
+            )
+            .await
+            {
+                Ok(result) => result,
+                Err(_) => Err("timeout 2.2s".to_string()),
+            }
+        };
         let ytm = async {
             if !self.ytm_enabled {
                 return Err("disabled".to_string());
             }
             let source = YtmSource::with_base_url(self.client.clone(), self.ytm_base.clone());
-            source
-                .search_tracks(query, limit as usize)
-                .await
-                .map_err(|e| e.to_string())
+            match tokio::time::timeout(
+                std::time::Duration::from_millis(3500),
+                source.search_tracks(query, limit as usize),
+            )
+            .await
+            {
+                Ok(result) => result.map_err(|e| e.to_string()),
+                Err(_) => Err("timeout 3.5s".to_string()),
+            }
         };
         let (deezer, itunes, musicbrainz, ytm) = tokio::join!(deezer, itunes, musicbrainz, ytm);
 

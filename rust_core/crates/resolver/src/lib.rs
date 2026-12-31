@@ -25,6 +25,16 @@ pub struct ResolvedStream {
     pub attempts: Vec<String>,
 }
 
+/// Boxed future used by [`StreamValidator`].
+pub type BoxFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
+
+/// Optional async check that a resolved stream URL actually serves bytes. Guarding against
+/// 403/expired signed URLs inside the cascade lets it fall through to the next provider
+/// (e.g. previews) instead of handing a dead URL to the player.
+pub trait StreamValidator: Send + Sync {
+    fn validate<'a>(&'a self, stream: &'a AudioStreamResult) -> BoxFuture<'a, bool>;
+}
+
 /// Executes the 6-level audio cascade for one canonical track.
 ///
 /// Level 1 is the local file/cache and is handled here. Further levels are the ordered
@@ -50,7 +60,19 @@ impl CascadeResolver {
         track: &CanonicalTrack,
         quality: &QualityProfile,
     ) -> Result<ResolvedStream, ResolveError> {
-        match self.resolve(track, quality).await {
+        self.resolve_with_smart_replace_validated(track, quality, None)
+            .await
+    }
+
+    /// Same as [`Self::resolve_with_smart_replace`] but verifies each candidate stream with
+    /// `validator` before accepting it; a rejected stream falls through to the next source.
+    pub async fn resolve_with_smart_replace_validated(
+        &self,
+        track: &CanonicalTrack,
+        quality: &QualityProfile,
+        validator: Option<&dyn StreamValidator>,
+    ) -> Result<ResolvedStream, ResolveError> {
+        match self.resolve_validated(track, quality, validator).await {
             Ok(result) => Ok(result),
             Err(first_err) => {
                 let attempts = match &first_err {
@@ -112,6 +134,16 @@ impl CascadeResolver {
                         }
                         match source.resolve_stream(candidate, quality).await {
                             Ok(stream) => {
+                                if let Some(check) = validator {
+                                    if !check.validate(&stream).await {
+                                        try_attempts.push(format!(
+                                            "smart-replace {} via {}: stream rejected by HTTP check",
+                                            candidate.title,
+                                            source.source_id()
+                                        ));
+                                        continue;
+                                    }
+                                }
                                 try_attempts.push(format!(
                                     "smart-replace: {} via {} (score {score})",
                                     candidate.title,
@@ -149,6 +181,17 @@ impl CascadeResolver {
         track: &CanonicalTrack,
         quality: &QualityProfile,
     ) -> Result<ResolvedStream, ResolveError> {
+        self.resolve_validated(track, quality, None).await
+    }
+
+    /// Resolves `track` starting from the local file, then each provider in order, optionally
+    /// validating each stream URL before accepting it.
+    pub async fn resolve_validated(
+        &self,
+        track: &CanonicalTrack,
+        quality: &QualityProfile,
+        validator: Option<&dyn StreamValidator>,
+    ) -> Result<ResolvedStream, ResolveError> {
         let mut attempts = Vec::new();
         if let Some(local) = resolve_local(track) {
             attempts.push("local: hit".to_string());
@@ -163,6 +206,15 @@ impl CascadeResolver {
         for source in &self.sources {
             match source.resolve_stream(track, quality).await {
                 Ok(stream) => {
+                    if let Some(check) = validator {
+                        if !check.validate(&stream).await {
+                            attempts.push(format!(
+                                "{}: stream rejected by HTTP check",
+                                source.source_id()
+                            ));
+                            continue;
+                        }
+                    }
                     attempts.push(format!("{}: ok", source.source_id()));
                     return Ok(ResolvedStream { stream, attempts });
                 }
@@ -193,6 +245,10 @@ fn is_egress_blocked(line: &str) -> bool {
         || lower.contains("proxy is required")
         || lower.contains("proxy_unavailable")
         || lower.contains("client challenge")
+        || lower.contains("innertube недоступен")
+        || lower.contains("недоступен напрямую")
+        || lower.contains("error sending request")
+        || lower.contains("timed out")
 }
 
 /// Level 1: a local file that exists on disk and is marked as cached/downloaded.

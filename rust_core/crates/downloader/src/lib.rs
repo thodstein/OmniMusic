@@ -124,7 +124,7 @@ impl Downloader {
     ) -> Result<u64, String> {
         let mut response = self
             .network
-            .get_with_headers(url, headers)
+            .get_stream_with_headers(url, headers)
             .await
             .map_err(|e| e.to_string())?;
         let mut file = tokio::fs::File::create(path)

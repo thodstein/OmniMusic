@@ -246,6 +246,9 @@ impl NativeCore {
     ) -> Result<NativeVpnStatus, BridgeError> {
         let mode = parse_mode(&mode)?;
         let engine = ensure_engine(None)?;
+        // A VPN node changes the egress IP: retry sources that were cooling down after a block.
+        sources::ytm::reset_ytm_egress_cooldown();
+        sources::soundcloud::reset_soundcloud_egress_cooldown();
         let status = block_on(engine.start(mode, port, node_payload.as_deref()))
             .map_err(|e| bridge_err(e.to_string()))?;
         Ok(map_vpn_status(&status))
@@ -305,8 +308,20 @@ impl NativeCore {
         let cfg = endpoints();
         let aggregator = meta_aggregator::MetaAggregator::new(client, cfg);
         let result = block_on(aggregator.search(&query, limit));
+        let trimmed = query.trim();
+        let needle = trimmed.to_lowercase();
+        let mut tracks: Vec<_> = result
+            .tracks
+            .into_iter()
+            .filter(|t| !sources::is_parasite_title(trimmed, &t.title))
+            .collect();
+        tracks.sort_by_key(|t| {
+            let title_match = t.title.to_lowercase().contains(&needle);
+            let artist_match = t.artists.iter().any(|a| a.to_lowercase().contains(&needle));
+            (!artist_match, !title_match)
+        });
         Ok(NativeCatalogResult {
-            tracks: result.tracks.into_iter().map(map_track).collect(),
+            tracks: tracks.into_iter().map(map_track).collect(),
             providers_ok: result.providers_ok,
             provider_errors: result.provider_errors,
         })
@@ -351,11 +366,21 @@ impl NativeCore {
             vec!["music_offtopic".into(), "intro".into(), "outro".into()],
         )));
         cascade_sources.push(Arc::new(SoundCloudSource::new(client.clone())));
+        let deezer = base_for("deezer", "https://api.deezer.com");
+        let itunes = base_for("itunes", "https://itunes.apple.com");
+        cascade_sources.push(Arc::new(sources::PreviewSource::new(
+            client.clone(),
+            deezer,
+            itunes,
+        )));
         let bc = cfg
             .audio
             .pointer("/ru_sources/bandcamp/base_url")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("https://bandcamp.com");
+        let validator = HttpStreamValidator {
+            client: client.clone(),
+        };
         cascade_sources.push(Arc::new(sources::BandcampSource::new(client, bc)));
         let cascade = CascadeResolver::new(cascade_sources);
         let mut track = CanonicalTrack::new(title, artists);
@@ -383,8 +408,12 @@ impl NativeCore {
         if let Some(hit) = core_models::stream_cache::get(&cache_key) {
             return Ok(map_stream(hit));
         }
-        let resolved = block_on(cascade.resolve_with_smart_replace(&track, &quality))
-            .map_err(|e| bridge_err(e.to_string()))?;
+        let resolved = block_on(cascade.resolve_with_smart_replace_validated(
+            &track,
+            &quality,
+            Some(&validator),
+        ))
+        .map_err(|e| bridge_err(e.to_string()))?;
         core_models::stream_cache::put(cache_key, &resolved.stream);
         Ok(map_stream(resolved.stream))
     }
@@ -1787,6 +1816,13 @@ fn build_cascade(
         }
     }
     cascade_sources.push(Arc::new(SoundCloudSource::new(client.clone())));
+    let deezer = base_for("deezer", "https://api.deezer.com");
+    let itunes = base_for("itunes", "https://itunes.apple.com");
+    cascade_sources.push(Arc::new(sources::PreviewSource::new(
+        client.clone(),
+        deezer,
+        itunes,
+    )));
     let bc = cfg
         .audio
         .pointer("/ru_sources/bandcamp/base_url")
@@ -1794,6 +1830,37 @@ fn build_cascade(
         .unwrap_or("https://bandcamp.com");
     cascade_sources.push(Arc::new(sources::BandcampSource::new(client, bc)));
     CascadeResolver::new(cascade_sources)
+}
+
+/// Verifies that a resolved remote stream URL answers an HTTP Range request before the cascade
+/// accepts it (a 403/410 URL falls through to the next provider).
+struct HttpStreamValidator {
+    client: NetworkClient,
+}
+
+impl resolver::StreamValidator for HttpStreamValidator {
+    fn validate<'a>(&'a self, stream: &'a AudioStreamResult) -> resolver::BoxFuture<'a, bool> {
+        Box::pin(async move {
+            let url = stream.url_or_path.as_str();
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return true;
+            }
+            let Ok((client, _)) = self.client.streaming_client_for_url(url) else {
+                return false;
+            };
+            let mut request = client
+                .get(url)
+                .header("Range", "bytes=0-1")
+                .timeout(std::time::Duration::from_secs(6));
+            for (name, value) in &stream.headers {
+                request = request.header(name.as_str(), value.as_str());
+            }
+            match request.send().await {
+                Ok(response) => response.status().is_success(),
+                Err(_) => false,
+            }
+        })
+    }
 }
 
 fn recording_engines(

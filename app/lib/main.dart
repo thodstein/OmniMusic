@@ -15,11 +15,12 @@ import 'core/crash_guard.dart';
 import 'core/database/app_database.dart';
 import 'core/providers.dart';
 import 'core/theme.dart';
+import 'features/backup/backup_controller.dart';
 import 'src/rust/frb_generated.dart';
 
 Future<void> main(List<String> args) async {
-  WidgetsFlutterBinding.ensureInitialized();
   await runZonedGuarded(() async {
+    WidgetsFlutterBinding.ensureInitialized();
     try {
       await _bootstrap(args);
     } catch (error, stack) {
@@ -33,6 +34,7 @@ Future<void> _bootstrap(List<String> args) async {
   final supportDir = await getApplicationSupportDirectory();
   final crashDir = Directory(p.join(supportDir.path, 'crashes'));
   await CrashGuard.install(crashDir.path);
+  debugPrint('OmniMusic: support dir ${supportDir.path}');
 
   await RustLib.init();
   final bridge = NativeCoreBridge();
@@ -42,7 +44,19 @@ Future<void> _bootstrap(List<String> args) async {
     debugPrint('OmniMusic: Rust crash guard init failed: $error');
   }
 
+  try {
+    final restoredBackup = await applyPendingRestore(supportDir);
+    if (restoredBackup != null) {
+      debugPrint(
+        'OmniMusic: pending backup applied, previous DB moved to $restoredBackup',
+      );
+    }
+  } catch (error) {
+    debugPrint('OmniMusic: pending backup restore failed: $error');
+  }
+
   final migrations = await loadBundledMigrations();
+  debugPrint('OmniMusic: migrations loaded (${migrations.length})');
   final (database, report) = await AppDatabase.open(
     p.join(supportDir.path, 'omnimusic.sqlite'),
     migrations,
@@ -56,6 +70,7 @@ Future<void> _bootstrap(List<String> args) async {
   MediaKit.ensureInitialized();
   final engine = MediaKitAudioEngine();
   await engine.initialize();
+  debugPrint('OmniMusic: audio engine initialized');
 
   runApp(
     ProviderScope(

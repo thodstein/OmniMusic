@@ -87,6 +87,10 @@
   },
   "audio": {
     "lossless_relays": [],
+    "preview_fallback": {
+      "enabled": true,
+      "note": "Keyless 30-second preview streams from Deezer/iTunes keep playback working when YouTube Music and SoundCloud are unreachable without a VPN node."
+    },
     "yt_video_fallback": {
       "enabled": true,
       "sponsorblock_categories": ["music_offtopic", "intro", "outro"]

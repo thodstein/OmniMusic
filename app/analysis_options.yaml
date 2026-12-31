@@ -6,6 +6,7 @@ analyzer:
     - android/**
     - windows/**
     - rust_builder/**
+    - packages/smtc_windows/**
     - lib/src/rust/**
     - "**/*.g.dart"
   errors:

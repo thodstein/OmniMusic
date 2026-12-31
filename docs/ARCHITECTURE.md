@@ -601,3 +601,31 @@ audio_visualizer,hud_page,car_mode_page}.dart`, `features/clips/*`, `features/to
 - **Playback-smoke:** `cargo xtask playback-smoke` запускает `core_api` example
   `playback_probe`: YTM search→resolve→первые байты, каталог→каскад→первые байты, радио→первые
   байты; опционально через `--socks-port` (проверка sidecar).
+
+## 0.5.0 — плеер без VPN, единый поиск, волна 2.0, редизайн
+
+- **Каскад с превью-резервом:** `sources::PreviewSource` (Deezer `/track|search`, iTunes
+  `/lookup|search`, без ключей) идёт после SoundCloud перед Bandcamp и возвращает 30-сек
+  `AudioStreamResult` (`source_id = "preview"`, MP3/AAC, `expires_at_ms` из `hdnea exp`);
+  каскад: локальный файл → релеи → YTM → video fallback → SoundCloud → preview → Bandcamp.
+- **YTM fast-fail:** `INNERTUBE_TIMEOUT=4s`, `EGRESS_COOLDOWN_MS=180s` (AtomicU64, сброс при
+  `vpn_start`), глобальный visitor-кэш; `resolve_video` раунд 0 — tokenless-клиенты без
+  visitor-страницы, раунд 1 — только при bot-check с новым visitor; `search_tracks` — сначала
+  без visitor, повтор с visitor при пустом ответе. SoundCloud получил такой же cooldown.
+- **Мета-каталог:** `tokio::time::timeout` на провайдера (Deezer/iTunes 4 с, MusicBrainz 2.2 с,
+  YTM 3.5 с); `catalog_search` фильтрует паразитов (`is_parasite_title` расширен) и сортирует
+  по совпадению запроса (core_api и uniffi_bridge).
+- **Потоки:** `NetworkClient::streaming_client_for_url` (без общего таймаута, только connect)
+  - `get_stream_with_headers` для радио-записи, `downloader::stream_to_file` и
+    `PodcastClient::download_episode`.
+- **Flutter:** `PlayerState.resolvedSourceId`; `WaveController.startWave()/generate()`
+  (параллельный онлайн-подбор, сохранение настроек в `app.settings`);
+  `widgets/omni_artwork.dart`, `cover_card.dart` (`CoverCard`,`ShelfHeader`),
+  `ambient_background.dart`, `now_playing_panel.dart`; новый shell: desktop-сайдбар + топбар +
+  панель «Сейчас играет» (≥1380) + док (≥1180) / мобильный `NavigationBar` + мини-плеер;
+  новые экраны Home/Player/Radio/Search/Wave/Library; тема M3 Expressive (базовый TextTheme
+  `.white` для тёмной темы).
+- **Донорские функции:** `features/backup/backup_controller.dart` (JSON-конверт SQLite+WAL+настройки,
+  опц. `backupEncrypt`/`backupDecrypt`, `pending-restore/` + `applyPendingRestore` в `main.dart`),
+  `lyrics_panel.dart` 2.0 (двуязычный вид, автоскролл, tap-to-seek, фуллскрин, перевод),
+  локальный патч `app/packages/smtc_windows` (codegen-версия FRB 2.13.0).

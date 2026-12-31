@@ -199,6 +199,7 @@ class PlayerState {
     this.lyricsLoading = false,
     this.lyricsError,
     this.lyricsVisible = false,
+    this.resolvedSourceId,
   });
 
   final List<PlayerQueueItem> queue;
@@ -207,6 +208,11 @@ class PlayerState {
   final double volume;
   final bool loading;
   final String? error;
+
+  /// Source that actually produced the current stream (e.g. `youtube`, `preview`,
+  /// `soundcloud`, `local`). Lets the UI show a «Превью 30 с» badge when the full track was
+  /// unavailable.
+  final String? resolvedSourceId;
   final int? sleepEndsAtMs;
   final bool sleepAfterTrack;
   final int sleepExtends;
@@ -244,6 +250,8 @@ class PlayerState {
     String? lyricsError,
     bool clearLyricsError = false,
     bool? lyricsVisible,
+    String? resolvedSourceId,
+    bool clearResolvedSource = false,
   }) {
     return PlayerState(
       queue: queue ?? this.queue,
@@ -266,6 +274,9 @@ class PlayerState {
           ? null
           : (clearLyricsError ? null : (lyricsError ?? this.lyricsError)),
       lyricsVisible: lyricsVisible ?? this.lyricsVisible,
+      resolvedSourceId: clearResolvedSource
+          ? null
+          : (resolvedSourceId ?? this.resolvedSourceId),
     );
   }
 }
@@ -534,7 +545,10 @@ class PlayerController extends Notifier<PlayerState> {
           proxyUrl: proxyUrl,
         );
       }
-      state = state.copyWith(loading: false);
+      state = state.copyWith(
+        loading: false,
+        resolvedSourceId: request.sourceId,
+      );
       _resumeAfterInterruption = false;
       await _engine.play(request);
       if (generation != _playGeneration) return;
@@ -1330,6 +1344,7 @@ class PlayerController extends Notifier<PlayerState> {
       clearError: true,
       clearLyrics: true,
       lyricsVisible: false,
+      clearResolvedSource: true,
     );
   }
 

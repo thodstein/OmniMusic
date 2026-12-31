@@ -9,6 +9,22 @@ import 'package:smtc_windows/smtc_windows.dart';
 
 import '../src/rust/api.dart' as rust;
 
+final RegExp _playbackUrlPattern = RegExp(
+  r'''https?://[^\s\)\]"'<>]+''',
+  caseSensitive: false,
+);
+
+/// Redacts signed stream URLs from engine errors before they reach the UI/logs: googlevideo links
+/// carry the client IP and signature query parameters and must not be persisted or shown.
+String sanitizePlaybackError(String message) {
+  return message.replaceAllMapped(_playbackUrlPattern, (match) {
+    final raw = match.group(0) ?? '';
+    final uri = Uri.tryParse(raw);
+    if (uri == null || uri.host.isEmpty) return '<url>';
+    return '${uri.scheme}://${uri.host}/…';
+  });
+}
+
 /// Immutable playback state surfaced to the UI layer.
 class AudioSnapshot {
   const AudioSnapshot({
@@ -295,7 +311,7 @@ class MediaKitAudioEngine implements AudioEngine {
         );
       }),
       _player.stream.error.listen((error) {
-        final message = error.trim();
+        final message = sanitizePlaybackError(error).trim();
         if (message.isNotEmpty) {
           _errorDuringOpen = message;
           _emit(
@@ -598,13 +614,10 @@ class MediaKitAudioEngine implements AudioEngine {
       }
     } catch (error) {
       if (generation != _playGeneration) return;
-      _errorDuringOpen = error.toString();
+      final safeError = sanitizePlaybackError(error.toString());
+      _errorDuringOpen = safeError;
       _emit(
-        _snapshot.copyWith(
-          error: error.toString(),
-          playing: false,
-          buffering: false,
-        ),
+        _snapshot.copyWith(error: safeError, playing: false, buffering: false),
       );
     }
   }

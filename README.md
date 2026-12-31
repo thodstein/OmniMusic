@@ -4,14 +4,14 @@
 Одно Rust-ядро (`rust_core/`) и два клиента: основной Flutter-клиент (`app/`) и резервный нативный
 Android-клиент (`app_android_native/`, Kotlin + Compose + Media3 + UniFFI).
 
-> Статус: **0.4.0** — Спринты 0–7 реализованы и локально проверены, релиз 0.4.0 (Rust-ядро из 17
-> крейтов + `sync_server`, Flutter-клиент, нативный Android-клиент, SQLite v5, CI/CD-контуры,
-> рабочий плеер на Windows/Android, встроенные публичные ключи приложения). Подробности и
-> доказательства — в [docs/SPRINT_0_1_REPORT.md](docs/SPRINT_0_1_REPORT.md),
-> [docs/SPRINT_2_7_REPORT.md](docs/SPRINT_2_7_REPORT.md), [docs/VERIFICATION.md](docs/VERIFICATION.md),
-> [docs/MAX_PLAN.md](docs/MAX_PLAN.md) и [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md); честный
-> список внешних ограничений и остатка — в [docs/REMAINING_WORK_PLAN.md](docs/REMAINING_WORK_PLAN.md)
-> и [PROGRESS.md](PROGRESS.md).
+> Статус: **0.5.0** — Спринты 0–7 реализованы и локально проверены, релиз 0.5.0: плеер работает
+> в любой сети (полный трек через YTM/SoundCloud или 30-секундные превью Deezer/iTunes), единый
+> поиск по всем источникам, «Моя волна» с сохраняемыми настройками и онлайн-подбором,
+> премиальный адаптивный интерфейс (десктопный сайдбар + панель «Сейчас играет» + док-плеер,
+> мобильный мини-плеер, обложки везде), полный бэкап/восстановление и лирика 2.0. Подробности и
+> доказательства — в [docs/VERIFICATION.md](docs/VERIFICATION.md), [docs/MAX_PLAN.md](docs/MAX_PLAN.md),
+> [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) и [docs/PLAN_0_5.md](docs/PLAN_0_5.md) (дорожная
+> карта 0.6/0.7); честный список внешних ограничений — в [PROGRESS.md](PROGRESS.md).
 
 ## Быстрый старт
 

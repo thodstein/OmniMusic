@@ -334,3 +334,76 @@ build --manifest-path rust_core/Cargo.toml -p uniffi_bridge --release` — `Fini
   - APK проверен `apksigner verify --print-certs`: `CN=OmniMusic, OU=Personal, O=OmniMusic,
 L=Local, ST=Local, C=RU`, SHA-256 сертификата
     `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5` (тот же релизный ключ).
+
+## 11. Релиз 0.5.0 (плеер без VPN, единый поиск, волна 2.0, редизайн; 2026-12-31)
+
+### 11.1. Живая диагностика (до исправлений)
+
+- На рабочей машине (РФ, без VPN-узла) `https://music.youtube.com` — таймаут (12 с, HTTP 000),
+  `https://soundcloud.com` — таймаут (8 с), `https://musicbrainz.org` — таймаут (8 с);
+  `api.deezer.com`, `itunes.apple.com`, `cdnt-preview.dzcdn.net`, Radio Record — HTTP 200.
+- `cargo xtask playback-smoke` до исправлений: `YTM search->resolve->audio` FAIL (timeout),
+  `Catalog->cascade->audio` FAIL за **104,8 с** (перебор клиентов YTM + SoundCloud + каталога с
+  таймаутами 15 с и без рабочего резерва), только радио OK. В приложении: поиск YTM падал,
+  каталог не играл; «Моя волна» собирала «Popular Music» (мусорные одноимённые треки) и настройки
+  не сохранялись; в UI не было обложек, волна/плеер выглядели сырыми.
+- Дополнительно найдено: `radio recording`/`downloads`/`podcast download` использовали
+  `NetworkClient::get_with_headers` с общим таймаутом 15 с (обрыв длинных потоков);
+  `smtc_windows` не инициализировался из-за несовпадения codegen-версии FRB (2.11.1 vs 2.13.0);
+  базовый `TextTheme` тёмной темы был взят из `.black` (тёмный текст на тёмном фоне).
+
+### 11.2. Исправления и живая проверка
+
+- **Каскад:** добавлен `sources::preview::PreviewSource` (Deezer/iTunes 30-сек превью) после
+  SoundCloud; `ytm.rs`: таймаут 4 с, 3-минутный egress-cooldown (сброс при `vpn_start`),
+  tokenless-раунд без visitor-страницы, ретрай с visitor только при bot-check, заголовки
+  Origin/Referer к `googlevideo`; `soundcloud.rs`: cooldown; `meta_aggregator`: таймауты
+  провайдеров (Deezer/iTunes 4 с, MusicBrainz 2.2 с, YTM 3.5 с); `resolver`: `StreamValidator` —
+  каскад проверяет URL Range-запросом и при 403/410 переходит к следующему источнику
+  (`resolve_with_smart_replace_validated`, используется в `resolve_track`/`download_track`/UniFFI).
+- **Потоки:** `NetworkClient::streaming_client_for_url` + `get_stream_with_headers` (без общего
+  таймаута) подключены к записи радио, `downloader::stream_to_file`, `PodcastClient::download_episode`.
+- **Живой `cargo xtask playback-smoke --query "Daft Punk Around The World"` (2026-12-31):**
+  - `[OK] Catalog->cascade->audio (7535 ms) — Daft Punk - Around the World via youtube_video
+(Opus, 211kbps); HTTP 206 content-type=audio/webm bytes=65536 magic=webm/ebml`;
+  - предыдущий прогон в той же сети (когда YTM-URL отдавал 403): `via preview (Mp3, 128kbps);
+HTTP 206 content-type=audio/mpeg bytes=65536 magic=mp3/aac-adts` — валидатор каскада
+    отбрасывает мёртвые ссылки и переходит на превью;
+  - `[BLOCK] YTM direct (optional)` — прямой YTM URL в этой сети отдал 403/бот-чек (не ошибка,
+    при включённом VPN работает полный трек);
+  - `[OK] Radio stream->audio — Radio Record: HTTP 200 content-type=audio/aac bytes=24209
+magic=mp3/aac-adts`.
+- **E2E `app/integration_test/playback_live_test.dart` на Windows (реальные Rust + mpv + SQLite):**
+  - `E2E CATALOG PLAYBACK OK: source=preview ... playing position=2210ms duration=29988ms
+format=floatp rate=44100`;
+  - `E2E RADIO PLAYBACK OK: Radio Record playing position=2111ms duration=19272ms`;
+  - `E2E WAVE PLAN OK: tracks=33 candidates=33 reason=mood=Energetic, discovery=0.50 ...`;
+  - `E2E WAVE PLAYBACK OK: playing position=4811ms`;
+  - `E2E YTM DIRECT BLOCKED (expected without VPN): ...` — ожидаемо для РФ без узла.
+- **Визуальная приёмка на Windows (1400×900, скриншоты):** десктопный shell с сайдбаром,
+  панелью «Сейчас играет» и нижним доком; запуск «Слушать волну» с главной реально играет
+  треки с обложками (Daft Punk — «Face to Face» и др.), плеер с ambient-фоном из обложки и
+  вкладками, радио-сетка с логотипами/монограммами, библиотека/поиск/волна обновлены.
+  Скриншоты: home, playing, radio, wave, player (хранятся вне репозитория).
+
+### 11.3. Гейты (2026-12-31, до релиза)
+
+- **`cargo xtask check-all`:** **19/19 PASS** (`check-all: ALL PASSED`); Rust — **222 теста**
+  (42 бинарника): `sources` 55 (preview 4, YTM-тесты обновлены), `core_models` 10, `network` 10,
+  `vpn_engine` 20, `resolver` 6, `core_api` 8, `uniffi_bridge` 5, `trackers` 10, `meta_aggregator` 5,
+  `downloader` 8, `dsp` 8, `radio_engine` 9, `sync_engine` 6, `wave_engine` 8, `updater` 6,
+  `lyrics` 5, `chords_provider` 4, `sync_server` 22; clippy/fmt — чисто.
+- **Flutter:** `flutter analyze --no-pub` — `No issues found!`; `flutter test --no-pub` —
+  **82 теста PASS** (`desktop_shell_test` 2, `ui_redesign_test` 6, `backup_lyrics_test` 10,
+  `audio_engine_sanitize_test` — редакция подписанных URL в ошибках плеера, обновлённые
+  `followup_ui_test`/`widget_test`/`followup_test`).
+- **Native Android:** `cargo ndk -t arm64-v8a -P 26 -o app_android_native/app/src/main/jniLibs
+build --manifest-path rust_core/Cargo.toml -p uniffi_bridge --release` — успешно;
+  `gradlew.bat :app:testDebugUnitTest :app:assembleDebug --console=plain` — BUILD SUCCESSFUL,
+  JVM-тестов 38, 0 failures (см. ниже).
+- `cargo xtask db-migration-test` — 5 миграций/0 issues; `gms-audit` — OK; `health-smoke` (живой)
+  — все источники OK.
+- Новый app-икон (градиент violet→teal + белая волна) в Android mipmap (48…192 px) и
+  Windows `app_icon.ico` (16…256 px).
+- Патч `app/packages/smtc_windows`: codegen-версия FRB выровнена 2.11.1 → 2.13.0; лог запуска
+  больше не содержит `Windows SMTC unavailable`.

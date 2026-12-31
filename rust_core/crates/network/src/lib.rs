@@ -447,6 +447,7 @@ pub struct NetworkClient {
     proxied: Option<reqwest::Client>,
     router: SplitRouter,
     breaker: CircuitBreaker,
+    user_agent: String,
 }
 
 impl std::fmt::Debug for NetworkClient {
@@ -500,6 +501,7 @@ impl NetworkClient {
             proxied,
             router,
             breaker: CircuitBreaker::new(3, 60_000),
+            user_agent: user_agent.to_string(),
         })
     }
 
@@ -545,6 +547,67 @@ impl NetworkClient {
         } else {
             Ok((self.direct.clone(), decision))
         }
+    }
+
+    /// Builds a client for long-lived streaming downloads (radio recording, track/podcast
+    /// downloads). Unlike the JSON clients it has no total request timeout — only a connect
+    /// timeout — so a multi-minute audio stream is not aborted mid-body. It still honours the
+    /// same split routing / loopback proxy rules.
+    pub fn streaming_client_for_url(
+        &self,
+        url: &str,
+    ) -> Result<(reqwest::Client, RouteDecision), NetworkError> {
+        let decision = self.router.decide(url, self.mode);
+        let mut builder = reqwest::Client::builder()
+            .user_agent(&self.user_agent)
+            .connect_timeout(Duration::from_secs(10))
+            .pool_max_idle_per_host(4);
+        if decision.via_proxy {
+            let Some(port) = self.socks_port else {
+                return Err(NetworkError::ProxyUnavailable {
+                    host: decision.host,
+                    mode: self.mode,
+                });
+            };
+            let proxy = reqwest::Proxy::all(format!("socks5h://127.0.0.1:{port}"))
+                .map_err(|e| NetworkError::ClientBuild(e.to_string()))?;
+            builder = builder.proxy(proxy);
+        }
+        let client = builder
+            .build()
+            .map_err(|e| NetworkError::ClientBuild(e.to_string()))?;
+        Ok((client, decision))
+    }
+
+    /// Performs a streaming GET (no total body timeout) through the correct route.
+    pub async fn get_stream_with_headers(
+        &self,
+        url: &str,
+        headers: &HashMap<String, String>,
+    ) -> Result<reqwest::Response, NetworkError> {
+        let (client, decision) = self.streaming_client_for_url(url)?;
+        let host_for_log = redacted_url(url);
+        if !self.breaker.allow(&decision.host, now_ms()) {
+            return Err(NetworkError::CircuitOpen(decision.host));
+        }
+        let mut request = client.get(url);
+        for (key, value) in headers {
+            request = request.header(key, value);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|e| NetworkError::Request(format!("{host_for_log}: {}", e.without_url())))?;
+        let status = response.status();
+        if status.is_server_error() || status.as_u16() == 429 {
+            self.breaker.record_failure(&decision.host, now_ms());
+        } else {
+            self.breaker.record_success(&decision.host);
+        }
+        if !status.is_success() {
+            return Err(NetworkError::HttpStatus(status.as_u16(), host_for_log));
+        }
+        Ok(response)
     }
 
     /// Performs a GET request through the correct route.

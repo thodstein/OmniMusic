@@ -73,7 +73,7 @@ class VpnHeaderToggle extends ConsumerWidget {
                         : scheme.secondary.withValues(alpha: 0.2))
                   : (error
                         ? Colors.redAccent.withValues(alpha: 0.16)
-                        : Colors.white.withValues(alpha: 0.06)),
+                        : scheme.onSurface.withValues(alpha: 0.06)),
               borderRadius: BorderRadius.circular(24),
               border: Border.all(
                 color: running
@@ -82,7 +82,7 @@ class VpnHeaderToggle extends ConsumerWidget {
                           : scheme.secondary.withValues(alpha: 0.6))
                     : (error
                           ? Colors.redAccent.withValues(alpha: 0.5)
-                          : Colors.white.withValues(alpha: 0.1)),
+                          : scheme.outlineVariant),
               ),
             ),
             child: Row(
@@ -102,7 +102,7 @@ class VpnHeaderToggle extends ConsumerWidget {
                         ? (noNode ? Colors.orangeAccent : scheme.secondary)
                         : (error
                               ? Colors.redAccent
-                              : Colors.white.withValues(alpha: 0.78)),
+                              : scheme.onSurface.withValues(alpha: 0.78)),
                   ),
                 if (running) ...[
                   const SizedBox(width: 5),

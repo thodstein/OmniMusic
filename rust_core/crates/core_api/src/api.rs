@@ -1268,6 +1268,9 @@ pub async fn vpn_start(
     node_payload: Option<String>,
 ) -> Result<VpnStatus, String> {
     let engine = ensure_vpn_engine(None)?;
+    // A VPN node changes the egress IP: retry sources that were cooling down after a block.
+    sources::ytm::reset_ytm_egress_cooldown();
+    sources::soundcloud::reset_soundcloud_egress_cooldown();
     engine
         .start(mode, port, node_payload.as_deref())
         .await
@@ -1472,6 +1475,22 @@ fn build_cascade_scoped(
             api,
         )));
     }
+    // Keyless 30-second previews (Deezer/iTunes). Keeps playback and «Моя волна» working in
+    // networks where YouTube/SoundCloud are unreachable without a VPN node.
+    if cfg
+        .audio
+        .pointer("/preview_fallback/enabled")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true)
+    {
+        let deezer = base_for(cfg, "deezer", "https://api.deezer.com");
+        let itunes = base_for(cfg, "itunes", "https://itunes.apple.com");
+        sources.push(Arc::new(sources::PreviewSource::new(
+            client.clone(),
+            deezer,
+            itunes,
+        )));
+    }
     let bc_enabled = cfg
         .audio
         .pointer("/ru_sources/bandcamp/enabled")
@@ -1499,7 +1518,21 @@ pub async fn catalog_search(
     let client = network_client(mode, socks_port)?;
     let cfg = current_config();
     let aggregator = MetaAggregator::new(client, &cfg).with_ytm(include_ytm);
-    Ok(aggregator.search(&query, limit).await)
+    let mut response = aggregator.search(&query, limit).await;
+    // Drop obvious parasite hits (karaoke/tribute/lullaby/parody covers) from unified search
+    // results unless the user explicitly searched for such a word, and rank closer matches first.
+    let trimmed = query.trim();
+    response
+        .tracks
+        .retain(|t| !sources::is_parasite_title(trimmed, &t.title));
+    let needle = trimmed.to_lowercase();
+    response.tracks.sort_by_key(|t| {
+        let title_match = t.title.to_lowercase().contains(&needle);
+        let artist_match = t.artists.iter().any(|a| a.to_lowercase().contains(&needle));
+        // Exact-ish hits first: artist match, then title match, then the rest.
+        (!artist_match, !title_match)
+    });
+    Ok(response)
 }
 
 /// Release Radar / discography helper: Deezer artist albums.
@@ -1513,6 +1546,38 @@ pub async fn catalog_artist_releases(
     MetaAggregator::new(client, &cfg)
         .artist_releases(&artist)
         .await
+}
+
+/// Verifies that a resolved remote stream URL actually answers an HTTP Range request. Guards the
+/// cascade against signed URLs that return 403/410 (bound to another egress or expired) so it can
+/// fall through to the next source (e.g. keyless previews) instead of handing a dead URL to mpv.
+struct HttpStreamValidator {
+    client: NetworkClient,
+}
+
+impl resolver::StreamValidator for HttpStreamValidator {
+    fn validate<'a>(&'a self, stream: &'a AudioStreamResult) -> resolver::BoxFuture<'a, bool> {
+        Box::pin(async move {
+            let url = stream.url_or_path.as_str();
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return true;
+            }
+            let Ok((client, _)) = self.client.streaming_client_for_url(url) else {
+                return false;
+            };
+            let mut request = client
+                .get(url)
+                .header("Range", "bytes=0-1")
+                .timeout(std::time::Duration::from_secs(6));
+            for (name, value) in &stream.headers {
+                request = request.header(name.as_str(), value.as_str());
+            }
+            match request.send().await {
+                Ok(response) => response.status().is_success(),
+                Err(_) => false,
+            }
+        })
+    }
 }
 
 /// Resolves a canonical track through the full 6-level cascade with Smart Replace.
@@ -1540,6 +1605,9 @@ pub async fn resolve_track(
     let client = network_client(mode, socks_port)?;
     let cfg = current_config();
     let scope = format!("{mode:?}:{socks_port:?}");
+    let validator = HttpStreamValidator {
+        client: client.clone(),
+    };
     let cascade = build_cascade_scoped(client, &cfg, allow_video_fallback, scope);
     let quality = QualityProfile {
         prefer_lossless,
@@ -1547,7 +1615,7 @@ pub async fn resolve_track(
         allow_video_fallback,
     };
     let resolved = cascade
-        .resolve_with_smart_replace(&track, &quality)
+        .resolve_with_smart_replace_validated(&track, &quality, Some(&validator))
         .await
         .map_err(|e| e.to_string())?;
     core_models::stream_cache::put(cache_key, &resolved.stream);
@@ -1878,6 +1946,9 @@ pub async fn download_track(
     let prefer_lossless = matches!(format.as_str(), "" | "auto" | "flac");
     let allow_video = !matches!(format.as_str(), "opus" | "mp3" | "aac" | "m4a");
     let scope = format!("{mode:?}:{socks_port:?}");
+    let validator = HttpStreamValidator {
+        client: client.clone(),
+    };
     let cascade = build_cascade_scoped(client.clone(), &cfg, allow_video, scope);
     let quality = QualityProfile {
         prefer_lossless,
@@ -1885,7 +1956,7 @@ pub async fn download_track(
         allow_video_fallback: allow_video,
     };
     let resolved = cascade
-        .resolve_with_smart_replace(&request.track, &quality)
+        .resolve_with_smart_replace_validated(&request.track, &quality, Some(&validator))
         .await
         .map_err(|e| e.to_string())?;
     let downloader = downloader_core::Downloader::new(client);

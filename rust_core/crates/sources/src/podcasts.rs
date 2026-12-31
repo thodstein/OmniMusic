@@ -3,6 +3,7 @@
 //! Episode audio URLs are feed enclosures returned transiently for playback; they are never stored
 //! in SQLite (same policy as track stream URLs).
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use core_models::{PodcastEpisode, PodcastFeed, PodcastShow};
@@ -100,15 +101,11 @@ impl PodcastClient {
         if dest_path.trim().is_empty() {
             return Err(SourceError::Unsupported("empty destination path".into()));
         }
-        let (client, _) = self
+        let mut headers = HashMap::new();
+        headers.insert("User-Agent".to_string(), USER_AGENT.to_string());
+        let mut response = self
             .network
-            .client_for_url(audio_url)
-            .map_err(|err| SourceError::Network(err.to_string()))?;
-        let mut response = client
-            .get(audio_url)
-            .header(reqwest::header::USER_AGENT, USER_AGENT)
-            .timeout(Duration::from_secs(60))
-            .send()
+            .get_stream_with_headers(audio_url, &headers)
             .await
             .map_err(|err| SourceError::Network(err.to_string()))?;
         let status = response.status();

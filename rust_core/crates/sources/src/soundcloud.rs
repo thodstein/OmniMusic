@@ -2,10 +2,13 @@
 //! SoundCloud web bundle, then uses the public v2 search/track/transcoding endpoints).
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use core_models::{AudioCodec, AudioStreamResult, CanonicalTrack, QualityProfile, SearchFilter};
+use core_models::{
+    now_ms, AudioCodec, AudioStreamResult, CanonicalTrack, QualityProfile, SearchFilter,
+};
 use network::NetworkClient;
 use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use plugin_traits::{MusicSource, SourceError};
@@ -14,6 +17,36 @@ use serde_json::Value;
 const SC_WEB_BASE: &str = "https://soundcloud.com";
 const SC_API_BASE: &str = "https://api-v2.soundcloud.com";
 const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const SC_COOLDOWN_MS: u64 = 3 * 60 * 1000;
+
+static SC_DOWN_UNTIL_MS: AtomicU64 = AtomicU64::new(0);
+
+fn sc_egress_available() -> bool {
+    (now_ms().max(0) as u64) >= SC_DOWN_UNTIL_MS.load(Ordering::Relaxed)
+}
+
+fn mark_sc_down() {
+    SC_DOWN_UNTIL_MS.store(
+        (now_ms().max(0) as u64).saturating_add(SC_COOLDOWN_MS),
+        Ordering::Relaxed,
+    );
+}
+
+fn mark_sc_ok() {
+    SC_DOWN_UNTIL_MS.store(0, Ordering::Relaxed);
+}
+
+/// Clears the SoundCloud egress cooldown (used after VPN toggles or by diagnostics/tests).
+pub fn reset_soundcloud_egress_cooldown() {
+    mark_sc_ok();
+}
+
+fn sc_unreachable_error() -> SourceError {
+    SourceError::Network(
+        "SoundCloud недоступен напрямую (таймаут/блокировка сети) — используется резервный источник"
+            .into(),
+    )
+}
 
 #[derive(Debug, Clone)]
 pub struct SoundCloudSource {
@@ -55,19 +88,28 @@ impl SoundCloudSource {
         {
             return Ok(id);
         }
+        if !sc_egress_available() {
+            return Err(sc_unreachable_error());
+        }
         let mut headers = HashMap::new();
         headers.insert("User-Agent".into(), BROWSER_UA.into());
         headers.insert("Accept-Language".into(), "en-US,en;q=0.9".into());
-        let html = self
-            .network
-            .get_text(&self.web_base, &headers)
-            .await
-            .map_err(|e| SourceError::Network(format!("soundcloud web: {e}")))?;
+        let html = match self.network.get_text(&self.web_base, &headers).await {
+            Ok(html) => {
+                mark_sc_ok();
+                html
+            }
+            Err(e) => {
+                mark_sc_down();
+                return Err(SourceError::Network(format!("soundcloud web: {e}")));
+            }
+        };
         let scripts = extract_script_urls(&html, &self.web_base);
         for script_url in scripts.into_iter().take(12) {
             if let Ok(js) = self.network.get_text(&script_url, &headers).await {
                 if let Some(id) = extract_client_id(&js) {
                     *self.client_id.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.clone());
+                    mark_sc_ok();
                     return Ok(id);
                 }
             }
@@ -78,13 +120,24 @@ impl SoundCloudSource {
     }
 
     async fn api_get(&self, path: &str) -> Result<Value, SourceError> {
+        if !sc_egress_available() {
+            return Err(sc_unreachable_error());
+        }
         let client_id = self.client_id().await?;
         let sep = if path.contains('?') { '&' } else { '?' };
         let url = format!("{}{path}{sep}client_id={client_id}", self.api_base);
-        self.network
-            .get_json(&url)
-            .await
-            .map_err(|e| SourceError::Network(e.to_string()))
+        match self.network.get_json(&url).await {
+            Ok(value) => {
+                mark_sc_ok();
+                Ok(value)
+            }
+            Err(e) => {
+                if matches!(e, network::NetworkError::Request(_)) {
+                    mark_sc_down();
+                }
+                Err(SourceError::Network(e.to_string()))
+            }
+        }
     }
 }
 

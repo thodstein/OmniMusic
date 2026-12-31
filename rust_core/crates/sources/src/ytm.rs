@@ -25,6 +25,49 @@ const WEB_REMIX_VERSION: &str = "1.20260707.12.00";
 const VISITOR_DATA_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const CONSENT_COOKIE: &str = "SOCS=CAISAiAD";
+/// Transport timeout for a single InnerTube call. Kept short so a blocked/unreachable YouTube
+/// (typical in RF without VPN) fails over to the preview/cascade sources quickly instead of
+/// stalling playback for tens of seconds.
+const INNERTUBE_TIMEOUT: Duration = Duration::from_secs(4);
+/// After a transport-level failure (timeout/TLS/connection reset) YouTube is considered
+/// unreachable directly for this many milliseconds; all InnerTube calls fail fast during it.
+const EGRESS_COOLDOWN_MS: u64 = 3 * 60 * 1000;
+
+static YTM_EGRESS_DOWN_UNTIL_MS: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+
+/// True when InnerTube is not in the post-failure cooldown window.
+pub fn ytm_egress_available() -> bool {
+    (now_ms().max(0) as u64) >= YTM_EGRESS_DOWN_UNTIL_MS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Milliseconds remaining until InnerTube is attempted again (0 when available).
+pub fn ytm_cooldown_remaining_ms() -> u64 {
+    let until = YTM_EGRESS_DOWN_UNTIL_MS.load(std::sync::atomic::Ordering::Relaxed);
+    until.saturating_sub(now_ms().max(0) as u64)
+}
+
+fn mark_ytm_egress_down() {
+    let until = (now_ms().max(0) as u64).saturating_add(EGRESS_COOLDOWN_MS);
+    YTM_EGRESS_DOWN_UNTIL_MS.store(until, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn mark_ytm_egress_ok() {
+    YTM_EGRESS_DOWN_UNTIL_MS.store(0, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Clears the egress cooldown (used after the user enables a VPN or by diagnostics/tests).
+pub fn reset_ytm_egress_cooldown() {
+    mark_ytm_egress_ok();
+}
+
+fn ytm_unreachable_error() -> SourceError {
+    SourceError::Network(
+        "YouTube Music недоступен напрямую (таймаут/блокировка сети) — включите встроенный VPN \
+         или используется резервный источник (превью Deezer/iTunes)"
+            .into(),
+    )
+}
 
 #[derive(Debug, Clone)]
 struct CachedVisitor {
@@ -130,7 +173,7 @@ impl YtmSource {
             .header(reqwest::header::USER_AGENT, BROWSER_UA)
             .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
             .header(reqwest::header::COOKIE, CONSENT_COOKIE)
-            .timeout(Duration::from_secs(15))
+            .timeout(INNERTUBE_TIMEOUT)
             .send()
             .await
             .ok()?;
@@ -142,6 +185,10 @@ impl YtmSource {
     }
 
     /// Runs an anonymous YouTube Music search and returns canonical tracks.
+    ///
+    /// The first attempt goes out without fetching a visitor page: when YouTube is reachable
+    /// this saves a request, and when it is blocked it fails after one short timeout instead of
+    /// two. A visitor session is only fetched for the web client retry.
     pub async fn search_tracks(
         &self,
         query: &str,
@@ -151,25 +198,57 @@ impl YtmSource {
         if query.is_empty() {
             return Ok(Vec::new());
         }
+        if !ytm_egress_available() {
+            return Err(ytm_unreachable_error());
+        }
         let url = format!(
             "{}/youtubei/v1/search?key={}&prettyPrint=false",
             self.base_url,
             core_models::public_keys::innertube_web_key()
         );
-        let visitor = self.visitor_data().await;
-        let body = json!({
-            "context": {"client": web_remix_context(visitor.as_deref())},
-            "query": query,
-            "params": "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
-        });
-        let headers = search_headers(visitor.as_deref());
-        let value = post_inner_tube(&self.network, &url, &body, &headers).await?;
-        if let Some(err) = value.get("error") {
-            return Err(SourceError::Network(format!("InnerTube error: {err}")));
+        let mut value = None;
+        let mut last_err = None;
+        for attempt in 0..2 {
+            let visitor = if attempt == 0 {
+                self.cached_visitor()
+            } else {
+                self.visitor_data().await
+            };
+            let body = json!({
+                "context": {"client": web_remix_context(visitor.as_deref())},
+                "query": query,
+                "params": "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
+            });
+            let headers = search_headers(visitor.as_deref());
+            match post_inner_tube(&self.network, &url, &body, &headers).await {
+                Ok(response) => {
+                    if let Some(err) = response.get("error") {
+                        last_err = Some(SourceError::Network(format!("InnerTube error: {err}")));
+                        break;
+                    }
+                    if let Some(fresh) = response_visitor_data(&response) {
+                        self.store_visitor(&fresh);
+                    }
+                    let tracks = parse_search_response(&response);
+                    if !tracks.is_empty() || attempt == 1 {
+                        value = Some(response);
+                        break;
+                    }
+                    // Empty response can be a visitor/consent requirement: retry once with visitor.
+                }
+                Err(err) => {
+                    last_err = Some(err);
+                    // Transport failure means the egress is blocked; fail fast for this and
+                    // subsequent requests during the cooldown window.
+                    break;
+                }
+            }
         }
-        if let Some(fresh) = response_visitor_data(&value) {
-            self.store_visitor(&fresh);
-        }
+        let Some(value) = value else {
+            return Err(
+                last_err.unwrap_or_else(|| SourceError::Network("empty InnerTube response".into()))
+            );
+        };
         let mut tracks = parse_search_response(&value);
         tracks.truncate(limit.max(1));
         Ok(tracks)
@@ -184,29 +263,41 @@ impl YtmSource {
         if video_id.trim().is_empty() {
             return Err(SourceError::Unsupported("empty YouTube video id".into()));
         }
+        if !ytm_egress_available() {
+            return Err(ytm_unreachable_error());
+        }
         let url = format!(
             "{}/youtubei/v1/player?key={}&prettyPrint=false",
             self.player_base_url(),
             core_models::public_keys::innertube_web_key()
         );
         let mut last_errors = Vec::new();
-        // YouTube's anti-bot gate is probabilistic per network egress/session: a flagged request
-        // can be followed by an accepted one. Retry once with a fresh visitor id and client set
-        // before giving up with the explicit bot-check hint.
+        // Round 0 uses only an already cached visitor (usually none): the tokenless clients work
+        // without one. Round 1 fetches a fresh visitor id and retries only when YouTube answered
+        // with a bot check. A transport error aborts immediately (egress is blocked) so the
+        // cascade can fall over to previews without burning one timeout per client.
         for round in 0..2 {
-            if round > 0 {
+            let visitor = if round == 0 {
+                self.cached_visitor()
+            } else {
                 self.clear_visitor();
-                tokio::time::sleep(Duration::from_millis(500)).await;
-            }
-            let visitor = self.visitor_data().await;
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                self.visitor_data().await
+            };
             let mut errors = Vec::new();
+            let mut transport_failed = false;
             for client in player_clients(visitor.as_deref()) {
                 let body = player_request_body(&client, video_id);
                 let headers = player_headers(&client, visitor.as_deref());
                 let response = match post_inner_tube(&self.network, &url, &body, &headers).await {
                     Ok(value) => value,
                     Err(err) => {
+                        let is_network = matches!(err, SourceError::Network(_));
                         errors.push(format!("{}: {err}", client.name));
+                        if is_network {
+                            transport_failed = true;
+                            break;
+                        }
                         continue;
                     }
                 };
@@ -220,10 +311,23 @@ impl YtmSource {
                             .headers
                             .entry("User-Agent".into())
                             .or_insert_with(|| client.user_agent.to_string());
+                        // googlevideo requests for several InnerTube clients require the web
+                        // Origin/Referer; send them together with the matching client UA.
+                        stream
+                            .headers
+                            .entry("Origin".into())
+                            .or_insert_with(|| "https://www.youtube.com".into());
+                        stream
+                            .headers
+                            .entry("Referer".into())
+                            .or_insert_with(|| "https://www.youtube.com/".into());
                         return Ok(stream);
                     }
                     Err(err) => errors.push(format!("{}: {err}", client.name)),
                 }
+            }
+            if transport_failed {
+                return Err(ytm_unreachable_error());
             }
             let bot_checked = errors.iter().any(|error| error.contains("LOGIN_REQUIRED"));
             last_errors = errors;
@@ -606,14 +710,24 @@ async fn post_inner_tube(
     let (client, _decision) = network
         .client_for_url(url)
         .map_err(|e| SourceError::Network(e.to_string()))?;
-    let mut request = client.post(url).timeout(Duration::from_secs(15)).json(body);
+    let mut request = client.post(url).timeout(INNERTUBE_TIMEOUT).json(body);
     for (name, value) in headers {
         request = request.header(name.as_str(), value.as_str());
     }
-    let response = request
-        .send()
-        .await
-        .map_err(|e| SourceError::Network(e.to_string()))?;
+    let response = match request.send().await {
+        Ok(response) => {
+            mark_ytm_egress_ok();
+            response
+        }
+        Err(err) => {
+            // Transport-level failure => YouTube is unreachable from this egress right now.
+            mark_ytm_egress_down();
+            let root = err.without_url().to_string();
+            return Err(SourceError::Network(format!(
+                "InnerTube недоступен: {root} (включён 3-минутный cooldown, далее резервные источники)"
+            )));
+        }
+    };
     let status = response.status();
     if !status.is_success() {
         return Err(SourceError::Network(format!(
@@ -1235,16 +1349,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn resolve_video_fetches_visitor_and_uses_direct_audio_url() {
+    async fn resolve_video_uses_direct_audio_url_without_visitor_fetch() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::TcpListener;
 
+        reset_ytm_egress_cooldown();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let seen = Arc::new(Mutex::new(Vec::<String>::new()));
         let seen_clone = seen.clone();
         let server = tokio::spawn(async move {
-            for _ in 0..2 {
+            // Round 0 tries the tokenless clients directly: only one POST is needed for the
+            // first (IOS 20.10.4) client to succeed — no visitor page GET.
+            for _ in 0..1 {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut buf = Vec::new();
                 let mut tmp = [0u8; 4096];
@@ -1316,15 +1433,14 @@ mod tests {
         server.await.unwrap();
 
         let requests = seen.lock().unwrap();
-        assert_eq!(requests.len(), 2);
-        assert!(requests[0].starts_with("GET / "));
-        assert!(requests[1].starts_with("POST /youtubei/v1/player"));
-        let lower = requests[1].to_ascii_lowercase();
-        assert!(lower.contains("x-goog-visitor-id: visitor-from-page%3d%3d"));
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].starts_with("POST /youtubei/v1/player"));
+        let lower = requests[0].to_ascii_lowercase();
         assert!(lower.contains("x-youtube-client-name: 5"));
         assert!(lower.contains("x-youtube-client-version: 20.10.4"));
-        assert!(requests[1].contains("\"videoId\":\"K0HSD_i2DvA\""));
-        assert!(requests[1].contains("\"visitorData\":\"visitor-from-page%3D%3D\""));
+        assert!(requests[0].contains("\"videoId\":\"K0HSD_i2DvA\""));
+        // Tokenless clients do not pay for a visitor page request on the happy path.
+        assert!(!lower.contains("x-goog-visitor-id"));
     }
 
     #[tokio::test]
@@ -1332,6 +1448,7 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::TcpListener;
 
+        reset_ytm_egress_cooldown();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
         let requests_seen = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -1339,8 +1456,9 @@ mod tests {
         let server = tokio::spawn(async move {
             let mut player_posts = 0usize;
             let mut page_gets = 0usize;
-            // 1 GET + 5 LOGIN_REQUIRED posts, then 1 GET + 1 OK post.
-            for _ in 0..8 {
+            // Round 0: 5 tokenless client POSTs all LOGIN_REQUIRED (no visitor GET).
+            // Round 1: 1 GET visitor page + 1 OK POST with that visitor.
+            for _ in 0..7 {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut buf = Vec::new();
                 let mut tmp = [0u8; 4096];
@@ -1427,13 +1545,15 @@ mod tests {
         server.await.unwrap();
 
         let requests = requests_seen.lock().unwrap();
-        assert_eq!(requests.len(), 8);
+        assert_eq!(requests.len(), 7);
         let post_count = requests
             .iter()
             .filter(|r| r.starts_with("POST /youtubei/v1/player"))
             .count();
         assert_eq!(post_count, 6);
+        let get_count = requests.iter().filter(|r| r.starts_with("GET / ")).count();
+        assert_eq!(get_count, 1);
         let last = requests.last().unwrap();
-        assert!(last.contains("\"visitorData\":\"visitor-2%3D%3D\""));
+        assert!(last.contains("\"visitorData\":\"visitor-1%3D%3D\""));
     }
 }

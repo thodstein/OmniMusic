@@ -30,6 +30,10 @@ class AppSettingsState {
     this.compactDensity = false,
     this.animationsEnabled = true,
     this.playerBackground = 'gradient',
+    this.waveMood = 'any',
+    this.waveVocalMode = 'any',
+    this.waveDiscoveryRatio = 0.3,
+    this.waveHistoryHours = 72,
   });
 
   final bool ecoMode;
@@ -72,6 +76,12 @@ class AppSettingsState {
   /// Player background: gradient | plain.
   final String playerBackground;
 
+  /// «Моя волна» preferences (persisted so the wave configuration survives restarts).
+  final String waveMood; // any | energetic | invigorating | calm | focus
+  final String waveVocalMode; // any | instrumental | russian | foreign
+  final double waveDiscoveryRatio; // 0.0 .. 0.8
+  final int waveHistoryHours; // 12 .. 168
+
   bool get lowPower => ecoMode || travelMode;
 
   AppSettingsState copyWith({
@@ -96,6 +106,10 @@ class AppSettingsState {
     bool? compactDensity,
     bool? animationsEnabled,
     String? playerBackground,
+    String? waveMood,
+    String? waveVocalMode,
+    double? waveDiscoveryRatio,
+    int? waveHistoryHours,
   }) => AppSettingsState(
     ecoMode: ecoMode ?? this.ecoMode,
     travelMode: travelMode ?? this.travelMode,
@@ -118,6 +132,10 @@ class AppSettingsState {
     compactDensity: compactDensity ?? this.compactDensity,
     animationsEnabled: animationsEnabled ?? this.animationsEnabled,
     playerBackground: playerBackground ?? this.playerBackground,
+    waveMood: waveMood ?? this.waveMood,
+    waveVocalMode: waveVocalMode ?? this.waveVocalMode,
+    waveDiscoveryRatio: waveDiscoveryRatio ?? this.waveDiscoveryRatio,
+    waveHistoryHours: waveHistoryHours ?? this.waveHistoryHours,
   );
 
   Map<String, dynamic> toJson() => {
@@ -142,6 +160,10 @@ class AppSettingsState {
     'compactDensity': compactDensity,
     'animationsEnabled': animationsEnabled,
     'playerBackground': playerBackground,
+    'waveMood': waveMood,
+    'waveVocalMode': waveVocalMode,
+    'waveDiscoveryRatio': waveDiscoveryRatio,
+    'waveHistoryHours': waveHistoryHours,
   };
 
   static AppSettingsState fromJson(Map<String, dynamic> json) =>
@@ -169,6 +191,15 @@ class AppSettingsState {
         compactDensity: json['compactDensity'] == true,
         animationsEnabled: json['animationsEnabled'] != false,
         playerBackground: (json['playerBackground'] as String?) ?? 'gradient',
+        waveMood: (json['waveMood'] as String?) ?? 'any',
+        waveVocalMode: (json['waveVocalMode'] as String?) ?? 'any',
+        waveDiscoveryRatio:
+            ((json['waveDiscoveryRatio'] as num?)?.toDouble() ?? 0.3).clamp(
+              0.0,
+              0.8,
+            ),
+        waveHistoryHours: ((json['waveHistoryHours'] as num?)?.toInt() ?? 72)
+            .clamp(12, 168),
       );
 }
 
@@ -216,6 +247,22 @@ class AppSettingsController extends Notifier<AppSettingsState> {
 
   Future<void> setSleepFade(int seconds) =>
       update(state.copyWith(sleepFadeSeconds: seconds.clamp(0, 60)));
+
+  /// Persists «Моя волна» preferences so the configured mood/vocal/discovery/history survive
+  /// restarts (previously they lived only in transient Riverpod state).
+  Future<void> setWaveConfig({
+    String? mood,
+    String? vocalMode,
+    double? discoveryRatio,
+    int? historyHours,
+  }) => update(
+    state.copyWith(
+      waveMood: mood,
+      waveVocalMode: vocalMode,
+      waveDiscoveryRatio: discoveryRatio?.clamp(0.0, 0.8).toDouble(),
+      waveHistoryHours: historyHours?.clamp(12, 168),
+    ),
+  );
 
   Future<void> setVisualizerMode(String mode) {
     const allowed = {'off', 'economy', 'full'};

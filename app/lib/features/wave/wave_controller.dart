@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -97,18 +98,53 @@ class WaveController extends Notifier<WaveState> {
   @override
   WaveState build() {
     _bridge = ref.watch(coreBridgeProvider);
-    return WaveState();
+    final settings = ref.watch(appSettingsProvider);
+    return WaveState(config: _configFromSettings(settings));
   }
 
+  static rust.WaveConfig _configFromSettings(AppSettingsState s) {
+    final mood = rust.WaveMood.values.firstWhere(
+      (m) => m.name == s.waveMood,
+      orElse: () => rust.WaveMood.any,
+    );
+    final vocal = rust.VocalMode.values.firstWhere(
+      (m) => m.name == s.waveVocalMode,
+      orElse: () => rust.VocalMode.any,
+    );
+    return rust.WaveConfig(
+      mood: mood,
+      discoveryRatio: s.waveDiscoveryRatio,
+      vocalMode: vocal,
+      excludeArtists: const [],
+      historyWindowHours: s.waveHistoryHours,
+    );
+  }
+
+  /// Applies the UI controls to the wave plan and persists them in app settings.
   void updateConfig(rust.WaveConfig config) {
     state = state.copyWith(config: config, clearPlan: true);
+    unawaited(
+      ref
+          .read(appSettingsProvider.notifier)
+          .setWaveConfig(
+            mood: config.mood.name,
+            vocalMode: config.vocalMode.name,
+            discoveryRatio: config.discoveryRatio,
+            historyHours: config.historyWindowHours,
+          ),
+    );
   }
 
   Future<void> refresh() async {
-    state = state.copyWith(loading: true, error: null);
+    final settings = ref.read(appSettingsProvider);
+    state = state.copyWith(
+      config: _configFromSettings(settings),
+      loading: true,
+      error: null,
+    );
     try {
       final db = ref.read(appDatabaseProvider);
-      final lowPower = ref.read(appSettingsProvider).lowPower;
+      final lowPower = settings.lowPower;
       final tracks = await db.recentTracks(limit: lowPower ? 200 : 2000);
       final weights = await db.allTasteWeights();
       final bans = await db.bannedWaveKeys();
@@ -117,7 +153,11 @@ class WaveController extends Notifier<WaveState> {
       final artists = await db.trackedArtists();
       final playlists = await db.playlists();
       state = state.copyWith(
-        candidates: tracks,
+        // Keep the generated online pool while a plan is alive; refresh() only reloads the
+        // local library snapshot and must not wipe the wave queue's candidates.
+        candidates: tracks.isEmpty && state.plan != null
+            ? state.candidates
+            : tracks,
         weights: weights,
         bans: bans,
         history: history,
@@ -131,24 +171,134 @@ class WaveController extends Notifier<WaveState> {
     }
   }
 
+  /// Big primary action of «Моя волна»: generates a plan when needed and starts playback.
+  Future<void> startWave() async {
+    if (state.busy) return;
+    if (state.plan == null || state.plan!.tracks.isEmpty) {
+      await generate();
+    }
+    if (state.plan != null && state.plan!.tracks.isNotEmpty) {
+      playWave();
+    }
+  }
+
+  static rust.CatalogSearchResponse _emptyCatalogResponse() =>
+      const rust.CatalogSearchResponse(
+        tracks: [],
+        providersOk: [],
+        providerErrors: [],
+      );
+
+  /// Curated real-artist seeds for online expansion. Searching generic words like
+  /// "popular music" makes Deezer/iTunes return tracks literally titled "Popular Music";
+  /// artist seeds always yield real songs with working previews.
+  List<String> _onlineSeeds(
+    rust.WaveConfig config,
+    Map<String, double> weights,
+  ) {
+    final seeds = <String>[];
+    final top =
+        weights.entries
+            .where(
+              (e) => e.value > 0 && !e.key.contains('|') && e.key.length > 1,
+            )
+            .toList()
+          ..sort((a, b) => b.value.compareTo(a.value));
+    // Artist keys are stored lower-cased; search is case-insensitive anyway.
+    for (final entry in top.take(3)) {
+      seeds.add(entry.key);
+    }
+    if (config.vocalMode == rust.VocalMode.russian) {
+      seeds.addAll(const ['Кино', 'Земфира', 'Сплин']);
+    } else if (config.vocalMode == rust.VocalMode.instrumental) {
+      seeds.addAll(const ['Hans Zimmer', 'Ludovico Einaudi', 'Tycho']);
+    } else {
+      switch (config.mood) {
+        case rust.WaveMood.energetic:
+          seeds.addAll(const ['Daft Punk', 'The Prodigy', 'Avicii']);
+        case rust.WaveMood.invigorating:
+          seeds.addAll(const ['Dua Lipa', 'The Weeknd', 'Bruno Mars']);
+        case rust.WaveMood.calm:
+          seeds.addAll(const ['Coldplay', 'Norah Jones', 'Jack Johnson']);
+        case rust.WaveMood.focus:
+          seeds.addAll(const ['Ólafur Arnalds', 'Bonobo', 'Brian Eno']);
+        case rust.WaveMood.any:
+          seeds.addAll(const ['Daft Punk', 'The Weeknd', 'Coldplay']);
+      }
+    }
+    return seeds.toSet().take(4).toList();
+  }
+
+  static String _dedupeKey(String title, List<String> artists) {
+    final artist = artists.isEmpty ? '' : artists.first;
+    return '${artist.toLowerCase().trim()}|${title.toLowerCase().trim()}';
+  }
+
   Future<void> generate() async {
-    state = state.copyWith(busy: true, error: null);
+    state = state.copyWith(busy: true, error: null, info: null);
     try {
       await refresh();
       final db = ref.read(appDatabaseProvider);
-      final tracks = state.candidates;
-      var pool = tracks;
-      if (pool.isEmpty && !ref.read(appSettingsProvider).lowPower) {
-        // Online candidate expansion: search a seed when the local library is empty.
+      final local = state.candidates;
+      final pool = <rust.CanonicalTrack>[...local];
+      var expandedOnline = false;
+      // Expand with keyless catalog candidates (Deezer/iTunes + YTM when reachable) whenever
+      // discovery is requested or the local library is small. This is what makes the wave
+      // actually playable in networks where YouTube is blocked: catalog previews fill the gaps.
+      final settings = ref.read(appSettingsProvider);
+      final wantOnline =
+          !settings.lowPower &&
+          (local.isEmpty ||
+              local.length < 40 ||
+              state.config.discoveryRatio > 0.15 ||
+              state.weights.isNotEmpty);
+      if (wantOnline) {
         final (mode, proxy) = _route();
-        final response = await _bridge.catalogSearch(
-          query: 'популярная музыка',
-          limit: 40,
-          mode: mode,
-          socksPort: proxy,
-          includeYtm: true,
+        final queries = _onlineSeeds(
+          state.config,
+          state.weights,
+        ).take(3).toList();
+        final seen = {for (final t in pool) _dedupeKey(t.title, t.artists)};
+        // Run the seed searches concurrently: with per-provider timeouts inside the Rust
+        // catalog the whole expansion stays within a couple of seconds.
+        final responses = await Future.wait([
+          for (final query in queries)
+            _bridge
+                .catalogSearch(
+                  query: query,
+                  limit: 12,
+                  mode: mode,
+                  socksPort: proxy,
+                  includeYtm: true,
+                )
+                .then<({String query, rust.CatalogSearchResponse response})>(
+                  (response) => (query: query, response: response),
+                )
+                .catchError(
+                  (_) => (query: query, response: _emptyCatalogResponse()),
+                ),
+        ]);
+        for (final entry in responses) {
+          for (final track in entry.response.tracks) {
+            // Skip junk entries whose title is just the seed word repeated.
+            if (track.title.trim().toLowerCase() == entry.query.toLowerCase()) {
+              continue;
+            }
+            if (seen.add(_dedupeKey(track.title, track.artists))) {
+              pool.add(track);
+            }
+          }
+          if (entry.response.tracks.isNotEmpty) expandedOnline = true;
+        }
+      }
+      if (pool.isEmpty && !settings.lowPower) {
+        state = state.copyWith(
+          busy: false,
+          error:
+              'Не удалось собрать треки: медиатека пуста и каталог недоступен. '
+              'Добавьте музыку через «Сканировать папку» или проверьте сеть.',
         );
-        pool = response.tracks;
+        return;
       }
       final profile = rust.TasteProfile(
         weights: state.weights,
@@ -162,7 +312,15 @@ class WaveController extends Notifier<WaveState> {
         bannedKeys: state.bans,
         nowMs: DateTime.now().millisecondsSinceEpoch,
       );
-      state = state.copyWith(plan: plan, candidates: pool, busy: false);
+      state = state.copyWith(
+        plan: plan,
+        candidates: pool,
+        busy: false,
+        info: expandedOnline && local.isEmpty
+            ? 'Подборка собрана из каталога Deezer/iTunes — воспроизведение работает через '
+                  'встроенный резерв (30-секундные превью), а с VPN доступны полные треки.'
+            : null,
+      );
       final hour = DateTime.now().hour;
       final bucket = switch (hour) {
         >= 5 && <= 11 => 'morning',

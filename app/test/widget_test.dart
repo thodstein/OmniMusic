@@ -101,7 +101,7 @@ void main() {
   );
 
   testWidgets(
-    'search calls YTM bridge, shows results and plays resolved audio',
+    'search queries unified catalog, shows results and plays resolved audio',
     (tester) async {
       final h = (await tester.runAsync(createHarness))!;
       addTearDown(() async {
@@ -122,17 +122,15 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('search-submit')));
       await tester.pumpAndSettle();
 
-      expect(h.bridge.searchCalls, 1);
-      expect(h.bridge.lastSearchQuery, 'Daft Punk');
-      expect(h.bridge.lastSearchMode, rust.VpnMode.directOnly);
-      expect(h.bridge.lastSearchSocksPort, isNull);
+      expect(h.bridge.lastCatalogQuery, 'Daft Punk');
+      expect(h.bridge.lastCatalogIncludeYtm, isTrue);
+      expect(h.bridge.searchCalls, 0);
       expect(find.text('Around The World'), findsOneWidget);
+      expect(find.text('YouTube Music'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('search-result-yt-1')));
       await tester.pumpAndSettle();
-      expect(h.bridge.resolveCalls, 1);
-      expect(h.bridge.lastResolveVideoId, 'K0HSD_i2DvA');
-      expect(h.bridge.lastResolveMode, rust.VpnMode.directOnly);
+      expect(h.bridge.lastResolvedTrack?.id, 'yt-1');
       expect(h.engine.requests, hasLength(1));
       expect(h.engine.requests.single.uri, contains('videoplayback'));
       expect(h.engine.requests.single.headers['User-Agent'], 'OmniMusic/test');

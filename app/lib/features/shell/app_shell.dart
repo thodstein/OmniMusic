@@ -1,16 +1,17 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_intents.dart';
 import '../../core/app_settings.dart';
 import '../../core/platform_services.dart';
 import '../../core/providers.dart';
 import '../../widgets/mini_player.dart';
+import '../../widgets/now_playing_panel.dart';
 import '../../widgets/vpn_header_toggle.dart';
 import '../dsp/dsp_controller.dart';
 import '../home_wave/home_wave_page.dart';
@@ -20,9 +21,9 @@ import '../player/car_mode_page.dart';
 import '../player/player_controller.dart';
 import '../radio/radio_page.dart';
 import '../radio/radio_tools_controller.dart';
-import '../trackers/tracker_controller.dart';
 import '../search/search_page.dart';
 import '../sync/sync_controller.dart';
+import '../trackers/tracker_controller.dart';
 import '../vpn/vpn_controller.dart';
 import '../wave/wave_controller.dart';
 
@@ -41,12 +42,164 @@ class _AppShellState extends ConsumerState<AppShell> {
     (icon: Icons.radio_rounded, label: 'Радио'),
   ];
 
+  static const _libraryShortcuts = [
+    (icon: Icons.queue_music_rounded, label: 'Плейлисты', route: '/playlists'),
+    (icon: Icons.podcasts_rounded, label: 'Подкасты', route: '/podcasts'),
+    (icon: Icons.download_rounded, label: 'Загрузки', route: '/downloads'),
+    (icon: Icons.waves_rounded, label: 'Моя волна', route: '/wave'),
+  ];
+
+  static const _systemShortcuts = [
+    (icon: Icons.tune_rounded, label: 'Инструменты', route: '/tools'),
+    (icon: Icons.sync_rounded, label: 'Синхронизация', route: '/sync'),
+    (icon: Icons.settings_rounded, label: 'Настройки', route: '/settings'),
+  ];
+
+  static const _wideBreakpoint = 1000.0;
+  static const _nowPlayingPanelBreakpoint = 1380.0;
+
   static const _pages = [
     HomeWavePage(),
     SearchPage(),
     LibraryPage(),
     RadioPage(),
   ];
+
+  static const _menuItems = [
+    PopupMenuItem(
+      value: 'wave',
+      child: ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(Icons.waves_rounded),
+        title: Text('Моя волна, вкусы и плейлисты'),
+      ),
+    ),
+    PopupMenuItem(
+      value: 'dsp',
+      child: ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(Icons.tune_rounded),
+        title: Text('DSP и эквалайзер'),
+      ),
+    ),
+    PopupMenuItem(
+      value: 'downloads',
+      child: ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(Icons.download_rounded),
+        title: Text('Загрузки, хранилище и аудит'),
+      ),
+    ),
+    PopupMenuItem(
+      value: 'clips',
+      child: ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(Icons.movie_rounded),
+        title: Text('Клипы и PiP'),
+      ),
+    ),
+    PopupMenuItem(
+      value: 'podcasts',
+      child: ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(Icons.podcasts_rounded),
+        title: Text('Подкасты и аудиокниги'),
+      ),
+    ),
+    PopupMenuItem(
+      value: 'playlists',
+      child: ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(Icons.queue_music_rounded),
+        title: Text('Плейлисты и экспорт'),
+      ),
+    ),
+    PopupMenuItem(
+      value: 'tools',
+      child: ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(Icons.lyrics_rounded),
+        title: Text('Тексты, аккорды, теги и импорт'),
+      ),
+    ),
+    PopupMenuItem(
+      value: 'qr',
+      child: ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(Icons.qr_code_2_rounded),
+        title: Text('QR-перенос и пейринг'),
+      ),
+    ),
+    PopupMenuItem(
+      value: 'radio',
+      child: ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(Icons.radio_rounded),
+        title: Text('Радио: каталог, запись, будильники'),
+      ),
+    ),
+    PopupMenuItem(
+      value: 'sync',
+      child: ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(Icons.sync_rounded),
+        title: Text('Синхронизация, бэкап и LAN'),
+      ),
+    ),
+    PopupMenuItem(
+      value: 'settings',
+      child: ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(Icons.system_update_rounded),
+        title: Text('Обновления, сервисы и настройки'),
+      ),
+    ),
+    PopupMenuItem(
+      value: 'vpn',
+      child: ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(Icons.vpn_lock_rounded),
+        title: Text('VPN и узлы'),
+      ),
+    ),
+    PopupMenuItem(
+      value: 'diagnostics',
+      child: ListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        leading: Icon(Icons.health_and_safety_rounded),
+        title: Text('Здоровье и краш-логи'),
+      ),
+    ),
+  ];
+
+  static const _menuRoutes = {
+    'vpn': '/vpn',
+    'diagnostics': '/diagnostics',
+    'wave': '/wave',
+    'dsp': '/dsp',
+    'downloads': '/downloads',
+    'clips': '/clips',
+    'podcasts': '/podcasts',
+    'playlists': '/playlists',
+    'tools': '/tools',
+    'qr': '/qr',
+    'radio': '/radio-tools',
+    'sync': '/sync',
+    'settings': '/settings',
+  };
 
   StreamSubscription<bool>? _proximitySub;
   StreamSubscription<String>? _deepLinkSub;
@@ -259,13 +412,125 @@ class _AppShellState extends ConsumerState<AppShell> {
     }
   }
 
+  void _onMenuSelected(String value) {
+    final route = _menuRoutes[value];
+    if (route != null) context.push(route);
+  }
+
+  Widget _buildMainMenu() {
+    return PopupMenuButton<String>(
+      key: const ValueKey('main-menu'),
+      tooltip: 'Меню',
+      onSelected: _onMenuSelected,
+      itemBuilder: (context) => _menuItems,
+    );
+  }
+
+  Widget _buildPocketOverlay() {
+    return Material(
+      key: const ValueKey('pocket-lock-overlay'),
+      color: Colors.black,
+      child: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.lock_rounded, size: 56, color: Colors.white70),
+            const SizedBox(height: 12),
+            const Text(
+              'Pocket Lock: экран закрыт датчиком приближения',
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 12),
+            OutlinedButton(
+              key: const ValueKey('pocket-lock-unlock'),
+              onPressed: () => setState(() => _pocketCovered = false),
+              child: const Text('Разблокировать'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBrandMark(ColorScheme scheme) {
+    return Container(
+      width: 32,
+      height: 32,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [scheme.primary, scheme.secondary],
+        ),
+      ),
+      alignment: Alignment.center,
+      child: Icon(Icons.graphic_eq_rounded, color: scheme.onPrimary, size: 20),
+    );
+  }
+
+  AppBar _buildMobileAppBar(ColorScheme scheme) {
+    return AppBar(
+      backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      title: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _buildBrandMark(scheme),
+          const SizedBox(width: 10),
+          const Text('OmniMusic'),
+        ],
+      ),
+      actions: [
+        IconButton(
+          key: const ValueKey('shell-command-palette'),
+          tooltip: 'Команды (Ctrl+K)',
+          onPressed: _openCommandPalette,
+          icon: const Icon(Icons.keyboard_command_key_rounded),
+        ),
+        const VpnHeaderToggle(),
+        _buildMainMenu(),
+        const SizedBox(width: 4),
+      ],
+    );
+  }
+
+  Widget _buildMobileNavigation(
+    ColorScheme scheme,
+    int index,
+    void Function(int) select,
+  ) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: scheme.outlineVariant, width: 1)),
+      ),
+      child: NavigationBar(
+        selectedIndex: index,
+        onDestinationSelected: select,
+        height: 68,
+        elevation: 0,
+        backgroundColor: scheme.surfaceContainerLow,
+        surfaceTintColor: Colors.transparent,
+        indicatorColor: scheme.primary.withValues(alpha: 0.22),
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        destinations: [
+          for (final d in _destinations)
+            NavigationDestination(icon: Icon(d.icon), label: d.label),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final tab = ref.watch(tabIndexProvider);
     final settings = ref.watch(appSettingsProvider);
+    final scheme = Theme.of(context).colorScheme;
     final width = MediaQuery.sizeOf(context).width;
-    final wide = width >= 1000;
-    void select(int index) => ref.read(tabIndexProvider.notifier).select(index);
+    final wide = width >= _wideBreakpoint;
+    final showNowPlayingPanel = width >= _nowPlayingPanelBreakpoint;
+    final index = tab.clamp(0, _pages.length - 1);
+    void select(int next) => ref.read(tabIndexProvider.notifier).select(next);
 
     ref.listen<AppSettingsState>(appSettingsProvider, (previous, next) {
       final platform = ref.read(platformServicesProvider);
@@ -281,10 +546,61 @@ class _AppShellState extends ConsumerState<AppShell> {
       return const CarModePage();
     }
 
-    final body = IndexedStack(
-      index: tab.clamp(0, _pages.length - 1),
-      children: _pages,
-    );
+    final pages = IndexedStack(index: index, children: _pages);
+    final showPocketOverlay = _pocketCovered && settings.pocketLockEnabled;
+    final pocketOverlay = showPocketOverlay
+        ? Positioned.fill(child: _buildPocketOverlay())
+        : null;
+
+    final Widget scaffold;
+    if (wide) {
+      scaffold = Scaffold(
+        key: const ValueKey('app-shell'),
+        body: Stack(
+          children: [
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _DesktopSidebar(selectedIndex: index, onSelect: select),
+                VerticalDivider(
+                  width: 1,
+                  thickness: 1,
+                  color: scheme.outlineVariant,
+                ),
+                Expanded(
+                  child: Column(
+                    children: [
+                      _DesktopTopBar(
+                        title: _destinations[index].label,
+                        onOpenPalette: _openCommandPalette,
+                        menu: _buildMainMenu(),
+                      ),
+                      Expanded(child: pages),
+                    ],
+                  ),
+                ),
+                if (showNowPlayingPanel) const NowPlayingPanel(),
+              ],
+            ),
+            ?pocketOverlay,
+          ],
+        ),
+        bottomNavigationBar: const MiniPlayer(),
+      );
+    } else {
+      scaffold = Scaffold(
+        key: const ValueKey('app-shell'),
+        appBar: _buildMobileAppBar(scheme),
+        body: Stack(children: [pages, ?pocketOverlay]),
+        bottomNavigationBar: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const MiniPlayer(),
+            _buildMobileNavigation(scheme, index, select),
+          ],
+        ),
+      );
+    }
 
     final shell = CallbackShortcuts(
       bindings: {
@@ -295,249 +611,405 @@ class _AppShellState extends ConsumerState<AppShell> {
         const SingleActivator(LogicalKeyboardKey.keyL, control: true): () =>
             ref.read(playerControllerProvider.notifier).toggleLyrics(),
       },
-      child: Focus(
-        autofocus: true,
-        child: Scaffold(
-          key: const ValueKey('app-shell'),
-          appBar: AppBar(
-            title: const Row(
-              mainAxisSize: MainAxisSize.min,
+      child: Focus(autofocus: true, child: scaffold),
+    );
+    return KeyedSubtree(key: _navigatorKey, child: shell);
+  }
+}
+
+class _DesktopSidebar extends StatelessWidget {
+  const _DesktopSidebar({required this.selectedIndex, required this.onSelect});
+
+  final int selectedIndex;
+  final ValueChanged<int> onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      key: const ValueKey('desktop-sidebar'),
+      width: 248,
+      color: scheme.surfaceContainerLow,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 18, 16, 14),
+            child: Row(
               children: [
-                Icon(Icons.graphic_eq_rounded, color: Color(0xFF7C5CFF)),
-                SizedBox(width: 8),
-                Text('OmniMusic'),
+                Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [scheme.primary, scheme.secondary],
+                    ),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    Icons.graphic_eq_rounded,
+                    size: 20,
+                    color: scheme.onPrimary,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'OmniMusic',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.3,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                ),
               ],
             ),
-            actions: [
-              IconButton(
-                key: const ValueKey('shell-command-palette'),
-                tooltip: 'Команды (Ctrl+K)',
-                onPressed: _openCommandPalette,
-                icon: const Icon(Icons.keyboard_command_key_rounded),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(12, 2, 12, 10),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var i = 0; i < _AppShellState._destinations.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: _SidebarNavItem(
+                        key: ValueKey('sidebar-nav-$i'),
+                        icon: _AppShellState._destinations[i].icon,
+                        label: _AppShellState._destinations[i].label,
+                        selected: selectedIndex == i,
+                        onTap: () => onSelect(i),
+                      ),
+                    ),
+                  const _SidebarSectionLabel(label: 'БИБЛИОТЕКА'),
+                  for (final entry in _AppShellState._libraryShortcuts)
+                    _SidebarRouteItem(
+                      key: ValueKey('sidebar-route-${entry.route}'),
+                      icon: entry.icon,
+                      label: entry.label,
+                      onTap: () => context.push(entry.route),
+                    ),
+                  const _SidebarSectionLabel(label: 'СИСТЕМА'),
+                  for (final entry in _AppShellState._systemShortcuts)
+                    _SidebarRouteItem(
+                      key: ValueKey('sidebar-route-${entry.route}'),
+                      icon: entry.icon,
+                      label: entry.label,
+                      onTap: () => context.push(entry.route),
+                    ),
+                ],
               ),
-              const VpnHeaderToggle(),
-              PopupMenuButton<String>(
-                key: const ValueKey('main-menu'),
-                tooltip: 'Меню',
-                onSelected: (value) {
-                  if (value == 'vpn') context.push('/vpn');
-                  if (value == 'diagnostics') context.push('/diagnostics');
-                  if (value == 'wave') context.push('/wave');
-                  if (value == 'dsp') context.push('/dsp');
-                  if (value == 'downloads') context.push('/downloads');
-                  if (value == 'clips') context.push('/clips');
-                  if (value == 'podcasts') context.push('/podcasts');
-                  if (value == 'playlists') context.push('/playlists');
-                  if (value == 'tools') context.push('/tools');
-                  if (value == 'qr') context.push('/qr');
-                  if (value == 'radio') context.push('/radio-tools');
-                  if (value == 'sync') context.push('/sync');
-                  if (value == 'settings') context.push('/settings');
-                },
-                itemBuilder: (context) => const [
-                  PopupMenuItem(
-                    value: 'wave',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.waves_rounded),
-                      title: Text('Моя волна, вкусы и плейлисты'),
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'dsp',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.tune_rounded),
-                      title: Text('DSP и эквалайзер'),
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'downloads',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.download_rounded),
-                      title: Text('Загрузки, хранилище и аудит'),
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'clips',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.movie_rounded),
-                      title: Text('Клипы и PiP'),
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'podcasts',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.podcasts_rounded),
-                      title: Text('Подкасты и аудиокниги'),
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'playlists',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.queue_music_rounded),
-                      title: Text('Плейлисты и экспорт'),
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'tools',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.lyrics_rounded),
-                      title: Text('Тексты, аккорды, теги и импорт'),
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'qr',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.qr_code_2_rounded),
-                      title: Text('QR-перенос и пейринг'),
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'radio',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.radio_rounded),
-                      title: Text('Радио: каталог, запись, будильники'),
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'sync',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.sync_rounded),
-                      title: Text('Синхронизация, бэкап и LAN'),
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'settings',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.system_update_rounded),
-                      title: Text('Обновления, сервисы и настройки'),
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'vpn',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.vpn_lock_rounded),
-                      title: Text('VPN и узлы'),
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'diagnostics',
-                    child: ListTile(
-                      dense: true,
-                      contentPadding: EdgeInsets.zero,
-                      leading: Icon(Icons.health_and_safety_rounded),
-                      title: Text('Здоровье и краш-логи'),
+            ),
+          ),
+          const _SidebarVpnCard(),
+        ],
+      ),
+    );
+  }
+}
+
+class _SidebarSectionLabel extends StatelessWidget {
+  const _SidebarSectionLabel({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 18, 12, 8),
+      child: Text(
+        label,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          fontSize: 10.5,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 1.1,
+          color: scheme.onSurfaceVariant.withValues(alpha: 0.4),
+        ),
+      ),
+    );
+  }
+}
+
+class _SidebarNavItem extends StatefulWidget {
+  const _SidebarNavItem({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  State<_SidebarNavItem> createState() => _SidebarNavItemState();
+}
+
+class _SidebarNavItemState extends State<_SidebarNavItem> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final primary = scheme.primary;
+    final selected = widget.selected;
+    final foreground = selected ? primary : scheme.onSurfaceVariant;
+    final background = selected
+        ? primary.withValues(alpha: 0.18)
+        : (_hover
+              ? scheme.onSurface.withValues(alpha: 0.05)
+              : Colors.transparent);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOut,
+        height: 44,
+        decoration: BoxDecoration(
+          color: background,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            color: selected
+                ? primary.withValues(alpha: 0.35)
+                : Colors.transparent,
+            width: 1,
+          ),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: widget.onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                children: [
+                  Icon(widget.icon, size: 20, color: foreground),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      widget.label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w600,
+                        letterSpacing: -0.1,
+                        color: foreground,
+                      ),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(width: 4),
-            ],
+            ),
           ),
-          body: Stack(
-            children: [
-              wide
-                  ? Row(
-                      children: [
-                        NavigationRail(
-                          selectedIndex: tab,
-                          onDestinationSelected: select,
-                          labelType: NavigationRailLabelType.all,
-                          destinations: [
-                            for (final d in _destinations)
-                              NavigationRailDestination(
-                                icon: Icon(d.icon),
-                                label: Text(d.label),
-                              ),
-                          ],
-                        ),
-                        const VerticalDivider(
-                          width: 1,
-                          color: Color(0xFF172033),
-                        ),
-                        Expanded(child: body),
-                      ],
-                    )
-                  : body,
-              if (_pocketCovered && settings.pocketLockEnabled)
-                Positioned.fill(
-                  child: Material(
-                    key: const ValueKey('pocket-lock-overlay'),
-                    color: Colors.black,
-                    child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(
-                            Icons.lock_rounded,
-                            size: 56,
-                            color: Colors.white70,
-                          ),
-                          const SizedBox(height: 12),
-                          const Text(
-                            'Pocket Lock: экран закрыт датчиком приближения',
-                            textAlign: TextAlign.center,
-                          ),
-                          const SizedBox(height: 12),
-                          OutlinedButton(
-                            key: const ValueKey('pocket-lock-unlock'),
-                            onPressed: () =>
-                                setState(() => _pocketCovered = false),
-                            child: const Text('Разблокировать'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          bottomNavigationBar: wide
-              ? const MiniPlayer()
-              : Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const MiniPlayer(),
-                    NavigationBar(
-                      selectedIndex: tab,
-                      onDestinationSelected: select,
-                      destinations: [
-                        for (final d in _destinations)
-                          NavigationDestination(
-                            icon: Icon(d.icon),
-                            label: d.label,
-                          ),
-                      ],
-                    ),
-                  ],
-                ),
         ),
       ),
     );
-    return KeyedSubtree(key: _navigatorKey, child: shell);
+  }
+}
+
+class _SidebarRouteItem extends StatefulWidget {
+  const _SidebarRouteItem({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  State<_SidebarRouteItem> createState() => _SidebarRouteItemState();
+}
+
+class _SidebarRouteItemState extends State<_SidebarRouteItem> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: Padding(
+        padding: const EdgeInsets.only(bottom: 2),
+        child: Material(
+          color: _hover
+              ? scheme.onSurface.withValues(alpha: 0.05)
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: widget.onTap,
+            child: SizedBox(
+              height: 38,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Row(
+                  children: [
+                    Icon(
+                      widget.icon,
+                      size: 18,
+                      color: _hover
+                          ? scheme.onSurface
+                          : scheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        widget.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                          color: _hover
+                              ? scheme.onSurface
+                              : scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SidebarVpnCard extends StatelessWidget {
+  const _SidebarVpnCard();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      key: const ValueKey('sidebar-vpn-card'),
+      margin: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF0C111C) : scheme.surfaceContainer,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: scheme.outlineVariant),
+      ),
+      child: Row(
+        children: [
+          const VpnHeaderToggle(),
+          const SizedBox(width: 4),
+          Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => context.push('/vpn'),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      'VPN',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      'Маршрутизация',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DesktopTopBar extends StatelessWidget {
+  const _DesktopTopBar({
+    required this.title,
+    required this.onOpenPalette,
+    required this.menu,
+  });
+
+  final String title;
+  final VoidCallback onOpenPalette;
+  final Widget menu;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      key: const ValueKey('desktop-top-bar'),
+      height: 56,
+      decoration: BoxDecoration(
+        border: Border(
+          bottom: BorderSide(color: scheme.outlineVariant, width: 1),
+        ),
+      ),
+      padding: const EdgeInsets.only(left: 24, right: 10),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.2,
+                color: scheme.onSurface,
+              ),
+            ),
+          ),
+          IconButton(
+            key: const ValueKey('shell-command-palette'),
+            tooltip: 'Команды (Ctrl+K)',
+            onPressed: onOpenPalette,
+            icon: const Icon(Icons.keyboard_command_key_rounded),
+          ),
+          menu,
+          const SizedBox(width: 4),
+        ],
+      ),
+    );
   }
 }
 

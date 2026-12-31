@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'omni_artwork.dart';
+
 /// Compact list row used by search/library/radio/queue surfaces.
 class MediaTile extends StatelessWidget {
   const MediaTile({
@@ -8,6 +10,7 @@ class MediaTile extends StatelessWidget {
     required this.subtitle,
     this.badges = const [],
     this.leadingIcon = Icons.music_note_rounded,
+    this.coverUrl,
     this.trailingText,
     this.trailing,
     this.onTap,
@@ -18,6 +21,7 @@ class MediaTile extends StatelessWidget {
   final String subtitle;
   final List<String> badges;
   final IconData leadingIcon;
+  final String? coverUrl;
   final String? trailingText;
   final Widget? trailing;
   final VoidCallback? onTap;
@@ -26,109 +30,118 @@ class MediaTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final visibleBadges = badges.take(3).toList();
+    final background = highlighted
+        ? scheme.primary.withValues(alpha: 0.12)
+        : scheme.surfaceContainerLow.withValues(alpha: 0.55);
+    final border = highlighted
+        ? BorderSide(color: scheme.primary.withValues(alpha: 0.35), width: 1)
+        : BorderSide(
+            color: scheme.outlineVariant.withValues(alpha: 0.16),
+            width: 0.5,
+          );
+
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Material(
-        color: highlighted
-            ? scheme.primary.withValues(alpha: 0.16)
-            : const Color(0xFF0B0F17),
-        borderRadius: BorderRadius.circular(14),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            child: Row(
-              children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(12),
-                    gradient: LinearGradient(
-                      colors: [
-                        scheme.primary.withValues(alpha: 0.55),
-                        scheme.secondary.withValues(alpha: 0.28),
+      child: Semantics(
+        button: onTap != null,
+        label: '$title, $subtitle',
+        child: Material(
+          color: background,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: border,
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              child: Row(
+                children: [
+                  OmniArtwork(
+                    url: coverUrl,
+                    size: 52,
+                    radius: 12,
+                    fallbackIcon: leadingIcon,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: scheme.onSurfaceVariant,
+                            fontSize: 12.5,
+                          ),
+                        ),
+                        if (visibleBadges.isNotEmpty) ...[
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              for (final badge in visibleBadges)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 7,
+                                    vertical: 2,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: scheme.onSurface.withValues(
+                                      alpha: 0.06,
+                                    ),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Text(
+                                    badge,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
                       ],
                     ),
                   ),
-                  child: Icon(leadingIcon, color: Colors.white, size: 22),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w600,
-                          fontSize: 15,
-                        ),
+                  if (trailingText != null) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      trailingText!,
+                      style: TextStyle(
+                        color: scheme.onSurfaceVariant.withValues(alpha: 0.85),
+                        fontSize: 12,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.58),
-                          fontSize: 12.5,
-                        ),
-                      ),
-                      if (badges.isNotEmpty) ...[
-                        const SizedBox(height: 6),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 4,
-                          children: [
-                            for (final badge in badges)
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                  vertical: 2,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: Colors.white.withValues(alpha: 0.06),
-                                  borderRadius: BorderRadius.circular(7),
-                                  border: Border.all(
-                                    color: Colors.white.withValues(alpha: 0.08),
-                                  ),
-                                ),
-                                child: Text(
-                                  badge,
-                                  style: TextStyle(
-                                    fontSize: 10.5,
-                                    fontWeight: FontWeight.w600,
-                                    color: Colors.white.withValues(alpha: 0.78),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                if (trailingText != null) ...[
-                  const SizedBox(width: 8),
-                  Text(
-                    trailingText!,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.55),
-                      fontSize: 12,
-                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
-                  ),
+                  ],
+                  ?trailing,
+                  if (onTap != null) ...[
+                    const SizedBox(width: 4),
+                    Icon(Icons.play_arrow_rounded, color: scheme.primary),
+                  ],
                 ],
-                ?trailing,
-                if (onTap != null) ...[
-                  const SizedBox(width: 4),
-                  Icon(Icons.play_arrow_rounded, color: scheme.primary),
-                ],
-              ],
+              ),
             ),
           ),
         ),

@@ -1,16 +1,21 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
 import '../../core/app_settings.dart';
 import '../../core/core_bridge.dart';
+import '../../core/database/app_database_repo.dart';
 import '../../core/platform_services.dart';
 import '../../core/providers.dart';
 import '../../core/public_keys.dart';
 import '../../core/secret_store.dart';
 import '../../src/rust/api.dart' as rust;
+import '../backup/backup_controller.dart';
 import '../trackers/tracker_controller.dart';
 import '../vpn/vpn_controller.dart';
 
@@ -192,6 +197,215 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     input.dispose();
   }
 
+  BackupController _backupController() {
+    final bridge = ref.read(coreBridgeProvider);
+    final db = ref.read(appDatabaseProvider);
+    return BackupController(
+      supportDir: Directory(ref.read(storageRootProvider)),
+      encrypt: bridge.backupEncrypt,
+      decrypt: bridge.backupDecrypt,
+      checkpointWal: () async {
+        await db.customSelect('PRAGMA wal_checkpoint(TRUNCATE)').get();
+      },
+      loadSettings: () => db.getSetting('app.settings'),
+    );
+  }
+
+  String _backupStamp(DateTime now) {
+    String two(int value) => value.toString().padLeft(2, '0');
+    return '${now.year}${two(now.month)}${two(now.day)}-'
+        '${two(now.hour)}${two(now.minute)}';
+  }
+
+  Future<String?> _promptBackupPassword({
+    required String title,
+    required String message,
+    String confirmLabel = 'Продолжить',
+    bool requireNonEmpty = false,
+  }) async {
+    final input = TextEditingController();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: SizedBox(
+          width: 380,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(message, style: const TextStyle(fontSize: 12.5)),
+              const SizedBox(height: 10),
+              TextField(
+                key: const ValueKey('settings-backup-password-field'),
+                controller: input,
+                autofocus: true,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  isDense: true,
+                  labelText: 'Пароль',
+                ),
+                onSubmitted: (value) {
+                  if (requireNonEmpty && value.isEmpty) return;
+                  Navigator.of(dialogContext).pop(value);
+                },
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('settings-backup-password-cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            key: const ValueKey('settings-backup-password-confirm'),
+            onPressed: () {
+              if (requireNonEmpty && input.text.isEmpty) return;
+              Navigator.of(dialogContext).pop(input.text);
+            },
+            child: Text(confirmLabel),
+          ),
+        ],
+      ),
+    );
+    input.dispose();
+    return result;
+  }
+
+  Future<void> _exportBackup() async {
+    final password = await _promptBackupPassword(
+      title: 'Экспорт резервной копии',
+      message:
+          'Укажите пароль, чтобы зашифровать файл (Argon2id + AES-GCM), '
+          'или оставьте поле пустым для копии без шифрования.',
+    );
+    if (password == null || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _info = null;
+    });
+    try {
+      final json = await _backupController().exportBackupJson(
+        password: password.isEmpty ? null : password,
+      );
+      final uri = await FilePicker.saveFile(
+        fileName: 'omnimusic-backup-${_backupStamp(DateTime.now())}.json',
+        bytes: Uint8List.fromList(utf8.encode(json)),
+        mimeType: 'application/json',
+        dialogTitle: 'Сохранить резервную копию OmniMusic',
+      );
+      if (!mounted) return;
+      if (uri != null) {
+        final savedPath = uri.scheme == 'file' ? uri.toFilePath() : uri.path;
+        setState(() {
+          _info = savedPath.isEmpty
+              ? 'Резервная копия сохранена'
+              : 'Резервная копия сохранена: $savedPath';
+        });
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Экспорт резервной копии: $error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _restoreBackup() async {
+    final picked = await FilePicker.pickFile(
+      dialogTitle: 'Выберите файл резервной копии',
+      type: FileType.custom,
+      allowedExtensions: const ['json'],
+    );
+    if (picked == null || !mounted) return;
+    final Uint8List raw;
+    try {
+      raw = await picked.readAsBytes();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Чтение файла копии: $error');
+      return;
+    }
+    final String text;
+    try {
+      text = utf8.decode(raw);
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _error = 'Файл резервной копии повреждён');
+      return;
+    }
+    var password = '';
+    if (backupRequiresPassword(text)) {
+      final entered = await _promptBackupPassword(
+        title: 'Пароль резервной копии',
+        message:
+            'Файл зашифрован. Введите пароль, который задали при экспорте.',
+        confirmLabel: 'Расшифровать',
+        requireNonEmpty: true,
+      );
+      if (entered == null || !mounted) return;
+      password = entered;
+    }
+    if (!mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Восстановить данные из копии?'),
+        content: const Text(
+          'Текущая медиатека, плейлисты, история и настройки будут заменены '
+          'данными из копии после перезапуска приложения. Текущая база '
+          'сохранится в папке backups на случай отката. Секреты '
+          '(пароли и токены) в копию не входят и останутся как есть.',
+        ),
+        actions: [
+          TextButton(
+            key: const ValueKey('settings-backup-restore-cancel'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            key: const ValueKey('settings-backup-restore-confirm'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('Восстановить'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+      _info = null;
+    });
+    try {
+      await _backupController().importBackupJson(
+        text,
+        password: password.isEmpty ? null : password,
+        supportDir: Directory(ref.read(storageRootProvider)),
+      );
+      if (!mounted) return;
+      setState(
+        () => _info = 'Данные восстановлены при следующем запуске. Текущая база сохранена в backups.',
+      );
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Данные восстановлены. Перезапустите приложение.'),
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      final message = 'Восстановление из копии: $error';
+      setState(() => _error = message);
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _checkUpdate() async {
     final bridge = ref.read(coreBridgeProvider);
     final (mode, proxyPort) = _route();
@@ -253,7 +467,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final scheme = Theme.of(context).colorScheme;
     final check = _check;
     return Scaffold(
-      appBar: AppBar(title: const Text('Обновления, сервисы и эндпоинты')),
+      appBar: AppBar(title: const Text('Настройки')),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         children: [
@@ -262,8 +476,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           _Card(
             title: 'Обновление приложения',
             subtitle:
-                'Ядро: ${bridge.coreVersion()} · ${Platform.operatingSystem} · '
-                'проверка latest.json из GitHub Releases, SHA-256 обязателен.',
+                'Версия ядра: ${bridge.coreVersion()} · ${Platform.operatingSystem}. '
+                'Обновления загружаются из GitHub Releases с проверкой SHA-256.',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -787,6 +1001,46 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 ),
               );
             },
+          ),
+          _Card(
+            title: 'Данные и резервная копия',
+            subtitle:
+                'Полная копия базы: медиатека, плейлисты, история, настройки и кэш текстов '
+                'в одном JSON-файле. Секреты из защищённого хранилища в копию не попадают.',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  children: [
+                    FilledButton.icon(
+                      key: const ValueKey('settings-backup-export'),
+                      onPressed: _busy ? null : _exportBackup,
+                      icon: const Icon(Icons.backup_rounded, size: 18),
+                      label: const Text('Экспортировать резервную копию'),
+                    ),
+                    OutlinedButton.icon(
+                      key: const ValueKey('settings-backup-restore'),
+                      onPressed: _busy ? null : _restoreBackup,
+                      icon: const Icon(Icons.restore_rounded, size: 18),
+                      label: const Text('Восстановить из копии'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Пароль шифрует файл (Argon2id + AES-GCM). Восстановление '
+                  'применяется после перезапуска, текущая база сначала '
+                  'сохраняется в папку backups.',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    height: 1.35,
+                    color: Colors.white.withValues(alpha: 0.55),
+                  ),
+                ),
+              ],
+            ),
           ),
           Consumer(
             builder: (context, ref, _) {
