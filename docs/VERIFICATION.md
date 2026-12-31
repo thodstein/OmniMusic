@@ -902,5 +902,28 @@ translate_ai/load_sidecar` в core_api/FRB; `lyrics_rich.dart`, karaoke-ренд
   загрузки Rust помечает запись и игнорирует результат (без реального abort); Cast — DLNA-рендереры
   без DIAL/Chromecast; микрофонное распознавание, native-виджеты, визуальный редактор
   Smart-playlists не сделаны.
-- Windows C++ runner (трей/хуки/click-through) и релизная сборка APK проверяются в CI; локально
-  C++ не компилировался. Живой device/DHU/AVRCP и YouTube из РФ недоступны в среде.
+- Windows-сборка `flutter build windows --release --no-pub` успешно собрана локально (включая
+  новый C++ раннер: трей/хуки/click-through), но визуально/вживую трей, хоткеи и HUD не проверялись
+  без интерактивного запуска. Живой device/DHU/AVRCP и YouTube из РФ недоступны в среде.
+
+### 16.4. Релиз 0.8.0
+
+- **Git:** коммит `800b273a36c7dbfaec189d5caf8f87051971266a` в `main`, подписанный тег `v0.8.0`
+  (`Good "git" signature ... ED25519 SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`).
+- **CI:** run `53046045044` на `800b273` — **success** (`check-all`, `native-android`, `bench`).
+- **Release workflow:** run `53046085919` по тегу `v0.8.0` — **success**
+  (verify → android-arm64 + windows-x64 → publish-release).
+  GitHub Release https://github.com/thodstein/OmniMusic/releases/tag/v0.8.0
+  (`latest.json` 58 601 байт, отдаёт `tag=v0.8.0`, `version=0.8.0`):
+  - `omnimusic-0.8.0-android-arm64-v8a.apk` — 51 632 409 байт (49.2 MiB),
+    SHA-256 `7d43d49775326d2af549757395bbe7383543383a98304feece0c78f630d97077`;
+  - `omnimusic-0.8.0-windows-x64.zip` — 73 449 737 байт (70.0 MiB),
+    SHA-256 `644d893e458730e6740e171bc39f8f6e281b0962347d8899963db7b7edaa5ee5`;
+  - `SHA256SUMS` и `latest.json` совпадают с фактическими хешами скачанных файлов;
+  - скачанный APK: `versionCode='2012' versionName='0.8.0'`, `minSdkVersion:'26'`,
+    `REQUEST_INSTALL_PACKAGES`, `FileProvider` authority `dev.thodstein.omnimusic.updates`;
+  - `apksigner verify --verbose --print-certs --min-sdk-version 23`: `v1=true`, `v2=true`,
+    `v3=true`; `CN=OmniMusic` SHA-256
+    `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5`;
+  - `cargo xtask apk-size-check`: APK 49.2 MiB (139 записей, `arm64-v8a`, libs OK), Windows ZIP
+    70.0 MiB (42 записи, `omnimusic.exe=true sing-box.exe=true`) — `apk-size-check: OK`.

@@ -99,6 +99,11 @@ Metrolist, Namida, SimpMusic, OuterTune, MusicPod):
   Windows (трей, close-to-tray, глобальные медиа-клавиши, click-through HUD, C++ runner).
 - **Native Android:** AlarmManager + boot + уведомления/запуск, QS Tile, Android TV (leanback,
   banner), полный en-перевод строк, JVM-тесты (AlarmScheduler 12, LocalizationParity 3 и др.).
+- **Проверки/релиз 0.8.0:** `check-all` **20/20 PASS** (Rust 470, Flutter 186), `bench` 10/10,
+  `flutter build windows --release` — `Built ... omnimusic.exe`, native JVM 53 теста; коммит
+  `800b273`, тег `v0.8.0`, CI run `53046045044` и Release run `53046085919` — **success**;
+  APK `51 632 409` б (SHA-256 `7d43d497…7077`), ZIP `73 449 737` б (SHA-256 `644d893e…5ee5`);
+  детали — `docs/VERIFICATION.md` §16.4.
 - **Честные остатки 0.8.0:** Flutter-локаль ru/en не завершена (только native); авто-синк/офлайн-
   дельта и native TLS/LAN UI; MPD `consume`; отмена активной загрузки помечает и игнорирует
   результат; Cast — DLNA без DIAL; микрофонное распознавание, native-виджеты, визуальный редактор
