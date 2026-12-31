@@ -8,8 +8,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_intents.dart';
 import '../../core/app_settings.dart';
+import '../../core/omni_tokens.dart';
 import '../../core/platform_services.dart';
 import '../../core/providers.dart';
+import '../../widgets/aurora_backdrop.dart';
 import '../../widgets/mini_player.dart';
 import '../../widgets/now_playing_panel.dart';
 import '../../widgets/vpn_header_toggle.dart';
@@ -49,14 +51,108 @@ class _AppShellState extends ConsumerState<AppShell> {
     (icon: Icons.waves_rounded, label: 'Моя волна', route: '/wave'),
   ];
 
-  static const _systemShortcuts = [
+  static const _toolShortcuts = [
+    (icon: Icons.graphic_eq_rounded, label: 'DSP', route: '/dsp'),
     (icon: Icons.tune_rounded, label: 'Инструменты', route: '/tools'),
     (icon: Icons.sync_rounded, label: 'Синхронизация', route: '/sync'),
-    (icon: Icons.settings_rounded, label: 'Настройки', route: '/settings'),
   ];
 
-  static const _wideBreakpoint = 1000.0;
-  static const _nowPlayingPanelBreakpoint = 1380.0;
+  static const _systemShortcuts = [
+    (icon: Icons.vpn_lock_rounded, label: 'VPN', route: '/vpn'),
+    (icon: Icons.settings_rounded, label: 'Настройки', route: '/settings'),
+    (
+      icon: Icons.health_and_safety_rounded,
+      label: 'Диагностика',
+      route: '/diagnostics',
+    ),
+  ];
+
+  /// Secondary destinations grouped for the mobile end drawer and desktop groups.
+  static const _secondaryGroups = <({String title, List<_RouteEntry> items})>[
+    (
+      title: 'Библиотека',
+      items: [
+        _RouteEntry(
+          icon: Icons.queue_music_rounded,
+          label: 'Плейлисты',
+          route: '/playlists',
+        ),
+        _RouteEntry(
+          icon: Icons.download_rounded,
+          label: 'Загрузки',
+          route: '/downloads',
+        ),
+        _RouteEntry(
+          icon: Icons.podcasts_rounded,
+          label: 'Подкасты',
+          route: '/podcasts',
+        ),
+        _RouteEntry(
+          icon: Icons.movie_rounded,
+          label: 'Клипы и PiP',
+          route: '/clips',
+        ),
+      ],
+    ),
+    (
+      title: 'Инструменты',
+      items: [
+        _RouteEntry(
+          icon: Icons.graphic_eq_rounded,
+          label: 'DSP и эквалайзер',
+          route: '/dsp',
+        ),
+        _RouteEntry(
+          icon: Icons.radio_rounded,
+          label: 'Радио-инструменты',
+          route: '/radio-tools',
+        ),
+        _RouteEntry(
+          icon: Icons.tune_rounded,
+          label: 'Инструменты',
+          route: '/tools',
+        ),
+        _RouteEntry(
+          icon: Icons.sync_rounded,
+          label: 'Синхронизация',
+          route: '/sync',
+        ),
+      ],
+    ),
+    (
+      title: 'Система',
+      items: [
+        _RouteEntry(
+          icon: Icons.vpn_lock_rounded,
+          label: 'VPN и узлы',
+          route: '/vpn',
+        ),
+        _RouteEntry(
+          icon: Icons.health_and_safety_rounded,
+          label: 'Диагностика',
+          route: '/diagnostics',
+        ),
+        _RouteEntry(
+          icon: Icons.settings_rounded,
+          label: 'Настройки',
+          route: '/settings',
+        ),
+        _RouteEntry(
+          icon: Icons.picture_in_picture_alt_rounded,
+          label: 'HUD',
+          route: '/hud',
+        ),
+        _RouteEntry(
+          icon: Icons.qr_code_2_rounded,
+          label: 'QR-перенос',
+          route: '/qr',
+        ),
+      ],
+    ),
+  ];
+
+  static const _wideBreakpoint = OmniBreakpoints.shell;
+  static const _nowPlayingPanelBreakpoint = OmniBreakpoints.nowPlayingPanel;
 
   static const _pages = [
     HomeWavePage(),
@@ -203,6 +299,8 @@ class _AppShellState extends ConsumerState<AppShell> {
 
   StreamSubscription<bool>? _proximitySub;
   StreamSubscription<String>? _deepLinkSub;
+  final GlobalKey<ScaffoldState> _mobileScaffoldKey =
+      GlobalKey<ScaffoldState>();
   bool _pocketCovered = false;
   bool _intentsHandled = false;
 
@@ -421,9 +519,19 @@ class _AppShellState extends ConsumerState<AppShell> {
     return PopupMenuButton<String>(
       key: const ValueKey('main-menu'),
       tooltip: 'Меню',
+      icon: const Icon(Icons.menu_rounded),
       onSelected: _onMenuSelected,
       itemBuilder: (context) => _menuItems,
     );
+  }
+
+  void _openMobileMenu() {
+    _mobileScaffoldKey.currentState?.openEndDrawer();
+  }
+
+  void _openDrawerRoute(String route) {
+    _mobileScaffoldKey.currentState?.closeEndDrawer();
+    unawaited(context.push(route));
   }
 
   Widget _buildPocketOverlay() {
@@ -452,20 +560,48 @@ class _AppShellState extends ConsumerState<AppShell> {
     );
   }
 
-  Widget _buildBrandMark(ColorScheme scheme) {
+  Widget _buildBrandMark(ColorScheme scheme, {double size = 34}) {
+    final radius = size * 0.3;
     return Container(
-      width: 32,
-      height: 32,
+      width: size,
+      height: size,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(10),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [scheme.primary, scheme.secondary],
-        ),
+        borderRadius: BorderRadius.circular(radius),
+        gradient: OmniGradients.brand(scheme.primary, scheme.secondary),
+        boxShadow: [
+          BoxShadow(
+            color: scheme.primary.withValues(alpha: 0.32),
+            blurRadius: 14,
+            spreadRadius: -4,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
       alignment: Alignment.center,
-      child: Icon(Icons.graphic_eq_rounded, color: scheme.onPrimary, size: 20),
+      child: Icon(
+        Icons.graphic_eq_rounded,
+        color: scheme.onPrimary,
+        size: size * 0.6,
+      ),
+    );
+  }
+
+  Widget _buildBrandWordmark(ColorScheme scheme) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _buildBrandMark(scheme),
+        const SizedBox(width: OmniSpace.sm + 2),
+        Text(
+          'OmniMusic',
+          style: TextStyle(
+            fontSize: 20,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.3,
+            color: scheme.onSurface,
+          ),
+        ),
+      ],
     );
   }
 
@@ -473,14 +609,8 @@ class _AppShellState extends ConsumerState<AppShell> {
     return AppBar(
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
-      title: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _buildBrandMark(scheme),
-          const SizedBox(width: 10),
-          const Text('OmniMusic'),
-        ],
-      ),
+      titleSpacing: OmniSpace.lg,
+      title: _buildBrandWordmark(scheme),
       actions: [
         IconButton(
           key: const ValueKey('shell-command-palette'),
@@ -489,34 +619,150 @@ class _AppShellState extends ConsumerState<AppShell> {
           icon: const Icon(Icons.keyboard_command_key_rounded),
         ),
         const VpnHeaderToggle(),
-        _buildMainMenu(),
-        const SizedBox(width: 4),
+        IconButton(
+          key: const ValueKey('main-menu'),
+          tooltip: 'Меню',
+          onPressed: _openMobileMenu,
+          icon: const Icon(Icons.menu_rounded),
+        ),
+        const SizedBox(width: OmniSpace.xxs),
       ],
     );
   }
 
-  Widget _buildMobileNavigation(
+  Widget _buildMobileNavPill(
     ColorScheme scheme,
     int index,
     void Function(int) select,
   ) {
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        border: Border(top: BorderSide(color: scheme.outlineVariant, width: 1)),
+    final dark = scheme.brightness == Brightness.dark;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(OmniSpace.md, 0, OmniSpace.md, 10),
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: OmniGlass(
+            borderRadius: BorderRadius.circular(OmniRadii.pill),
+            blurSigma: 22,
+            tintOpacity: dark ? 0.86 : 0.9,
+            padding: const EdgeInsets.all(OmniSpace.xs),
+            shadows: OmniShadows.floating(scheme.primary, dark: dark),
+            child: Row(
+              children: [
+                for (var i = 0; i < _destinations.length; i++)
+                  Expanded(
+                    child: _MobileNavPillItem(
+                      key: ValueKey('mobile-nav-$i'),
+                      icon: _destinations[i].icon,
+                      label: _destinations[i].label,
+                      selected: index == i,
+                      onTap: () => select(i),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
       ),
-      child: NavigationBar(
-        selectedIndex: index,
-        onDestinationSelected: select,
-        height: 68,
-        elevation: 0,
-        backgroundColor: scheme.surfaceContainerLow,
-        surfaceTintColor: Colors.transparent,
-        indicatorColor: scheme.primary.withValues(alpha: 0.22),
-        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-        destinations: [
-          for (final d in _destinations)
-            NavigationDestination(icon: Icon(d.icon), label: d.label),
-        ],
+    );
+  }
+
+  Widget _buildMobileDrawer(ColorScheme scheme) {
+    final isDark = scheme.brightness == Brightness.dark;
+    return Drawer(
+      key: const ValueKey('mobile-menu-drawer'),
+      width: 320,
+      backgroundColor: isDark ? scheme.surface : scheme.surfaceContainerLow,
+      child: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(
+            OmniSpace.md,
+            OmniSpace.lg,
+            OmniSpace.md,
+            OmniSpace.xxl,
+          ),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                OmniSpace.xxs,
+                0,
+                OmniSpace.xxs,
+                OmniSpace.sm,
+              ),
+              child: Row(
+                children: [
+                  _buildBrandMark(scheme, size: 40),
+                  const SizedBox(width: OmniSpace.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          'Разделы',
+                          style: TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            letterSpacing: -0.2,
+                            color: scheme.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'Библиотека, инструменты и система',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            for (final group in _secondaryGroups) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  OmniSpace.sm,
+                  OmniSpace.lg,
+                  OmniSpace.sm,
+                  OmniSpace.xs,
+                ),
+                child: Text(
+                  group.title,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.1,
+                    color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+                  ),
+                ),
+              ),
+              for (final entry in group.items)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: ListTile(
+                    key: ValueKey('drawer-route-${entry.route}'),
+                    dense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: OmniSpace.md,
+                    ),
+                    leading: Icon(entry.icon, size: 20),
+                    title: Text(entry.label),
+                    trailing: Icon(
+                      Icons.chevron_right_rounded,
+                      size: 18,
+                      color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
+                    ),
+                    onTap: () => _openDrawerRoute(entry.route),
+                  ),
+                ),
+            ],
+          ],
+        ),
       ),
     );
   }
@@ -556,6 +802,7 @@ class _AppShellState extends ConsumerState<AppShell> {
     if (wide) {
       scaffold = Scaffold(
         key: const ValueKey('app-shell'),
+        backgroundColor: Colors.transparent,
         body: Stack(
           children: [
             Row(
@@ -579,7 +826,8 @@ class _AppShellState extends ConsumerState<AppShell> {
                     ],
                   ),
                 ),
-                if (showNowPlayingPanel) const NowPlayingPanel(),
+                if (showNowPlayingPanel)
+                  const NowPlayingPanel(width: OmniSizes.nowPlayingPanelWidth),
               ],
             ),
             ?pocketOverlay,
@@ -588,16 +836,24 @@ class _AppShellState extends ConsumerState<AppShell> {
         bottomNavigationBar: const MiniPlayer(),
       );
     } else {
-      scaffold = Scaffold(
+      scaffold = KeyedSubtree(
         key: const ValueKey('app-shell'),
-        appBar: _buildMobileAppBar(scheme),
-        body: Stack(children: [pages, ?pocketOverlay]),
-        bottomNavigationBar: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const MiniPlayer(),
-            _buildMobileNavigation(scheme, index, select),
-          ],
+        child: Scaffold(
+          key: _mobileScaffoldKey,
+          backgroundColor: Colors.transparent,
+          appBar: _buildMobileAppBar(scheme),
+          endDrawer: _buildMobileDrawer(scheme),
+          body: Stack(children: [pages, ?pocketOverlay]),
+          bottomNavigationBar: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const MiniPlayer(),
+                _buildMobileNavPill(scheme, index, select),
+              ],
+            ),
+          ),
         ),
       );
     }
@@ -611,9 +867,100 @@ class _AppShellState extends ConsumerState<AppShell> {
         const SingleActivator(LogicalKeyboardKey.keyL, control: true): () =>
             ref.read(playerControllerProvider.notifier).toggleLyrics(),
       },
-      child: Focus(autofocus: true, child: scaffold),
+      child: Focus(
+        autofocus: true,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [const AuroraBackdrop(), scaffold],
+        ),
+      ),
     );
     return KeyedSubtree(key: _navigatorKey, child: shell);
+  }
+}
+
+class _RouteEntry {
+  const _RouteEntry({
+    required this.icon,
+    required this.label,
+    required this.route,
+  });
+
+  final IconData icon;
+  final String label;
+  final String route;
+}
+
+class _MobileNavPillItem extends StatelessWidget {
+  const _MobileNavPillItem({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final foreground = selected ? scheme.primary : scheme.onSurfaceVariant;
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: label,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(OmniRadii.pill),
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: OmniMotion.normal,
+            curve: OmniMotion.emphasized,
+            height: 52,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(OmniRadii.pill),
+              gradient: selected
+                  ? OmniGradients.accent(
+                      scheme.primary.withValues(alpha: 0.26),
+                      scheme.secondary.withValues(alpha: 0.16),
+                    )
+                  : null,
+              border: Border.all(
+                color: selected
+                    ? scheme.primary.withValues(alpha: 0.34)
+                    : Colors.transparent,
+                width: 1,
+              ),
+            ),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 22, color: foreground),
+                const SizedBox(height: 2),
+                Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    letterSpacing: 0.1,
+                    color: selected
+                        ? scheme.onSurface
+                        : scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }
 
@@ -628,13 +975,30 @@ class _DesktopSidebar extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Container(
       key: const ValueKey('desktop-sidebar'),
-      width: 248,
-      color: scheme.surfaceContainerLow,
+      width: OmniSizes.sidebarWidth,
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Color.alphaBlend(
+              scheme.primary.withValues(alpha: 0.06),
+              scheme.surfaceContainerLow,
+            ),
+            scheme.surfaceContainerLow,
+          ],
+        ),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 18, 16, 14),
+            padding: const EdgeInsets.fromLTRB(
+              OmniSpace.lg,
+              18,
+              OmniSpace.lg,
+              14,
+            ),
             child: Row(
               children: [
                 Container(
@@ -642,11 +1006,18 @@ class _DesktopSidebar extends StatelessWidget {
                   height: 36,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: [scheme.primary, scheme.secondary],
+                    gradient: OmniGradients.brand(
+                      scheme.primary,
+                      scheme.secondary,
                     ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: scheme.primary.withValues(alpha: 0.32),
+                        blurRadius: 14,
+                        spreadRadius: -4,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
                   ),
                   alignment: Alignment.center,
                   child: Icon(
@@ -655,7 +1026,7 @@ class _DesktopSidebar extends StatelessWidget {
                     color: scheme.onPrimary,
                   ),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: OmniSpace.sm + 2),
                 Expanded(
                   child: Text(
                     'OmniMusic',
@@ -674,7 +1045,12 @@ class _DesktopSidebar extends StatelessWidget {
           ),
           Expanded(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(12, 2, 12, 10),
+              padding: const EdgeInsets.fromLTRB(
+                OmniSpace.md,
+                2,
+                OmniSpace.md,
+                10,
+              ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -691,6 +1067,14 @@ class _DesktopSidebar extends StatelessWidget {
                     ),
                   const _SidebarSectionLabel(label: 'БИБЛИОТЕКА'),
                   for (final entry in _AppShellState._libraryShortcuts)
+                    _SidebarRouteItem(
+                      key: ValueKey('sidebar-route-${entry.route}'),
+                      icon: entry.icon,
+                      label: entry.label,
+                      onTap: () => context.push(entry.route),
+                    ),
+                  const _SidebarSectionLabel(label: 'ИНСТРУМЕНТЫ'),
+                  for (final entry in _AppShellState._toolShortcuts)
                     _SidebarRouteItem(
                       key: ValueKey('sidebar-route-${entry.route}'),
                       icon: entry.icon,
@@ -725,7 +1109,12 @@ class _SidebarSectionLabel extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 18, 12, 8),
+      padding: const EdgeInsets.fromLTRB(
+        OmniSpace.md,
+        18,
+        OmniSpace.md,
+        OmniSpace.sm,
+      ),
       child: Text(
         label,
         maxLines: 1,
@@ -734,7 +1123,7 @@ class _SidebarSectionLabel extends StatelessWidget {
           fontSize: 10.5,
           fontWeight: FontWeight.w700,
           letterSpacing: 1.1,
-          color: scheme.onSurfaceVariant.withValues(alpha: 0.4),
+          color: scheme.onSurfaceVariant.withValues(alpha: 0.55),
         ),
       ),
     );
@@ -768,25 +1157,33 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
     final primary = scheme.primary;
     final selected = widget.selected;
     final foreground = selected ? primary : scheme.onSurfaceVariant;
-    final background = selected
-        ? primary.withValues(alpha: 0.18)
-        : (_hover
-              ? scheme.onSurface.withValues(alpha: 0.05)
-              : Colors.transparent);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
-        curve: Curves.easeOut,
+        duration: OmniMotion.fast,
+        curve: OmniMotion.emphasized,
         height: 44,
         decoration: BoxDecoration(
-          color: background,
-          borderRadius: BorderRadius.circular(12),
+          color: selected || _hover ? null : Colors.transparent,
+          gradient: selected
+              ? OmniGradients.accent(
+                  primary.withValues(alpha: 0.24),
+                  scheme.secondary.withValues(alpha: 0.10),
+                )
+              : _hover
+              ? LinearGradient(
+                  colors: [
+                    scheme.onSurface.withValues(alpha: 0.05),
+                    scheme.onSurface.withValues(alpha: 0.03),
+                  ],
+                )
+              : null,
+          borderRadius: BorderRadius.circular(OmniRadii.md + 2),
           border: Border.all(
             color: selected
-                ? primary.withValues(alpha: 0.35)
+                ? primary.withValues(alpha: 0.32)
                 : Colors.transparent,
             width: 1,
           ),
@@ -794,14 +1191,14 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
         child: Material(
           color: Colors.transparent,
           child: InkWell(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(OmniRadii.md + 2),
             onTap: widget.onTap,
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
+              padding: const EdgeInsets.symmetric(horizontal: OmniSpace.md),
               child: Row(
                 children: [
                   Icon(widget.icon, size: 20, color: foreground),
-                  const SizedBox(width: 12),
+                  const SizedBox(width: OmniSpace.md),
                   Expanded(
                     child: Text(
                       widget.label,
@@ -813,10 +1210,25 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
                             ? FontWeight.w700
                             : FontWeight.w600,
                         letterSpacing: -0.1,
-                        color: foreground,
+                        color: selected ? scheme.onSurface : foreground,
                       ),
                     ),
                   ),
+                  if (selected)
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: primary,
+                        boxShadow: [
+                          BoxShadow(
+                            color: primary.withValues(alpha: 0.55),
+                            blurRadius: 8,
+                          ),
+                        ],
+                      ),
+                    ),
                 ],
               ),
             ),
@@ -859,14 +1271,14 @@ class _SidebarRouteItemState extends State<_SidebarRouteItem> {
           color: _hover
               ? scheme.onSurface.withValues(alpha: 0.05)
               : Colors.transparent,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(OmniRadii.md),
           child: InkWell(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(OmniRadii.md),
             onTap: widget.onTap,
             child: SizedBox(
               height: 38,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 12),
+                padding: const EdgeInsets.symmetric(horizontal: OmniSpace.md),
                 child: Row(
                   children: [
                     Icon(
@@ -902,38 +1314,68 @@ class _SidebarRouteItemState extends State<_SidebarRouteItem> {
   }
 }
 
-class _SidebarVpnCard extends StatelessWidget {
+class _SidebarVpnCard extends ConsumerWidget {
   const _SidebarVpnCard();
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      key: const ValueKey('sidebar-vpn-card'),
-      margin: const EdgeInsets.fromLTRB(12, 6, 12, 12),
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF0C111C) : scheme.surfaceContainer,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: scheme.outlineVariant),
+    final vpn = ref.watch(vpnControllerProvider);
+    final running = vpn.isRunning;
+    final accent = running ? scheme.secondary : scheme.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        OmniSpace.md,
+        OmniSpace.xs,
+        OmniSpace.md,
+        OmniSpace.md,
       ),
-      child: Row(
-        children: [
-          const VpnHeaderToggle(),
-          const SizedBox(width: 4),
-          Expanded(
-            child: InkWell(
-              borderRadius: BorderRadius.circular(10),
-              onTap: () => context.push('/vpn'),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+      child: InkWell(
+        key: const ValueKey('sidebar-vpn-card'),
+        borderRadius: BorderRadius.circular(OmniRadii.lg),
+        onTap: () => context.push('/vpn'),
+        child: AnimatedContainer(
+          duration: OmniMotion.normal,
+          curve: OmniMotion.standard,
+          padding: const EdgeInsets.all(OmniSpace.md),
+          decoration: BoxDecoration(
+            color: Color.alphaBlend(
+              accent.withValues(alpha: running ? 0.10 : 0.04),
+              scheme.surface,
+            ),
+            borderRadius: BorderRadius.circular(OmniRadii.lg),
+            border: Border.all(
+              color: running
+                  ? scheme.secondary.withValues(alpha: 0.45)
+                  : scheme.outlineVariant,
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: accent.withValues(alpha: 0.16),
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  running ? Icons.shield_rounded : Icons.shield_outlined,
+                  size: 18,
+                  color: accent,
+                ),
+              ),
+              const SizedBox(width: OmniSpace.sm + 2),
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      'VPN',
+                      running ? 'VPN активен' : 'VPN выключен',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: TextStyle(
                         fontSize: 13,
                         fontWeight: FontWeight.w700,
@@ -942,7 +1384,9 @@ class _SidebarVpnCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 1),
                     Text(
-                      'Маршрутизация',
+                      running
+                          ? '127.0.0.1:${vpn.activePort ?? '—'}'
+                          : 'Маршрутизация РФ · EU',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -953,9 +1397,14 @@ class _SidebarVpnCard extends StatelessWidget {
                   ],
                 ),
               ),
-            ),
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 18,
+                color: scheme.onSurfaceVariant.withValues(alpha: 0.6),
+              ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
@@ -975,15 +1424,17 @@ class _DesktopTopBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final isDark = scheme.brightness == Brightness.dark;
     return Container(
       key: const ValueKey('desktop-top-bar'),
-      height: 56,
+      height: 60,
       decoration: BoxDecoration(
+        color: scheme.surfaceContainerLowest,
         border: Border(
           bottom: BorderSide(color: scheme.outlineVariant, width: 1),
         ),
       ),
-      padding: const EdgeInsets.only(left: 24, right: 10),
+      padding: const EdgeInsets.only(left: OmniSpace.xxl, right: 10),
       child: Row(
         children: [
           Expanded(
@@ -992,21 +1443,82 @@ class _DesktopTopBar extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.w700,
-                letterSpacing: -0.2,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.3,
                 color: scheme.onSurface,
               ),
             ),
           ),
-          IconButton(
-            key: const ValueKey('shell-command-palette'),
-            tooltip: 'Команды (Ctrl+K)',
-            onPressed: onOpenPalette,
-            icon: const Icon(Icons.keyboard_command_key_rounded),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 340),
+            child: Material(
+              color: isDark
+                  ? Colors.white.withValues(alpha: 0.05)
+                  : scheme.surfaceContainerLow,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(OmniRadii.pill),
+                side: BorderSide(color: scheme.outlineVariant),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                key: const ValueKey('shell-command-palette'),
+                onTap: onOpenPalette,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: OmniSpace.md,
+                    vertical: 8,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.search_rounded,
+                        size: 18,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: OmniSpace.sm),
+                      Expanded(
+                        child: Text(
+                          'Поиск или команда…',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: OmniSpace.sm),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 7,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.onSurface.withValues(alpha: 0.06),
+                          borderRadius: BorderRadius.circular(OmniRadii.xs),
+                          border: Border.all(color: scheme.outlineVariant),
+                        ),
+                        child: Text(
+                          'Ctrl K',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
+          const SizedBox(width: OmniSpace.sm),
+          const VpnHeaderToggle(),
           menu,
-          const SizedBox(width: 4),
+          const SizedBox(width: OmniSpace.xxs),
         ],
       ),
     );

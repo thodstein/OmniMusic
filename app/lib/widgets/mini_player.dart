@@ -2,14 +2,21 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/artwork_palette.dart';
+import '../core/omni_tokens.dart';
 import '../features/player/player_controller.dart';
 import 'omni_artwork.dart';
 
-/// Persistent player dock: a compact bar docked above the mobile navigation bar, or a full
-/// desktop transport dock (artwork + metadata, transport + progress, lyrics/volume/expand)
+/// Persistent player dock: a floating frosted-glass capsule on phones, or a full desktop
+/// transport dock (artwork + metadata, transport + progress, lyrics/volume/expand)
 /// when the window is wide enough for the desktop shell.
+///
+/// Both variants are tinted by the dominant colour of the current artwork so the dock blends
+/// into the "now playing" mood (Yandex Music / Spotify capsule treatment).
 class MiniPlayer extends ConsumerWidget {
   const MiniPlayer({super.key});
+
+  static const double _desktopBreakpoint = 1180;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -17,7 +24,10 @@ class MiniPlayer extends ConsumerWidget {
     final current = player.current;
     if (current == null) return const SizedBox.shrink();
     final scheme = Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isDark = scheme.brightness == Brightness.dark;
+    final palette = ref.watch(artworkPaletteProvider);
+    final hasCover = current.coverUrl?.trim().isNotEmpty ?? false;
+    final seed = (hasCover ? palette : null) ?? scheme.primary;
     final controller = ref.read(playerControllerProvider.notifier);
     final audio = player.audio;
     final rawError = player.error ?? audio.error;
@@ -30,6 +40,7 @@ class MiniPlayer extends ConsumerWidget {
     final progress = durationMs > 0
         ? (positionMs / durationMs).clamp(0.0, 1.0)
         : null;
+    final buffering = player.loading || audio.buffering;
     final subtitle = [
       if (current.artists.isNotEmpty) current.artists.join(', '),
       if (current.codecLabel != null) current.codecLabel!,
@@ -38,7 +49,11 @@ class MiniPlayer extends ConsumerWidget {
       if (audio.detectedSampleRateHz != null)
         '${(audio.detectedSampleRateHz! / 1000).toStringAsFixed(1)} kHz',
     ].join(' · ');
-    final desktop = MediaQuery.sizeOf(context).width >= 1180;
+    final desktop = MediaQuery.sizeOf(context).width >= _desktopBreakpoint;
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    final aurora = OmniPalette.aurora(seed);
+    final accent = aurora[0];
+    final accentEnd = aurora[1];
 
     void openPlayer() => context.push('/player');
 
@@ -53,7 +68,12 @@ class MiniPlayer extends ConsumerWidget {
             errorText ?? '',
             maxLines: compact ? 2 : 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(color: scheme.error, fontSize: 11.5, height: 1.25),
+            style: TextStyle(
+              color: scheme.error,
+              fontSize: 11.5,
+              height: 1.25,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
       );
@@ -70,44 +90,136 @@ class MiniPlayer extends ConsumerWidget {
             minimumSize: const Size(0, 36),
             padding: const EdgeInsets.symmetric(horizontal: 10),
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            backgroundColor: scheme.error.withValues(alpha: 0.12),
+            foregroundColor: scheme.error,
           ),
           child: const Text('Повторить'),
         ),
       );
     }
 
-    Widget buildCompactBar() {
-      return Material(
-        key: const ValueKey('mini-player'),
-        color: isDark ? const Color(0xFF0B1018) : scheme.surfaceContainerLow,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            border: Border(
-              top: BorderSide(color: scheme.outlineVariant, width: 1),
+    Widget animatedPlayIcon(double size, Color color) {
+      return AnimatedSwitcher(
+        duration: reduceMotion ? Duration.zero : OmniMotion.fast,
+        switchInCurve: OmniMotion.emphasized,
+        switchOutCurve: OmniMotion.emphasized,
+        transitionBuilder: (child, animation) {
+          return ScaleTransition(
+            scale: animation,
+            child: FadeTransition(opacity: animation, child: child),
+          );
+        },
+        child: Icon(
+          audio.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+          key: ValueKey<bool>(audio.playing),
+          color: color,
+          size: size,
+        ),
+      );
+    }
+
+    Widget playPauseButton() {
+      final onAccent = accent.computeLuminance() > 0.55
+          ? const Color(0xFF0A0C12)
+          : Colors.white;
+      return Semantics(
+        button: true,
+        label: audio.playing ? 'Пауза' : 'Играть',
+        child: Tooltip(
+          message: audio.playing ? 'Пауза' : 'Играть',
+          child: Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: accent.withValues(alpha: 0.50),
+                  blurRadius: 16,
+                  spreadRadius: -2,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Material(
+              color: Colors.transparent,
+              shape: const CircleBorder(),
+              clipBehavior: Clip.antiAlias,
+              child: Ink(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [accent, accentEnd],
+                  ),
+                ),
+                child: InkWell(
+                  key: const ValueKey('mini-play-pause'),
+                  customBorder: const CircleBorder(),
+                  onTap: player.loading ? null : controller.togglePlayPause,
+                  child: Center(
+                    child: buffering
+                        ? SizedBox(
+                            width: 20,
+                            height: 20,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: onAccent,
+                            ),
+                          )
+                        : animatedPlayIcon(24, onAccent),
+                  ),
+                ),
+              ),
             ),
           ),
+        ),
+      );
+    }
+
+    Widget buildCompactBar() {
+      final glassBase = isDark
+          ? const Color(0xFF0B0F17)
+          : scheme.surfaceContainerHigh;
+      final tintA = Color.alphaBlend(
+        accent.withValues(alpha: isDark ? 0.32 : 0.16),
+        glassBase,
+      ).withValues(alpha: 0.94);
+      final tintB = Color.alphaBlend(
+        accentEnd.withValues(alpha: isDark ? 0.20 : 0.10),
+        glassBase,
+      ).withValues(alpha: 0.88);
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+        child: OmniGlass(
+          key: const ValueKey('mini-player'),
+          borderRadius: BorderRadius.circular(26),
+          blurSigma: 24,
+          borderColor: accent.withValues(alpha: isDark ? 0.30 : 0.18),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [tintA, tintB],
+          ),
+          shadows: OmniShadows.floating(accent, dark: isDark),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              LinearProgressIndicator(
-                minHeight: 2,
-                value: progress ?? 0,
-                backgroundColor: scheme.onSurface.withValues(alpha: 0.08),
-              ),
               InkWell(
+                borderRadius: BorderRadius.circular(26),
                 onTap: openPlayer,
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 8,
-                  ),
+                  padding: const EdgeInsets.fromLTRB(8, 4, 6, 4),
                   child: Row(
                     children: [
                       OmniArtwork(
                         url: current.coverUrl,
-                        size: 44,
-                        radius: 10,
+                        size: 46,
+                        radius: 14,
                         fallbackIcon: Icons.graphic_eq_rounded,
+                        heroTag: 'now-playing-art',
                       ),
                       const SizedBox(width: 10),
                       Expanded(
@@ -120,7 +232,7 @@ class MiniPlayer extends ConsumerWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontWeight: FontWeight.w700,
+                                fontWeight: FontWeight.w600,
                                 fontSize: 14,
                                 letterSpacing: -0.1,
                                 color: scheme.onSurface,
@@ -136,7 +248,7 @@ class MiniPlayer extends ConsumerWidget {
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   color: scheme.onSurfaceVariant,
-                                  fontSize: 11.5,
+                                  fontSize: 12,
                                 ),
                               ),
                           ],
@@ -145,40 +257,9 @@ class MiniPlayer extends ConsumerWidget {
                       if (errorText != null) ...[
                         const SizedBox(width: 4),
                         retryButton(),
-                      ] else if (player.loading || audio.buffering)
-                        const SizedBox(
-                          width: 44,
-                          height: 44,
-                          child: Center(
-                            child: SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                          ),
-                        )
-                      else ...[
-                        Semantics(
-                          button: true,
-                          label: audio.playing ? 'Пауза' : 'Играть',
-                          child: IconButton(
-                            key: const ValueKey('mini-play-pause'),
-                            tooltip: audio.playing ? 'Пауза' : 'Играть',
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints.tightFor(
-                              width: 44,
-                              height: 44,
-                            ),
-                            onPressed: controller.togglePlayPause,
-                            iconSize: 28,
-                            icon: Icon(
-                              audio.playing
-                                  ? Icons.pause_rounded
-                                  : Icons.play_arrow_rounded,
-                              color: scheme.primary,
-                            ),
-                          ),
-                        ),
+                      ] else ...[
+                        const SizedBox(width: 4),
+                        playPauseButton(),
                         IconButton(
                           key: const ValueKey('mini-next'),
                           tooltip: 'Следующий',
@@ -187,12 +268,27 @@ class MiniPlayer extends ConsumerWidget {
                             width: 44,
                             height: 44,
                           ),
+                          style: IconButton.styleFrom(
+                            backgroundColor: scheme.onSurface.withValues(
+                              alpha: 0.07,
+                            ),
+                            shape: const CircleBorder(),
+                            foregroundColor: scheme.onSurface,
+                          ),
                           onPressed: controller.next,
-                          icon: const Icon(Icons.skip_next_rounded),
+                          icon: const Icon(Icons.skip_next_rounded, size: 24),
                         ),
                       ],
                     ],
                   ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                child: _MiniProgressLine(
+                  value: progress,
+                  color: accent,
+                  trackColor: scheme.onSurface.withValues(alpha: 0.12),
                 ),
               ),
             ],
@@ -224,23 +320,56 @@ class MiniPlayer extends ConsumerWidget {
       );
       final compactSliderTheme = SliderTheme.of(context).copyWith(
         trackHeight: 3,
+        activeTrackColor: accent,
+        inactiveTrackColor: scheme.onSurface.withValues(alpha: 0.14),
+        thumbColor: accent,
+        overlayColor: accent.withValues(alpha: 0.16),
         thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
         overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
       );
+      final dockBase = isDark
+          ? Color.alphaBlend(
+              accent.withValues(alpha: 0.06),
+              const Color(0xFF070A10),
+            )
+          : scheme.surfaceContainerLow;
 
       return SizedBox(
         height: 80,
         child: Material(
           key: const ValueKey('mini-player'),
-          color: isDark ? const Color(0xFF070A10) : scheme.surfaceContainerLow,
+          color: Colors.transparent,
           child: DecoratedBox(
             decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.centerLeft,
+                end: Alignment.centerRight,
+                colors: [
+                  Color.alphaBlend(
+                    accent.withValues(alpha: isDark ? 0.20 : 0.10),
+                    dockBase,
+                  ),
+                  dockBase,
+                  Color.alphaBlend(
+                    accentEnd.withValues(alpha: isDark ? 0.14 : 0.08),
+                    dockBase,
+                  ),
+                ],
+              ),
               border: Border(
                 top: BorderSide(
-                  color: scheme.primary.withValues(alpha: 0.20),
+                  color: accent.withValues(alpha: 0.28),
                   width: 1,
                 ),
               ),
+              boxShadow: [
+                BoxShadow(
+                  color: accent.withValues(alpha: isDark ? 0.16 : 0.08),
+                  blurRadius: 28,
+                  spreadRadius: -10,
+                  offset: const Offset(0, -8),
+                ),
+              ],
             ),
             child: Row(
               children: [
@@ -249,16 +378,22 @@ class MiniPlayer extends ConsumerWidget {
                   child: InkWell(
                     onTap: openPlayer,
                     child: Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
+                      padding: const EdgeInsets.fromLTRB(
+                        OmniSpace.lg,
+                        0,
+                        OmniSpace.sm,
+                        0,
+                      ),
                       child: Row(
                         children: [
                           OmniArtwork(
                             url: current.coverUrl,
                             size: 52,
-                            radius: 12,
+                            radius: 14,
                             fallbackIcon: Icons.graphic_eq_rounded,
+                            heroTag: 'now-playing-art',
                           ),
-                          const SizedBox(width: 12),
+                          const SizedBox(width: OmniSpace.md),
                           Expanded(
                             child: Column(
                               mainAxisAlignment: MainAxisAlignment.center,
@@ -270,7 +405,7 @@ class MiniPlayer extends ConsumerWidget {
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                     fontSize: 14,
-                                    fontWeight: FontWeight.w700,
+                                    fontWeight: FontWeight.w600,
                                     letterSpacing: -0.1,
                                     color: scheme.onSurface,
                                   ),
@@ -313,7 +448,9 @@ class MiniPlayer extends ConsumerWidget {
                 ),
                 Expanded(
                   child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: OmniSpace.lg,
+                    ),
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.center,
                       children: [
@@ -326,40 +463,9 @@ class MiniPlayer extends ConsumerWidget {
                               onPressed: controller.previous,
                               icon: const Icon(Icons.skip_previous_rounded),
                             ),
-                            const SizedBox(width: 8),
-                            SizedBox(
-                              width: 44,
-                              height: 44,
-                              child: FilledButton(
-                                key: const ValueKey('mini-play-pause'),
-                                style: FilledButton.styleFrom(
-                                  shape: const CircleBorder(),
-                                  padding: EdgeInsets.zero,
-                                  minimumSize: const Size(44, 44),
-                                  maximumSize: const Size(44, 44),
-                                  fixedSize: const Size(44, 44),
-                                ),
-                                onPressed: player.loading
-                                    ? null
-                                    : controller.togglePlayPause,
-                                child: player.loading || audio.buffering
-                                    ? SizedBox(
-                                        width: 18,
-                                        height: 18,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2.2,
-                                          color: scheme.onPrimary,
-                                        ),
-                                      )
-                                    : Icon(
-                                        audio.playing
-                                            ? Icons.pause_rounded
-                                            : Icons.play_arrow_rounded,
-                                        size: 24,
-                                      ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
+                            const SizedBox(width: OmniSpace.sm),
+                            playPauseButton(),
+                            const SizedBox(width: OmniSpace.sm),
                             IconButton(
                               key: const ValueKey('mini-next'),
                               tooltip: 'Следующий',
@@ -407,7 +513,7 @@ class MiniPlayer extends ConsumerWidget {
                   ),
                 ),
                 Padding(
-                  padding: const EdgeInsets.only(right: 12),
+                  padding: const EdgeInsets.only(right: OmniSpace.md),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -420,7 +526,7 @@ class MiniPlayer extends ConsumerWidget {
                           player.lyricsVisible
                               ? Icons.lyrics_rounded
                               : Icons.lyrics_outlined,
-                          color: player.lyricsVisible ? scheme.primary : null,
+                          color: player.lyricsVisible ? accent : null,
                         ),
                       ),
                       Icon(
@@ -428,7 +534,7 @@ class MiniPlayer extends ConsumerWidget {
                         size: 20,
                         color: scheme.onSurfaceVariant,
                       ),
-                      const SizedBox(width: 4),
+                      const SizedBox(width: OmniSpace.xxs),
                       SizedBox(
                         width: 96,
                         height: 24,
@@ -443,7 +549,7 @@ class MiniPlayer extends ConsumerWidget {
                           ),
                         ),
                       ),
-                      const SizedBox(width: 4),
+                      const SizedBox(width: OmniSpace.xxs),
                       IconButton(
                         key: const ValueKey('mini-expand'),
                         tooltip: 'Открыть плеер',
@@ -478,6 +584,46 @@ class MiniPlayer extends ConsumerWidget {
           }
         },
         child: desktop ? buildDesktopDock() : buildCompactBar(),
+      ),
+    );
+  }
+}
+
+/// Thin glowing progress line that hugs the bottom edge of the floating capsule.
+class _MiniProgressLine extends StatelessWidget {
+  const _MiniProgressLine({
+    required this.value,
+    required this.color,
+    required this.trackColor,
+  });
+
+  final double? value;
+  final Color color;
+  final Color trackColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final v = (value ?? 0).clamp(0.0, 1.0);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(OmniRadii.pill),
+        boxShadow: [
+          BoxShadow(
+            color: color.withValues(alpha: 0.55),
+            blurRadius: 10,
+            spreadRadius: -2,
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(OmniRadii.pill),
+        child: LinearProgressIndicator(
+          key: const ValueKey('mini-progress'),
+          minHeight: 3,
+          value: v,
+          backgroundColor: trackColor,
+          valueColor: AlwaysStoppedAnimation<Color>(color),
+        ),
       ),
     );
   }

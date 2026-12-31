@@ -48,12 +48,23 @@ fn sc_unreachable_error() -> SourceError {
     )
 }
 
+const CLIENT_ID_TTL_MS: u64 = 30 * 60 * 1000;
+
 #[derive(Debug, Clone)]
 pub struct SoundCloudSource {
     network: NetworkClient,
     web_base: String,
     api_base: String,
-    client_id: Arc<Mutex<Option<String>>>,
+    client_id: Arc<Mutex<Option<(String, i64)>>>,
+}
+
+fn api_headers() -> HashMap<String, String> {
+    let mut headers = HashMap::new();
+    headers.insert("User-Agent".into(), BROWSER_UA.into());
+    headers.insert("Accept".into(), "application/json".into());
+    headers.insert("Accept-Language".into(), "en-US,en;q=0.9".into());
+    headers.insert("Referer".into(), "https://soundcloud.com/".into());
+    headers
 }
 
 impl SoundCloudSource {
@@ -79,14 +90,21 @@ impl SoundCloudSource {
         }
     }
 
+    fn clear_client_id(&self) {
+        *self.client_id.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+
     pub async fn client_id(&self) -> Result<String, SourceError> {
-        if let Some(id) = self
+        if let Some((id, stored_at)) = self
             .client_id
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
         {
-            return Ok(id);
+            if now_ms().saturating_sub(stored_at) < CLIENT_ID_TTL_MS as i64 {
+                return Ok(id);
+            }
+            self.clear_client_id();
         }
         if !sc_egress_available() {
             return Err(sc_unreachable_error());
@@ -108,7 +126,8 @@ impl SoundCloudSource {
         for script_url in scripts.into_iter().take(12) {
             if let Ok(js) = self.network.get_text(&script_url, &headers).await {
                 if let Some(id) = extract_client_id(&js) {
-                    *self.client_id.lock().unwrap_or_else(|e| e.into_inner()) = Some(id.clone());
+                    *self.client_id.lock().unwrap_or_else(|e| e.into_inner()) =
+                        Some((id.clone(), now_ms()));
                     mark_sc_ok();
                     return Ok(id);
                 }
@@ -123,21 +142,35 @@ impl SoundCloudSource {
         if !sc_egress_available() {
             return Err(sc_unreachable_error());
         }
-        let client_id = self.client_id().await?;
+        let headers = api_headers();
         let sep = if path.contains('?') { '&' } else { '?' };
-        let url = format!("{}{path}{sep}client_id={client_id}", self.api_base);
-        match self.network.get_json(&url).await {
-            Ok(value) => {
-                mark_sc_ok();
-                Ok(value)
-            }
-            Err(e) => {
-                if matches!(e, network::NetworkError::Request(_)) {
-                    mark_sc_down();
+        for attempt in 0..2 {
+            let client_id = self.client_id().await?;
+            let url = format!("{}{path}{sep}client_id={client_id}", self.api_base);
+            match self.network.get_json_with_headers(&url, &headers).await {
+                Ok(value) => {
+                    mark_sc_ok();
+                    return Ok(value);
                 }
-                Err(SourceError::Network(e.to_string()))
+                Err(network::NetworkError::HttpStatus(code, host))
+                    if (code == 401 || code == 403) && attempt == 0 =>
+                {
+                    // Expired/rotated web client_id: rediscover once.
+                    self.clear_client_id();
+                    let _ = &host;
+                    continue;
+                }
+                Err(e) => {
+                    if matches!(e, network::NetworkError::Request(_)) {
+                        mark_sc_down();
+                    }
+                    return Err(SourceError::Network(e.to_string()));
+                }
             }
         }
+        Err(SourceError::Unsupported(
+            "SoundCloud API rejected the discovered client_id (401/403)".into(),
+        ))
     }
 }
 
@@ -187,7 +220,10 @@ impl MusicSource for SoundCloudSource {
         };
         let stream_json = self
             .network
-            .get_json(&format!("{transcoding_url}{sep}client_id={client_id}"))
+            .get_json_with_headers(
+                &format!("{transcoding_url}{sep}client_id={client_id}"),
+                &api_headers(),
+            )
             .await
             .map_err(|e| SourceError::Network(e.to_string()))?;
         let url = stream_json
@@ -225,8 +261,11 @@ impl MusicSource for SoundCloudSource {
             source_id: "soundcloud".into(),
             is_lossless: false,
             sponsorblock_skip_ranges: vec![],
-            headers: HashMap::new(),
-            expires_at_ms: None,
+            headers: HashMap::from([
+                ("User-Agent".to_string(), BROWSER_UA.to_string()),
+                ("Accept".to_string(), "*/*".to_string()),
+            ]),
+            expires_at_ms: Some(now_ms().saturating_add(30 * 60 * 1000)),
         })
     }
 }
@@ -327,6 +366,7 @@ pub fn select_progressive_transcoding(track: &Value) -> Result<(String, String, 
         .pointer("/media/transcodings")
         .and_then(Value::as_array)
         .ok_or_else(|| SourceError::Parse("soundcloud track has no transcodings".into()))?;
+    let mut best: Option<(i32, String, String, u32)> = None;
     for item in transcodings {
         let protocol = item
             .pointer("/format/protocol")
@@ -337,16 +377,52 @@ pub fn select_progressive_transcoding(track: &Value) -> Result<(String, String, 
             .pointer("/format/mime_type")
             .and_then(Value::as_str)
             .unwrap_or("audio/mpeg");
-        if protocol == "progressive" && !url.is_empty() {
-            let bitrate = if mime.contains("opus") {
-                160
-            } else if mime.contains("aac") || mime.contains("mp4") {
-                256
-            } else {
-                128
-            };
-            return Ok((url.to_string(), mime.to_string(), bitrate));
+        if protocol != "progressive" || url.is_empty() {
+            continue;
         }
+        let bitrate = item
+            .pointer("/format/bitrate")
+            .and_then(Value::as_u64)
+            .map(|bps| {
+                if bps > 10_000 {
+                    (bps / 1000) as u32
+                } else {
+                    bps as u32
+                }
+            })
+            .unwrap_or_else(|| {
+                let preset = item
+                    .get("preset")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                if preset.contains("1_0") || preset.contains("mp3") {
+                    128
+                } else if mime.contains("opus") {
+                    160
+                } else if mime.contains("aac") || mime.contains("mp4") {
+                    256
+                } else {
+                    128
+                }
+            });
+        let rank = if mime.contains("mpeg") || mime.contains("mp3") {
+            3
+        } else if mime.contains("aac") || mime.contains("mp4") || mime.contains("opus") {
+            2
+        } else {
+            1
+        };
+        let candidate = (rank, url.to_string(), mime.to_string(), bitrate);
+        if best
+            .as_ref()
+            .map(|(r, _, _, b)| (rank, bitrate) > (*r, *b))
+            .unwrap_or(true)
+        {
+            best = Some(candidate);
+        }
+    }
+    if let Some((_, url, mime, bitrate)) = best {
+        return Ok((url, mime, bitrate));
     }
     Err(SourceError::Unsupported(
         "soundcloud track has no progressive transcoding".into(),

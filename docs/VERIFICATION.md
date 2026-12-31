@@ -513,3 +513,97 @@ android-arm64 --split-per-abi`, релизный keystore): 43.1 MiB;
   - `cargo xtask apk-size-check` по скачанным ассетам: APK 43.1 MiB (91 запись, ABIs:
     `arm64-v8a`, `signature schemes: v1(JAR)=true v2=true v3=true`, libs OK), Windows ZIP
     63.2 MiB (37 записей, `omnimusic.exe=true sing-box.exe=true`) — `apk-size-check: OK`.
+
+## 13. Релиз 0.6.0 — полный редизайн, полные треки, настройки волны (2026-12-31)
+
+### 13.1. Диагностика на реальном устройстве (Huawei Pura 70 Pro, HBN-L29, EMUI 14.2, Android 12)
+
+- Устройство подключено по adb; установлен APK 0.5.1 (`versionName 0.5.1`, `versionCode 2008`).
+- Живая проверка показала: поиск возвращает 30 треков с обложками; тап по треку запускает
+  воспроизведение (через 30-сек превью), MediaSession и foreground-уведомление работают
+  (`PlaybackState state=2`, `AudioService` foreground, `AudioTrack` активен), радио играет.
+- Найдено и исправлено:
+  - музыка обрывалась на 30 с: YTM-URL отдавал HTML/403 (старый валидатор принимал 200 HTML),
+    а SoundCloud/превью перекрывали Bandcamp; исправлено (см. 13.2);
+  - `MainActivity : FlutterActivity` заставлял `audio_service` поднимать второй FlutterEngine и
+    запускать `main()` дважды (гонка миграций SQLite); теперь `AudioServiceActivity`;
+  - R8-шринкер вырезал drawable `audio_service_*`/`ic_omni_*` (падение `setState`); добавлен
+    `res/raw/keep.xml` и монохромный `drawable/ic_stat_omni`;
+  - `_cacheCover` на Android блокировал старт `_engine.play` на загрузке обложки; кэш вынесен в
+    фон (`updateArtwork` обновляет artwork после старта);
+  - VPN на Android не мог создать временную папку (`std::env::temp_dir()`); добавлен
+    `vpn_set_temp_dir` → `getTemporaryDirectory()`; `saveNodes`/`refreshAndSelectFastest`
+    гарантируют `initialize()`;
+  - не запрашивался `POST_NOTIFICATIONS` на Android 13+ — добавлен запрос при инициализации
+    аудио-сервиса.
+- Переключение треков не работало, потому что все списки (поиск, медиатека, главная) вызывали
+  `playItem` с одним треком; теперь очередь строится из всего списка с выбранного индекса
+  (поиск, медиатека, недавние/волна/избранное/радио на главной, радио, плейлисты) — next/prev и
+  автопереход работают.
+
+### 13.2. Полные треки и источники
+
+- `rust_core/crates/sources/src/ytm.rs`:
+  - клиенты в порядке `VISIONOS 0.1` → `IOS_PRODUCER` → `ANDROID_VR` → `IOS` → `VISIONOS 1.02`
+    → `TVHTML5` (протокол Metrolist `docs/innertube.md` и YumaPlayer `YouTubeClient.kt`);
+  - visitor из `https://music.youtube.com/sw.js_data` (фолбэк — HTML), передаётся в round 0;
+  - заголовки: `X-YouTube-Client-Name/Version`, `X-Goog-Api-Format-Version: 1`, `X-Goog-Visitor-Id`,
+    `Origin`/`Referer`/`X-Origin` только для web-клиентов (TV), native-клиенты без Origin;
+  - `cver` в googlevideo URL патчится под клиент; muxed `video/mp4` itag 18 принимается как
+    полный AAC-фолбэк;
+  - отсечение preview-форматов (`approxDurationMs` ≤ min(90 c, 90 % `lengthSeconds`));
+  - HTTP 403 с HTML «automated queries» → пауза 30 с (вместо 3 мин) и понятная ошибка; бот-чек
+    (`LOGIN_REQUIRED`/unusual traffic) → обновление visitor и повторный раунд;
+  - таймаут InnerTube 8 с.
+- `rust_core/crates/sources/src/soundcloud.rs`: браузерные `User-Agent`/`Accept`/`Referer` на API
+  и транскодингах и в заголовках потока, `client_id` с TTL 30 мин и переоткрытием при 401/403,
+  выбор лучшего progressive-транскодинга с битрейтом из API, `expires_at_ms`.
+- `rust_core/crates/core_api/src/api.rs`: `PreviewSource` перенесён в конец каскада (после
+  `BandcampSource`); `HttpStreamValidator` отклоняет HTML/JSON content-type и HTML/JSON префикс
+  тела (запрос `Range: bytes=0-1023`), пропуская m3u8/бинарные потоки.
+- Тесты: `sources` — **57 тестов** (включая порядок клиентов, `sw.js_data`, `cver`, preview-guard,
+  bot-check раунд); `core_api` — 9; `vpn_engine` — 8.
+
+### 13.3. Дизайн и функциональность
+
+- Шрифт **Poppins** (OFL, `app/assets/fonts/Poppins-*.ttf`, `OFL.txt`) подключён в `theme.dart`
+  для всей темы; динамическая палитра из обложки включена по умолчанию
+  (`AppSettings.paletteFromArtwork = true`), извлечение палитры работает на всех платформах;
+  добавлен `AuroraBackdrop` (радиальный aurora-градиент от цвета обложки) в shell; хелперы
+  `OmniPalette` (vivid/shift/aurora/heroGradient/glow) в `omni_tokens.dart`.
+- Переработаны все экраны (Poppins-типографика, glass-карточки 24–28, градиенты, крупные
+  обложки, скелетоны): главная, волна, поиск (+ жанровые плитки, рецентные запросы), медиатека
+  (+ вкладка «Избранное» и сердца через `favorites` БД), радио (+ sheet станции, playQueue),
+  плейлисты, плеер (ambient-градиент из обложки, крупный арт со свечением, свайп для смены трека,
+  избранное из БД, вкладки Плеер/Текст/Очередь, 76-px кнопка), мини-плеер и NowPlayingPanel
+  (стеклянные капсулы с градиентом), настройки, DSP, VPN, синхронизация, диагностика (лог в
+  bottom sheet + копирование), загрузки, подкасты, инструменты, QR, клипы, HUD, инструменты
+  радио, car mode.
+- «Моя волна»: все `WaveMood` (`any/energetic/invigorating/calm/focus`), все `VocalMode`
+  (`any/instrumental/russian/foreign`), `discoveryRatio` 0–0.8, окно истории 24/72/168 ч,
+  исключённые исполнители (диалог + чипы + исключение из очереди, персист в `wave.exclude_artists`),
+  6 пресетов, анимированный эквалайзер, очередь с «Показать все», сохранённые расширенные
+  разделы (Wrapped/BPM/радар/плейлисты).
+- Новые интеграционные проверки: `app/integration_test/header_probe_test.dart` подтверждает, что
+  media_kit передаёт `http-headers` (`X-Omni-Test: 1`, `User-Agent: OmniMusic/probe` доходят до
+  сервера).
+
+### 13.4. Проверки и релиз
+
+- **`cargo xtask check-all`:** **19/19 PASS** (`check-all: ALL PASSED`); Rust — **229 тестов**
+  (включая 20 `xtask`, из них 6 `apk_size_check`): `sources` 57 (YTM-клиенты, `sw.js_data`,
+  `cver`, preview-guard, bot-check), `core_api` 21, `vpn_engine` 8 (включая
+  `creates_temp_dir_under_writable_base`), остальные крейты без регрессий; Flutter —
+  **82 теста PASS** (`All tests passed!`), `flutter analyze --no-pub` — `No issues found!`.
+- **Android release APK (локальная сборка с релизным keystore):**
+  `aapt2 dump badging`: `versionCode='2009' versionName='0.6.0'`, `sdkVersion:'26'`;
+  `aapt2 dump resources` содержит `drawable/audio_service_fast_forward|...|stop`,
+  `drawable/ic_omni_*` и `ic_stat_omni` (keep-правила работают под R8);
+  `cargo xtask apk-size-check --apk … --skip-windows`:
+  `signature schemes: v1(JAR)=true v2=true v3=true`, `required arm64 libs: OK`,
+  43.7 MiB, 138 записей, только `arm64-v8a`.
+- **Windows:** `flutter build windows --release` — успешно; визуальная проверка на 1280×720
+  (Poppins, динамический градиентный hero, стеклянные пилюли, сайдбар, панель «Сейчас играет»,
+  VPN-страница в новом стиле); `integration_test/header_probe_test.dart` на Windows подтвердил
+  передачу `http-headers` в libmpv (`user-agent: OmniMusic/probe`, `x-omni-test: 1`).
+- **Релиз:** см. 13.5.

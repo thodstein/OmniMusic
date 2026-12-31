@@ -8,7 +8,8 @@ import 'frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `base_for`, `binary_in_path`, `build_cascade_scoped`, `crash_log_dir`, `current_config`, `endpoint_base`, `endpoints_lock`, `endpoints`, `ensure_vpn_engine`, `extra_str`, `lan_server_slot`, `lastfm_base_url`, `lastfm_client`, `listenbrainz_base_url`, `network_client`, `recording_engines`, `router`, `sanitize_diagnostics_text`, `timed_probe`, `vpn_settings`, `vpn_slot`, `ytm_base_url`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AutoEqPreset`, `DownloadStatus`, `EqPreset`, `IcyStreamMetadata`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AutoEqPreset`, `DownloadStatus`, `EqPreset`, `HttpStreamValidator`, `IcyStreamMetadata`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `validate`
 
 /// Returns the Rust core version string shown on the diagnostics screen.
 String coreVersion() => RustLib.instance.api.crateApiCoreVersion();
@@ -311,6 +312,11 @@ String? vpnResolveBinary() => RustLib.instance.api.crateApiVpnResolveBinary();
 /// (`<nativeLibraryDir>/libsingbox.so`); on Windows pass `None` to use bundled discovery.
 Future<VpnStatus> vpnInitialize({String? binaryPath}) =>
     RustLib.instance.api.crateApiVpnInitialize(binaryPath: binaryPath);
+
+/// Configures the writable directory for the sing-box config/log (required on Android, where
+/// the process has no writable system temp directory). Must be called before `vpn_start`.
+void vpnSetTempDir({String? path}) =>
+    RustLib.instance.api.crateApiVpnSetTempDir(path: path);
 
 /// Starts the local in-app SOCKS5 proxy on 127.0.0.1:`port`.
 /// `node_payload` (share links or sing-box JSON) is secret material passed from secure storage.

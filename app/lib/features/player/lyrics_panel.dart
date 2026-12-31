@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/omni_tokens.dart';
 import '../../src/rust/api.dart' as rust;
 import 'player_controller.dart';
 
@@ -115,7 +118,10 @@ int _activeRowIndex(List<_LyricRow> rows, Duration position) {
 
 /// Synced lyrics panel rendered inside the player (bilingual, tap-to-seek, fullscreen).
 class PlayerLyricsPanel extends ConsumerStatefulWidget {
-  const PlayerLyricsPanel({super.key});
+  const PlayerLyricsPanel({super.key, this.maxHeight = 220});
+
+  /// Maximum height of the scrollable lines region; the fullscreen view leaves it unbounded.
+  final double? maxHeight;
 
   @override
   ConsumerState<PlayerLyricsPanel> createState() => _PlayerLyricsPanelState();
@@ -138,12 +144,24 @@ class _PlayerLyricsPanelState extends ConsumerState<PlayerLyricsPanel> {
     }
     return Container(
       key: const ValueKey('player-lyrics-panel'),
-      margin: const EdgeInsets.only(top: 16),
-      padding: const EdgeInsets.all(14),
+      margin: const EdgeInsets.only(top: OmniSpace.md),
+      padding: const EdgeInsets.fromLTRB(
+        OmniSpace.lg,
+        OmniSpace.md,
+        OmniSpace.md,
+        OmniSpace.md,
+      ),
       decoration: BoxDecoration(
-        color: const Color(0xFF0B0F17),
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Colors.black.withValues(alpha: 0.36),
+            const Color(0xFF0B0F17).withValues(alpha: 0.72),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(OmniRadii.xl),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -154,8 +172,8 @@ class _PlayerLyricsPanelState extends ConsumerState<PlayerLyricsPanel> {
             onRefresh: () => controller.fetchLyrics(),
             onFullscreen: _openFullscreen,
           ),
-          const SizedBox(height: 8),
-          const _LyricsBody(maxHeight: 220, large: false),
+          const SizedBox(height: OmniSpace.sm),
+          _LyricsBody(maxHeight: widget.maxHeight, large: false),
         ],
       ),
     );
@@ -183,11 +201,16 @@ class _LyricsHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
     final hasLyrics = player.lyrics != null;
     return Row(
       children: [
-        Icon(Icons.lyrics_rounded, size: large ? 22 : 18),
-        const SizedBox(width: 8),
+        Icon(
+          Icons.lyrics_rounded,
+          size: large ? 22 : 18,
+          color: scheme.primary,
+        ),
+        const SizedBox(width: OmniSpace.sm),
         Expanded(
           child: Text(
             title,
@@ -196,13 +219,30 @@ class _LyricsHeader extends StatelessWidget {
             style: TextStyle(
               fontWeight: FontWeight.w700,
               fontSize: large ? 16 : 14,
+              letterSpacing: -0.1,
+              color: Colors.white.withValues(alpha: 0.92),
             ),
           ),
         ),
         if (player.lyrics?.translation != null)
-          const Padding(
-            padding: EdgeInsets.only(right: 6),
-            child: Chip(label: Text('Перевод')),
+          Container(
+            margin: const EdgeInsets.only(right: OmniSpace.xs),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: scheme.secondary.withValues(alpha: 0.20),
+              borderRadius: BorderRadius.circular(OmniRadii.pill),
+              border: Border.all(
+                color: scheme.secondary.withValues(alpha: 0.45),
+              ),
+            ),
+            child: const Text(
+              'Перевод',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                color: Colors.white,
+              ),
+            ),
           ),
         if (hasLyrics)
           PopupMenuButton<String>(
@@ -210,6 +250,8 @@ class _LyricsHeader extends StatelessWidget {
             tooltip: 'Перевести',
             enabled: !player.lyricsLoading,
             onSelected: onTranslate,
+            icon: const Icon(Icons.translate_rounded, size: 19),
+            color: const Color(0xFF101724),
             itemBuilder: (_) => [
               for (final entry in _translationLanguages)
                 PopupMenuItem<String>(
@@ -218,37 +260,29 @@ class _LyricsHeader extends StatelessWidget {
                   child: Text(entry.$2),
                 ),
             ],
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: const [
-                  Icon(Icons.translate_rounded, size: 18),
-                  SizedBox(width: 4),
-                  Text('Перевести', style: TextStyle(fontSize: 12.5)),
-                ],
-              ),
-            ),
           ),
         IconButton(
           tooltip: 'Обновить текст',
           key: const ValueKey('player-lyrics-refresh'),
+          visualDensity: VisualDensity.compact,
           onPressed: player.lyricsLoading ? null : onRefresh,
-          icon: const Icon(Icons.refresh_rounded, size: 18),
+          icon: const Icon(Icons.refresh_rounded, size: 19),
         ),
         if (onFullscreen != null && hasLyrics)
           IconButton(
             tooltip: 'На весь экран',
             key: const ValueKey('player-lyrics-fullscreen'),
+            visualDensity: VisualDensity.compact,
             onPressed: onFullscreen,
-            icon: const Icon(Icons.fullscreen_rounded, size: 20),
+            icon: const Icon(Icons.fullscreen_rounded, size: 21),
           ),
         if (onClose != null)
           IconButton(
             tooltip: 'Закрыть',
             key: const ValueKey('player-lyrics-fullscreen-close'),
+            visualDensity: VisualDensity.compact,
             onPressed: onClose,
-            icon: const Icon(Icons.close_rounded, size: 20),
+            icon: const Icon(Icons.close_rounded, size: 21),
           ),
       ],
     );
@@ -285,10 +319,12 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
       if (box is! RenderBox || !box.attached) return;
       final viewport = RenderAbstractViewport.maybeOf(box);
       if (viewport == null) {
-        Scrollable.ensureVisible(
-          ctx,
-          duration: const Duration(milliseconds: 200),
-          alignment: 0.4,
+        unawaited(
+          Scrollable.ensureVisible(
+            ctx,
+            duration: OmniMotion.normal,
+            alignment: 0.4,
+          ),
         );
         return;
       }
@@ -297,10 +333,12 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
       final clamped = target
           .clamp(position.minScrollExtent, position.maxScrollExtent)
           .toDouble();
-      _scroll.animateTo(
-        clamped,
-        duration: const Duration(milliseconds: 220),
-        curve: Curves.easeOutCubic,
+      unawaited(
+        _scroll.animateTo(
+          clamped,
+          duration: OmniMotion.normal,
+          curve: OmniMotion.emphasized,
+        ),
       );
     });
   }
@@ -313,8 +351,14 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
 
     if (player.lyricsLoading) {
       return const Padding(
-        padding: EdgeInsets.all(16),
-        child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
+        padding: EdgeInsets.all(OmniSpace.lg),
+        child: Center(
+          child: SizedBox(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+        ),
       );
     }
 
@@ -328,18 +372,21 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
             Text(
               error,
               key: const ValueKey('player-lyrics-error'),
-              style: const TextStyle(fontSize: 12.5, color: Colors.white70),
+              style: TextStyle(
+                fontSize: 12.5,
+                color: Colors.white.withValues(alpha: 0.86),
+              ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: OmniSpace.sm),
           ] else ...[
             Text(
               'Текст песни не найден.',
               style: TextStyle(
                 fontSize: 12.5,
-                color: Colors.white.withValues(alpha: 0.55),
+                color: Colors.white.withValues(alpha: 0.60),
               ),
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: OmniSpace.sm),
           ],
           OutlinedButton.icon(
             key: const ValueKey('player-lyrics-find'),
@@ -362,7 +409,7 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
     final list = ListView.builder(
       controller: _scroll,
       shrinkWrap: widget.maxHeight != null,
-      padding: EdgeInsets.zero,
+      padding: const EdgeInsets.symmetric(vertical: OmniSpace.xxs),
       itemCount: rows.length,
       itemBuilder: (context, index) {
         final row = rows[index];
@@ -393,20 +440,27 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
     if (error == null) return constrained(list);
     final errorText = Text(
       error,
-      style: const TextStyle(fontSize: 11.5, color: Colors.white70),
+      style: TextStyle(
+        fontSize: 11.5,
+        color: Colors.white.withValues(alpha: 0.80),
+      ),
     );
     if (widget.maxHeight != null) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
-        children: [errorText, const SizedBox(height: 4), constrained(list)],
+        children: [
+          errorText,
+          const SizedBox(height: OmniSpace.xxs),
+          constrained(list),
+        ],
       );
     }
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         errorText,
-        const SizedBox(height: 4),
+        const SizedBox(height: OmniSpace.xxs),
         Expanded(child: list),
       ],
     );
@@ -441,8 +495,8 @@ class _LyricLineTileState extends State<_LyricLineTile> {
     final row = widget.row;
     final selected = widget.selected;
     final translation = row.translation;
-    final baseSize = widget.large ? 18.0 : 13.5;
-    final selectedSize = widget.large ? 23.0 : 16.0;
+    final baseSize = widget.large ? 19.0 : 14.0;
+    final selectedSize = widget.large ? 24.0 : 17.5;
     final showSeekIcon = widget.onSeek != null && (selected || _hovered);
 
     return Semantics(
@@ -454,42 +508,72 @@ class _LyricLineTileState extends State<_LyricLineTile> {
         onExit: (_) => setState(() => _hovered = false),
         child: InkWell(
           onTap: widget.onSeek,
-          borderRadius: BorderRadius.circular(10),
-          child: Padding(
+          borderRadius: BorderRadius.circular(OmniRadii.md),
+          child: AnimatedContainer(
+            duration: OmniMotion.fast,
+            curve: OmniMotion.emphasized,
             padding: EdgeInsets.symmetric(
-              vertical: widget.large ? 8 : 4,
-              horizontal: 4,
+              vertical: widget.large ? 9 : 5,
+              horizontal: widget.large ? 10 : 8,
+            ),
+            decoration: BoxDecoration(
+              color: selected
+                  ? widget.accent.withValues(alpha: 0.10)
+                  : (_hovered
+                        ? Colors.white.withValues(alpha: 0.04)
+                        : Colors.transparent),
+              borderRadius: BorderRadius.circular(OmniRadii.md),
             ),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
+                AnimatedContainer(
+                  duration: OmniMotion.fast,
+                  curve: OmniMotion.emphasized,
+                  width: selected ? 2.5 : 0,
+                  height: widget.large ? 24 : 18,
+                  margin: const EdgeInsets.only(right: OmniSpace.sm),
+                  decoration: BoxDecoration(
+                    color: widget.accent,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(
-                        row.text,
+                      AnimatedDefaultTextStyle(
+                        duration: OmniMotion.fast,
+                        curve: OmniMotion.emphasized,
                         style: TextStyle(
                           fontSize: selected ? selectedSize : baseSize,
+                          height: 1.28,
                           fontWeight: selected
                               ? FontWeight.w800
                               : FontWeight.w400,
+                          letterSpacing: selected ? -0.2 : 0,
                           color: selected
-                              ? widget.accent
-                              : Colors.white.withValues(alpha: 0.62),
+                              ? Colors.white
+                              : Colors.white.withValues(
+                                  alpha: _hovered ? 0.82 : 0.58,
+                                ),
                         ),
+                        child: Text(row.text),
                       ),
                       if (translation != null && translation.isNotEmpty)
                         Padding(
-                          padding: EdgeInsets.only(top: widget.large ? 3 : 2),
+                          padding: EdgeInsets.only(top: widget.large ? 4 : 2),
                           child: Text(
                             translation,
                             style: TextStyle(
-                              fontSize: widget.large ? 15 : 11.5,
-                              fontWeight: FontWeight.w400,
-                              color: Colors.white.withValues(
-                                alpha: selected ? 0.78 : 0.42,
-                              ),
+                              fontSize: widget.large ? 15 : 12,
+                              height: 1.3,
+                              fontWeight: selected
+                                  ? FontWeight.w500
+                                  : FontWeight.w400,
+                              color: selected
+                                  ? Colors.white.withValues(alpha: 0.82)
+                                  : Colors.white.withValues(alpha: 0.40),
                             ),
                           ),
                         ),
@@ -498,7 +582,7 @@ class _LyricLineTileState extends State<_LyricLineTile> {
                 ),
                 if (showSeekIcon)
                   Padding(
-                    padding: const EdgeInsets.only(left: 6),
+                    padding: const EdgeInsets.only(left: OmniSpace.xs),
                     child: Icon(
                       Icons.play_arrow_rounded,
                       size: widget.large ? 22 : 16,
@@ -521,6 +605,7 @@ class _FullscreenLyricsDialog extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final player = ref.watch(playerControllerProvider);
     final controller = ref.read(playerControllerProvider.notifier);
+    final scheme = Theme.of(context).colorScheme;
     final track = player.current;
     final title = track == null
         ? 'Текст песни'
@@ -530,31 +615,54 @@ class _FullscreenLyricsDialog extends ConsumerWidget {
     return Dialog.fullscreen(
       key: const ValueKey('player-lyrics-fullscreen-dialog'),
       backgroundColor: const Color(0xFF0B0F17),
-      child: SafeArea(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 6, 4),
-              child: _LyricsHeader(
-                player: player,
-                title: title,
-                large: true,
-                onTranslate: (code) =>
-                    controller.fetchLyrics(translateTo: code),
-                onRefresh: () => controller.fetchLyrics(),
-                onFullscreen: null,
-                onClose: () => Navigator.of(context).pop(),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              Color.alphaBlend(
+                scheme.primary.withValues(alpha: 0.10),
+                const Color(0xFF0B0F17),
               ),
-            ),
-            const Divider(height: 1),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: const _LyricsBody(maxHeight: null, large: true),
+              const Color(0xFF05070C),
+            ],
+          ),
+        ),
+        child: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  OmniSpace.lg,
+                  OmniSpace.sm,
+                  OmniSpace.sm,
+                  OmniSpace.xs,
+                ),
+                child: _LyricsHeader(
+                  player: player,
+                  title: title,
+                  large: true,
+                  onTranslate: (code) =>
+                      controller.fetchLyrics(translateTo: code),
+                  onRefresh: () => controller.fetchLyrics(),
+                  onFullscreen: null,
+                  onClose: () => Navigator.of(context).pop(),
+                ),
               ),
-            ),
-          ],
+              Divider(height: 1, color: Colors.white.withValues(alpha: 0.08)),
+              const Expanded(
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: OmniSpace.lg,
+                    vertical: OmniSpace.sm,
+                  ),
+                  child: _LyricsBody(maxHeight: null, large: true),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

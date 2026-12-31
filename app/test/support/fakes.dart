@@ -1477,6 +1477,7 @@ class FakeAudioEngine implements AudioEngine {
   final StreamController<AudioInterruption> _interruptions =
       StreamController<AudioInterruption>.broadcast();
   final List<PlaybackRequest> requests = [];
+  final List<PlaybackRequest> artworkUpdates = [];
   AudioSnapshot _snapshot = const AudioSnapshot();
   double volume = 1.0;
   double duckFactor = 1.0;
@@ -1553,6 +1554,11 @@ class FakeAudioEngine implements AudioEngine {
         duration: request.duration ?? const Duration(minutes: 3),
       ),
     );
+  }
+
+  @override
+  Future<void> updateArtwork(PlaybackRequest request) async {
+    artworkUpdates.add(request);
   }
 
   @override

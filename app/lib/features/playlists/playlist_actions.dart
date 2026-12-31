@@ -28,7 +28,11 @@ Future<void> showAddToPlaylistDialog(
   await showDialog<void>(
     context: context,
     builder: (dialogContext) => AlertDialog(
-      title: const Text('Добавить в плейлист'),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      title: const Text(
+        'Добавить в плейлист',
+        style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: -0.3),
+      ),
       content: SizedBox(
         width: 380,
         child: Column(
@@ -48,9 +52,13 @@ Future<void> showAddToPlaylistDialog(
               ListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
+                shape: const StadiumBorder(),
                 key: ValueKey('add-to-playlist-${playlist.id}'),
                 leading: const Icon(Icons.playlist_play_rounded),
-                title: Text(playlist.name),
+                title: Text(
+                  playlist.name,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
                 subtitle: playlist.isSmart
                     ? const Text('Smart Playlist')
                     : null,
@@ -86,6 +94,7 @@ Future<void> showAddToPlaylistDialog(
                 const SizedBox(width: 8),
                 FilledButton(
                   key: const ValueKey('add-to-playlist-create'),
+                  style: FilledButton.styleFrom(shape: const StadiumBorder()),
                   onPressed: () async {
                     final name = nameController.text.trim();
                     if (name.isEmpty) return;
@@ -109,6 +118,7 @@ Future<void> showAddToPlaylistDialog(
       ),
       actions: [
         TextButton(
+          style: TextButton.styleFrom(shape: const StadiumBorder()),
           onPressed: () => Navigator.of(dialogContext).pop(),
           child: const Text('Закрыть'),
         ),

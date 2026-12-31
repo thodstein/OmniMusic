@@ -1260,6 +1260,16 @@ pub fn vpn_initialize(binary_path: Option<String>) -> Result<VpnStatus, String> 
     Ok(engine.status())
 }
 
+/// Configures the writable directory for the sing-box config/log (required on Android, where
+/// the process has no writable system temp directory). Must be called before `vpn_start`.
+#[flutter_rust_bridge::frb(sync)]
+pub fn vpn_set_temp_dir(path: Option<String>) {
+    match path.map(|p| p.trim().to_string()).filter(|p| !p.is_empty()) {
+        Some(dir) => std::env::set_var("OMNIMUSIC_TEMP_DIR", dir),
+        None => std::env::remove_var("OMNIMUSIC_TEMP_DIR"),
+    }
+}
+
 /// Starts the local in-app SOCKS5 proxy on 127.0.0.1:`port`.
 /// `node_payload` (share links or sing-box JSON) is secret material passed from secure storage.
 pub async fn vpn_start(
@@ -1475,22 +1485,6 @@ fn build_cascade_scoped(
             api,
         )));
     }
-    // Keyless 30-second previews (Deezer/iTunes). Keeps playback and «Моя волна» working in
-    // networks where YouTube/SoundCloud are unreachable without a VPN node.
-    if cfg
-        .audio
-        .pointer("/preview_fallback/enabled")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(true)
-    {
-        let deezer = base_for(cfg, "deezer", "https://api.deezer.com");
-        let itunes = base_for(cfg, "itunes", "https://itunes.apple.com");
-        sources.push(Arc::new(sources::PreviewSource::new(
-            client.clone(),
-            deezer,
-            itunes,
-        )));
-    }
     let bc_enabled = cfg
         .audio
         .pointer("/ru_sources/bandcamp/enabled")
@@ -1502,7 +1496,21 @@ fn build_cascade_scoped(
             .pointer("/ru_sources/bandcamp/base_url")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("https://bandcamp.com");
-        sources.push(Arc::new(BandcampSource::new(client, bc)));
+        sources.push(Arc::new(BandcampSource::new(client.clone(), bc)));
+    }
+    // Keyless 30-second previews (Deezer/iTunes) are the LAST resort: full-track sources
+    // (lossless relays, YTM, video fallback, SoundCloud, Bandcamp) are tried first.
+    if cfg
+        .audio
+        .pointer("/preview_fallback/enabled")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(true)
+    {
+        let deezer = base_for(cfg, "deezer", "https://api.deezer.com");
+        let itunes = base_for(cfg, "itunes", "https://itunes.apple.com");
+        sources.push(Arc::new(sources::PreviewSource::new(
+            client, deezer, itunes,
+        )));
     }
     CascadeResolver::new(sources)
 }
@@ -1555,6 +1563,14 @@ struct HttpStreamValidator {
     client: NetworkClient,
 }
 
+/// Rejects obvious HTML/JSON bot-check payloads masquerading as an audio stream.
+fn looks_like_playable_prefix(bytes: &[u8]) -> bool {
+    let Some(first) = bytes.iter().find(|byte| !byte.is_ascii_whitespace()) else {
+        return false;
+    };
+    !matches!(first, b'<' | b'{' | b'[')
+}
+
 impl resolver::StreamValidator for HttpStreamValidator {
     fn validate<'a>(&'a self, stream: &'a AudioStreamResult) -> resolver::BoxFuture<'a, bool> {
         Box::pin(async move {
@@ -1567,13 +1583,38 @@ impl resolver::StreamValidator for HttpStreamValidator {
             };
             let mut request = client
                 .get(url)
-                .header("Range", "bytes=0-1")
+                .header("Range", "bytes=0-1023")
                 .timeout(std::time::Duration::from_secs(6));
             for (name, value) in &stream.headers {
                 request = request.header(name.as_str(), value.as_str());
             }
             match request.send().await {
-                Ok(response) => response.status().is_success(),
+                Ok(mut response) => {
+                    if !response.status().is_success() {
+                        return false;
+                    }
+                    let content_type = response
+                        .headers()
+                        .get(reqwest::header::CONTENT_TYPE)
+                        .and_then(|value| value.to_str().ok())
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    // Blocked egresses and bot-check pages often answer 200 text/html or JSON;
+                    // mpv would fail on them, so treat those as rejected URLs and fall through.
+                    if content_type.starts_with("text/html")
+                        || content_type.starts_with("application/json")
+                        || content_type.starts_with("text/plain")
+                    {
+                        return false;
+                    }
+                    // Some blocked endpoints send a 200 HTML/JSON body with a generic content
+                    // type; inspect the first chunk so a bot-check page is never handed to mpv.
+                    match response.chunk().await {
+                        Ok(Some(chunk)) => looks_like_playable_prefix(&chunk),
+                        Ok(None) => false,
+                        Err(_) => false,
+                    }
+                }
                 Err(_) => false,
             }
         })
@@ -3130,6 +3171,18 @@ mod tests {
         let rf = classify_route("https://vk.com/audio".into(), VpnMode::Auto);
         assert_eq!(rf.route_class, RouteClass::RfDirect);
         assert!(!rf.via_proxy);
+    }
+
+    #[test]
+    fn stream_prefix_guard_rejects_bot_check_pages() {
+        assert!(looks_like_playable_prefix(&[0x1A, 0x45, 0xDF, 0xA3]));
+        assert!(looks_like_playable_prefix(b"ID3\x04\x00\x00"));
+        assert!(looks_like_playable_prefix(b"  OggS\x00\x02"));
+        assert!(!looks_like_playable_prefix(b"  <!DOCTYPE html>"));
+        assert!(!looks_like_playable_prefix(b"{\"error\":\"blocked\"}"));
+        assert!(!looks_like_playable_prefix(b"[{\"status\":403}]"));
+        assert!(!looks_like_playable_prefix(b"   "));
+        assert!(!looks_like_playable_prefix(b""));
     }
 
     #[test]

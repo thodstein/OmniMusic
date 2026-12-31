@@ -1,7 +1,7 @@
 name: omnimusic
 description: "OmniMusic — personal cross-platform music center (Android + Windows)"
 publish_to: "none"
-version: 0.5.1+8
+version: 0.6.0+9
 
 environment:
   sdk: ^3.14.3
@@ -59,3 +59,16 @@ flutter:
     - assets/radio_stations_fallback.json
     - assets/endpoints_override.json
     - assets/db_migrations/
+  fonts:
+    - family: Poppins
+      fonts:
+        - asset: assets/fonts/Poppins-Regular.ttf
+          weight: 400
+        - asset: assets/fonts/Poppins-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/Poppins-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/Poppins-Bold.ttf
+          weight: 700
+        - asset: assets/fonts/Poppins-ExtraBold.ttf
+          weight: 800

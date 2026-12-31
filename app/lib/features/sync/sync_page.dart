@@ -1,7 +1,10 @@
-﻿import 'package:material_ui/material_ui.dart';
+﻿import 'dart:math' as math;
+
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/omni_tokens.dart';
 import 'sync_controller.dart';
 
 class SyncPage extends ConsumerStatefulWidget {
@@ -75,605 +78,864 @@ class _SyncPageState extends ConsumerState<SyncPage> {
     final scheme = Theme.of(context).colorScheme;
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Синхронизация, бэкап и LAN')),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
-        children: [
-          if (state.error != null)
-            _Banner(text: state.error!, color: Colors.redAccent),
-          if (state.info != null)
-            _Banner(text: state.info!, color: scheme.primary),
-          _Card(
-            title: 'Сервер синхронизации (zero-knowledge)',
-            subtitle:
-                'Данные шифруются на устройстве (Argon2id + AES-GCM), сервер sync_server хранит только зашифрованные снимки. '
-                'Пароль не попадает в SQLite — только secure storage.',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  key: const ValueKey('sync-server'),
-                  controller: _server,
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    labelText: 'URL сервера (http://host:8787)',
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        key: const ValueKey('sync-username'),
-                        controller: _user,
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          labelText: 'Логин',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        key: const ValueKey('sync-password'),
-                        controller: _password,
-                        obscureText: true,
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          labelText: 'Пароль',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    OutlinedButton(
-                      key: const ValueKey('sync-register'),
-                      onPressed: state.busy
-                          ? null
-                          : () => controller.register(
-                              _server.text,
-                              _user.text,
-                              _password.text,
-                            ),
-                      child: const Text('Регистрация'),
-                    ),
-                    OutlinedButton(
-                      key: const ValueKey('sync-login'),
-                      onPressed: state.busy
-                          ? null
-                          : () => controller.login(
-                              _server.text,
-                              _user.text,
-                              _password.text,
-                            ),
-                      child: const Text('Войти'),
-                    ),
-                    FilledButton.icon(
-                      key: const ValueKey('sync-push'),
-                      onPressed: state.busy
-                          ? null
-                          : () => controller.push(
-                              _server.text,
-                              _user.text,
-                              _password.text,
-                            ),
-                      icon: const Icon(Icons.cloud_upload_rounded, size: 18),
-                      label: const Text('Отправить'),
-                    ),
-                    FilledButton.icon(
-                      key: const ValueKey('sync-pull'),
-                      onPressed: state.busy
-                          ? null
-                          : () => controller.pull(
-                              _server.text,
-                              _user.text,
-                              _password.text,
-                            ),
-                      icon: const Icon(Icons.cloud_download_rounded, size: 18),
-                      label: const Text('Получить'),
-                    ),
-                    TextButton(
-                      key: const ValueKey('sync-logout'),
-                      onPressed: state.busy
-                          ? null
-                          : () => controller.logout(
-                              _server.text,
-                              _user.text,
-                              _password.text,
-                            ),
-                      child: const Text('Выйти'),
-                    ),
-                  ],
-                ),
-                if (state.session != null) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    'Сессия: ${state.session!.username} @ ${state.session!.serverUrl}'
-                    '${state.session!.expiresAtMs == null ? '' : ' · до ${state.session!.expiresAtMs}'}',
-                    style: const TextStyle(fontSize: 11.5),
-                  ),
-                ],
-              ],
+      appBar: AppBar(
+        backgroundColor: Colors.transparent,
+        surfaceTintColor: Colors.transparent,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+      ),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final side = math.max(OmniSpace.lg, (constraints.maxWidth - 840) / 2);
+          return ListView(
+            key: const PageStorageKey('sync-scroll'),
+            scrollCacheExtent: const ScrollCacheExtent.pixels(1200),
+            padding: EdgeInsets.fromLTRB(
+              side,
+              OmniSpace.sm,
+              side,
+              OmniSpace.huge,
             ),
-          ),
-          _Card(
-            title: 'WebDAV (Nextcloud / OwnCloud / Яндекс.Диск WebDAV)',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  key: const ValueKey('sync-webdav-url'),
-                  controller: _webdavUrl,
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    labelText: 'URL файла WebDAV',
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        key: const ValueKey('sync-webdav-user'),
-                        controller: _webdavUser,
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          labelText: 'WebDAV логин',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        key: const ValueKey('sync-webdav-password'),
-                        controller: _webdavPassword,
-                        obscureText: true,
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          labelText: 'WebDAV пароль/токен',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    OutlinedButton(
-                      key: const ValueKey('sync-webdav-put'),
-                      onPressed: state.busy
-                          ? null
-                          : () => controller.webdavPut(
-                              _webdavUrl.text,
-                              _webdavUser.text,
-                              _webdavPassword.text,
-                              _user.text,
-                              _password.text,
-                            ),
-                      child: const Text('WebDAV PUT'),
-                    ),
-                    OutlinedButton(
-                      key: const ValueKey('sync-webdav-get'),
-                      onPressed: state.busy
-                          ? null
-                          : () => controller.webdavGet(
-                              _webdavUrl.text,
-                              _webdavUser.text,
-                              _webdavPassword.text,
-                              _user.text,
-                              _password.text,
-                            ),
-                      child: const Text('WebDAV GET'),
-                    ),
-                  ],
+            children: [
+              _SyncHero(
+                connected: state.session != null,
+                username: state.session?.username,
+                jamActive: state.jamActive,
+              ),
+              if (state.error != null) ...[
+                const SizedBox(height: OmniSpace.md),
+                _Banner(
+                  text: state.error!,
+                  color: scheme.error,
+                  icon: Icons.error_outline_rounded,
                 ),
               ],
-            ),
-          ),
-          _Card(
-            title: 'GitHub-репозиторий (токен с fine-grained contents)',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  key: const ValueKey('sync-gh-token'),
-                  controller: _ghToken,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    labelText: 'GitHub token (не сохраняется)',
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        key: const ValueKey('sync-gh-repo'),
-                        controller: _ghRepo,
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          labelText: 'owner/repo',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        key: const ValueKey('sync-gh-path'),
-                        controller: _ghPath,
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          labelText: 'Путь файла',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Row(
-                  children: [
-                    SizedBox(
-                      width: 150,
-                      child: TextField(
-                        controller: _ghSha,
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          labelText: 'SHA (опционально)',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _ghMessage,
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          labelText: 'Коммит-сообщение',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    OutlinedButton(
-                      key: const ValueKey('sync-gh-put'),
-                      onPressed: state.busy
-                          ? null
-                          : () => controller.githubPut(
-                              _ghToken.text,
-                              _ghRepo.text,
-                              _ghPath.text,
-                              _ghMessage.text,
-                              _ghSha.text,
-                              _user.text,
-                              _password.text,
-                            ),
-                      child: const Text('GitHub PUT'),
-                    ),
-                    OutlinedButton(
-                      key: const ValueKey('sync-gh-get'),
-                      onPressed: state.busy
-                          ? null
-                          : () => controller.githubGet(
-                              _ghToken.text,
-                              _ghRepo.text,
-                              _ghPath.text,
-                              _user.text,
-                              _password.text,
-                            ),
-                      child: const Text('GitHub GET'),
-                    ),
-                  ],
+              if (state.info != null) ...[
+                const SizedBox(height: OmniSpace.md),
+                _Banner(
+                  text: state.info!,
+                  color: scheme.primary,
+                  icon: Icons.check_circle_outline_rounded,
                 ),
               ],
-            ),
-          ),
-          _Card(
-            title: 'Зашифрованный бэкап (Argon2id + AES-GCM)',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                TextField(
-                  key: const ValueKey('sync-backup-password'),
-                  controller: _backupPassword,
-                  obscureText: true,
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    labelText: 'Пароль бэкапа',
-                  ),
-                ),
-                const SizedBox(height: 6),
-                TextField(
-                  key: const ValueKey('sync-backup-plain'),
-                  controller: _backupPlain,
-                  maxLines: 3,
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    labelText: 'JSON для шифрования',
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
+              const _SectionLabel('Сервер синхронизации'),
+              _GlassCard(
+                title: 'Сервер синхронизации (zero-knowledge)',
+                subtitle:
+                    'Данные шифруются на устройстве (Argon2id + AES-GCM), сервер sync_server хранит только зашифрованные снимки. '
+                    'Пароль не попадает в SQLite — только secure storage.',
+                icon: Icons.cloud_sync_rounded,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    FilledButton(
-                      key: const ValueKey('sync-backup-encrypt'),
-                      onPressed: () => controller.encryptBackup(
-                        _backupPassword.text,
-                        _backupPlain.text,
-                      ),
-                      child: const Text('Зашифровать'),
-                    ),
-                    OutlinedButton(
-                      key: const ValueKey('sync-backup-decrypt'),
-                      onPressed: () => controller.decryptBackup(
-                        _backupPassword.text,
-                        _backupEnvelope.text,
-                      ),
-                      child: const Text('Расшифровать'),
-                    ),
-                  ],
-                ),
-                if (state.backupEnvelope.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    'Envelope (${state.backupEnvelope.length} символов)',
-                    style: const TextStyle(fontSize: 11.5),
-                  ),
-                  SelectableText(
-                    state.backupEnvelope,
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 10.5,
-                    ),
-                    maxLines: 4,
-                  ),
-                  const SizedBox(height: 6),
-                  TextField(
-                    controller: _backupEnvelope,
-                    maxLines: 2,
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      labelText: 'Вставьте envelope для расшифровки',
-                    ),
-                  ),
-                ],
-                if (state.backupPlain.isNotEmpty) ...[
-                  const SizedBox(height: 6),
-                  SelectableText(
-                    state.backupPlain,
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          _Card(
-            title: 'LAN / Jam (HTTP loopback-совместимый LAN-сервер)',
-            subtitle:
-                'Первый экран выступает хостом, остальные подключаются по адресу http://IP:порт. '
-                'Пинг измеряет RTT и смещение часов.',
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    SizedBox(
-                      width: 110,
-                      child: TextField(
-                        key: const ValueKey('sync-lan-port'),
-                        controller: _lanPort,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          labelText: 'Порт',
-                        ),
+                    TextField(
+                      key: const ValueKey('sync-server'),
+                      controller: _server,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        labelText: 'URL сервера (http://host:8787)',
+                        prefixIcon: Icon(Icons.dns_outlined, size: 18),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: TextField(
-                        controller: _lanHost,
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          labelText: 'Имя хоста',
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    OutlinedButton.icon(
-                      key: const ValueKey('sync-lan-start'),
-                      onPressed: state.busy
-                          ? null
-                          : () => controller.lanStart(
-                              int.tryParse(_lanPort.text) ?? 8765,
-                              _lanHost.text,
-                            ),
-                      icon: const Icon(Icons.wifi_rounded, size: 18),
-                      label: const Text('Запустить LAN-сервер'),
-                    ),
-                    OutlinedButton.icon(
-                      key: const ValueKey('sync-lan-jam'),
-                      onPressed: state.busy
-                          ? null
-                          : () => controller.lanStart(
-                              int.tryParse(_lanPort.text) ?? 8765,
-                              _lanHost.text,
-                              jamMode: true,
-                            ),
-                      icon: const Icon(Icons.groups_rounded, size: 18),
-                      label: const Text('Jam-хост'),
-                    ),
-                    OutlinedButton.icon(
-                      key: const ValueKey('sync-lan-discover'),
-                      onPressed: state.busy
-                          ? null
-                          : () => controller.discoverLan(
-                              port: int.tryParse(_lanPort.text) ?? 8765,
-                            ),
-                      icon: const Icon(Icons.radar_rounded, size: 18),
-                      label: const Text('Найти устройства'),
-                    ),
-                    OutlinedButton.icon(
-                      key: const ValueKey('sync-lan-qr'),
-                      onPressed: () => context.push('/qr'),
-                      icon: const Icon(Icons.qr_code_2_rounded, size: 18),
-                      label: const Text('QR-пейринг'),
-                    ),
-                    TextButton(
-                      key: const ValueKey('sync-lan-stop'),
-                      onPressed: controller.lanStop,
-                      child: const Text('Остановить'),
-                    ),
-                  ],
-                ),
-                if (state.lanAddress != null || state.jamActive)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Text(
-                      '${state.lanAddress == null ? '' : 'Адрес: ${state.lanAddress} · '}'
-                      '${state.jamActive ? 'Jam активен' : ''}',
-                      style: const TextStyle(fontSize: 11.5),
-                    ),
-                  ),
-                if (state.discoveredPeers.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
+                    const SizedBox(height: OmniSpace.sm),
+                    Row(
                       children: [
-                        for (final peer in state.discoveredPeers)
-                          ActionChip(
-                            key: ValueKey('sync-peer-$peer'),
-                            label: Text(peer),
-                            onPressed: () {
-                              _lanAddr.text = peer;
-                              controller.handoffTo(peer);
-                            },
+                        Expanded(
+                          child: TextField(
+                            key: const ValueKey('sync-username'),
+                            controller: _user,
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              labelText: 'Логин',
+                              prefixIcon: Icon(
+                                Icons.person_outline_rounded,
+                                size: 18,
+                              ),
+                            ),
                           ),
+                        ),
+                        const SizedBox(width: OmniSpace.sm),
+                        Expanded(
+                          child: TextField(
+                            key: const ValueKey('sync-password'),
+                            controller: _password,
+                            obscureText: true,
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              labelText: 'Пароль',
+                              prefixIcon: Icon(
+                                Icons.lock_outline_rounded,
+                                size: 18,
+                              ),
+                            ),
+                          ),
+                        ),
                       ],
                     ),
-                  ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        key: const ValueKey('sync-lan-addr'),
-                        controller: _lanAddr,
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          labelText: 'Адрес хоста для клиента',
+                    const SizedBox(height: OmniSpace.md),
+                    Wrap(
+                      spacing: OmniSpace.sm,
+                      runSpacing: OmniSpace.xs,
+                      children: [
+                        OutlinedButton(
+                          key: const ValueKey('sync-register'),
+                          onPressed: state.busy
+                              ? null
+                              : () => controller.register(
+                                  _server.text,
+                                  _user.text,
+                                  _password.text,
+                                ),
+                          child: const Text('Регистрация'),
                         ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    OutlinedButton(
-                      key: const ValueKey('sync-lan-get'),
-                      onPressed: state.busy
-                          ? null
-                          : () => controller.lanGet(_lanAddr.text),
-                      child: const Text('Получить'),
-                    ),
-                    const SizedBox(width: 6),
-                    OutlinedButton(
-                      key: const ValueKey('sync-lan-ping'),
-                      onPressed: () => controller.lanPing(_lanAddr.text),
-                      child: const Text('Ping'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: [
-                    OutlinedButton.icon(
-                      key: const ValueKey('sync-lan-handoff'),
-                      onPressed: state.busy
-                          ? null
-                          : () => controller.handoffTo(_lanAddr.text),
-                      icon: const Icon(Icons.send_to_mobile_rounded, size: 18),
-                      label: const Text('Handoff →'),
-                    ),
-                    OutlinedButton.icon(
-                      key: const ValueKey('sync-lan-jam-join'),
-                      onPressed: state.busy
-                          ? null
-                          : () =>
-                                controller.handoffTo(_lanAddr.text, jam: true),
-                      icon: const Icon(Icons.sync_alt_rounded, size: 18),
-                      label: const Text('Jam с хостом'),
-                    ),
-                    OutlinedButton.icon(
-                      key: const ValueKey('sync-lan-apply'),
-                      onPressed: state.busy
-                          ? null
-                          : () => controller.applyRemoteLan(_lanAddr.text),
-                      icon: const Icon(
-                        Icons.play_circle_outline_rounded,
-                        size: 18,
-                      ),
-                      label: const Text('← Принять и играть'),
-                    ),
-                  ],
-                ),
-                if (state.lanState != null) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    'Сейчас: ${state.lanState!.track?.title ?? state.lanState!.trackId ?? '—'}'
-                    ' · ${state.lanState!.isPlaying ? 'играет' : 'пауза'}'
-                    ' · ${state.lanState!.positionMs} мс · хост ${state.lanState!.hostName}',
-                    style: const TextStyle(fontSize: 11.5),
-                  ),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: [
-                      OutlinedButton(
-                        onPressed: () => controller.lanSetState(
-                          _lanAddr.text,
-                          isPlaying: true,
+                        OutlinedButton(
+                          key: const ValueKey('sync-login'),
+                          onPressed: state.busy
+                              ? null
+                              : () => controller.login(
+                                  _server.text,
+                                  _user.text,
+                                  _password.text,
+                                ),
+                          child: const Text('Войти'),
                         ),
-                        child: const Text('Отметить playing'),
-                      ),
-                      OutlinedButton(
-                        onPressed: () => controller.lanSetState(
-                          _lanAddr.text,
-                          isPlaying: false,
+                        FilledButton.icon(
+                          key: const ValueKey('sync-push'),
+                          onPressed: state.busy
+                              ? null
+                              : () => controller.push(
+                                  _server.text,
+                                  _user.text,
+                                  _password.text,
+                                ),
+                          icon: const Icon(
+                            Icons.cloud_upload_rounded,
+                            size: 18,
+                          ),
+                          label: const Text('Отправить'),
                         ),
-                        child: const Text('Отметить paused'),
+                        FilledButton.icon(
+                          key: const ValueKey('sync-pull'),
+                          onPressed: state.busy
+                              ? null
+                              : () => controller.pull(
+                                  _server.text,
+                                  _user.text,
+                                  _password.text,
+                                ),
+                          icon: const Icon(
+                            Icons.cloud_download_rounded,
+                            size: 18,
+                          ),
+                          label: const Text('Получить'),
+                        ),
+                        TextButton(
+                          key: const ValueKey('sync-logout'),
+                          onPressed: state.busy
+                              ? null
+                              : () => controller.logout(
+                                  _server.text,
+                                  _user.text,
+                                  _password.text,
+                                ),
+                          child: const Text('Выйти'),
+                        ),
+                      ],
+                    ),
+                    if (state.session != null) ...[
+                      const SizedBox(height: OmniSpace.md),
+                      _InfoBox(
+                        icon: Icons.verified_user_rounded,
+                        color: scheme.secondary,
+                        child: Text(
+                          'Сессия: ${state.session!.username} @ ${state.session!.serverUrl}'
+                          '${state.session!.expiresAtMs == null ? '' : ' · до ${state.session!.expiresAtMs}'}',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                       ),
                     ],
+                  ],
+                ),
+              ),
+              const _SectionLabel('WebDAV и GitHub'),
+              _GlassCard(
+                title: 'WebDAV (Nextcloud / OwnCloud / Яндекс.Диск WebDAV)',
+                icon: Icons.folder_shared_rounded,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      key: const ValueKey('sync-webdav-url'),
+                      controller: _webdavUrl,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        labelText: 'URL файла WebDAV',
+                        prefixIcon: Icon(Icons.link_rounded, size: 18),
+                      ),
+                    ),
+                    const SizedBox(height: OmniSpace.sm),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            key: const ValueKey('sync-webdav-user'),
+                            controller: _webdavUser,
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              labelText: 'WebDAV логин',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: OmniSpace.sm),
+                        Expanded(
+                          child: TextField(
+                            key: const ValueKey('sync-webdav-password'),
+                            controller: _webdavPassword,
+                            obscureText: true,
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              labelText: 'WebDAV пароль/токен',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: OmniSpace.md),
+                    Wrap(
+                      spacing: OmniSpace.sm,
+                      runSpacing: OmniSpace.xs,
+                      children: [
+                        OutlinedButton(
+                          key: const ValueKey('sync-webdav-put'),
+                          onPressed: state.busy
+                              ? null
+                              : () => controller.webdavPut(
+                                  _webdavUrl.text,
+                                  _webdavUser.text,
+                                  _webdavPassword.text,
+                                  _user.text,
+                                  _password.text,
+                                ),
+                          child: const Text('WebDAV PUT'),
+                        ),
+                        OutlinedButton(
+                          key: const ValueKey('sync-webdav-get'),
+                          onPressed: state.busy
+                              ? null
+                              : () => controller.webdavGet(
+                                  _webdavUrl.text,
+                                  _webdavUser.text,
+                                  _webdavPassword.text,
+                                  _user.text,
+                                  _password.text,
+                                ),
+                          child: const Text('WebDAV GET'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: OmniSpace.md),
+              _GlassCard(
+                title: 'GitHub-репозиторий (токен с fine-grained contents)',
+                icon: Icons.code_rounded,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      key: const ValueKey('sync-gh-token'),
+                      controller: _ghToken,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        labelText: 'GitHub token (не сохраняется)',
+                        prefixIcon: Icon(Icons.key_rounded, size: 18),
+                      ),
+                    ),
+                    const SizedBox(height: OmniSpace.sm),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            key: const ValueKey('sync-gh-repo'),
+                            controller: _ghRepo,
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              labelText: 'owner/repo',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: OmniSpace.sm),
+                        Expanded(
+                          child: TextField(
+                            key: const ValueKey('sync-gh-path'),
+                            controller: _ghPath,
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              labelText: 'Путь файла',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: OmniSpace.sm),
+                    Row(
+                      children: [
+                        SizedBox(
+                          width: 150,
+                          child: TextField(
+                            controller: _ghSha,
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              labelText: 'SHA (опционально)',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: OmniSpace.sm),
+                        Expanded(
+                          child: TextField(
+                            controller: _ghMessage,
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              labelText: 'Коммит-сообщение',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: OmniSpace.md),
+                    Wrap(
+                      spacing: OmniSpace.sm,
+                      runSpacing: OmniSpace.xs,
+                      children: [
+                        OutlinedButton(
+                          key: const ValueKey('sync-gh-put'),
+                          onPressed: state.busy
+                              ? null
+                              : () => controller.githubPut(
+                                  _ghToken.text,
+                                  _ghRepo.text,
+                                  _ghPath.text,
+                                  _ghMessage.text,
+                                  _ghSha.text,
+                                  _user.text,
+                                  _password.text,
+                                ),
+                          child: const Text('GitHub PUT'),
+                        ),
+                        OutlinedButton(
+                          key: const ValueKey('sync-gh-get'),
+                          onPressed: state.busy
+                              ? null
+                              : () => controller.githubGet(
+                                  _ghToken.text,
+                                  _ghRepo.text,
+                                  _ghPath.text,
+                                  _user.text,
+                                  _password.text,
+                                ),
+                          child: const Text('GitHub GET'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const _SectionLabel('Зашифрованный бэкап'),
+              _GlassCard(
+                title: 'Зашифрованный бэкап (Argon2id + AES-GCM)',
+                icon: Icons.lock_rounded,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      key: const ValueKey('sync-backup-password'),
+                      controller: _backupPassword,
+                      obscureText: true,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        labelText: 'Пароль бэкапа',
+                        prefixIcon: Icon(Icons.lock_outline_rounded, size: 18),
+                      ),
+                    ),
+                    const SizedBox(height: OmniSpace.sm),
+                    TextField(
+                      key: const ValueKey('sync-backup-plain'),
+                      controller: _backupPlain,
+                      maxLines: 3,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        labelText: 'JSON для шифрования',
+                      ),
+                    ),
+                    const SizedBox(height: OmniSpace.md),
+                    Wrap(
+                      spacing: OmniSpace.sm,
+                      runSpacing: OmniSpace.xs,
+                      children: [
+                        FilledButton(
+                          key: const ValueKey('sync-backup-encrypt'),
+                          onPressed: () => controller.encryptBackup(
+                            _backupPassword.text,
+                            _backupPlain.text,
+                          ),
+                          child: const Text('Зашифровать'),
+                        ),
+                        OutlinedButton(
+                          key: const ValueKey('sync-backup-decrypt'),
+                          onPressed: () => controller.decryptBackup(
+                            _backupPassword.text,
+                            _backupEnvelope.text,
+                          ),
+                          child: const Text('Расшифровать'),
+                        ),
+                      ],
+                    ),
+                    if (state.backupEnvelope.isNotEmpty) ...[
+                      const SizedBox(height: OmniSpace.md),
+                      Text(
+                        'Envelope (${state.backupEnvelope.length} символов)',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: OmniSpace.xs),
+                      _CodePanel(
+                        child: SelectableText(
+                          state.backupEnvelope,
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 10.5,
+                            height: 1.4,
+                          ),
+                          maxLines: 4,
+                        ),
+                      ),
+                      const SizedBox(height: OmniSpace.sm),
+                      TextField(
+                        controller: _backupEnvelope,
+                        maxLines: 2,
+                        decoration: const InputDecoration(
+                          isDense: true,
+                          labelText: 'Вставьте envelope для расшифровки',
+                        ),
+                      ),
+                    ],
+                    if (state.backupPlain.isNotEmpty) ...[
+                      const SizedBox(height: OmniSpace.md),
+                      _CodePanel(
+                        child: SelectableText(
+                          state.backupPlain,
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const _SectionLabel('LAN и Jam'),
+              _GlassCard(
+                title: 'LAN / Jam (HTTP loopback-совместимый LAN-сервер)',
+                subtitle:
+                    'Первый экран выступает хостом, остальные подключаются по адресу http://IP:порт. '
+                    'Пинг измеряет RTT и смещение часов.',
+                icon: Icons.wifi_tethering_rounded,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        SizedBox(
+                          width: 110,
+                          child: TextField(
+                            key: const ValueKey('sync-lan-port'),
+                            controller: _lanPort,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              labelText: 'Порт',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: OmniSpace.sm),
+                        Expanded(
+                          child: TextField(
+                            controller: _lanHost,
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              labelText: 'Имя хоста',
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: OmniSpace.md),
+                    Wrap(
+                      spacing: OmniSpace.sm,
+                      runSpacing: OmniSpace.xs,
+                      children: [
+                        OutlinedButton.icon(
+                          key: const ValueKey('sync-lan-start'),
+                          onPressed: state.busy
+                              ? null
+                              : () => controller.lanStart(
+                                  int.tryParse(_lanPort.text) ?? 8765,
+                                  _lanHost.text,
+                                ),
+                          icon: const Icon(Icons.wifi_rounded, size: 18),
+                          label: const Text('Запустить LAN-сервер'),
+                        ),
+                        OutlinedButton.icon(
+                          key: const ValueKey('sync-lan-jam'),
+                          onPressed: state.busy
+                              ? null
+                              : () => controller.lanStart(
+                                  int.tryParse(_lanPort.text) ?? 8765,
+                                  _lanHost.text,
+                                  jamMode: true,
+                                ),
+                          icon: const Icon(Icons.groups_rounded, size: 18),
+                          label: const Text('Jam-хост'),
+                        ),
+                        OutlinedButton.icon(
+                          key: const ValueKey('sync-lan-discover'),
+                          onPressed: state.busy
+                              ? null
+                              : () => controller.discoverLan(
+                                  port: int.tryParse(_lanPort.text) ?? 8765,
+                                ),
+                          icon: const Icon(Icons.radar_rounded, size: 18),
+                          label: const Text('Найти устройства'),
+                        ),
+                        OutlinedButton.icon(
+                          key: const ValueKey('sync-lan-qr'),
+                          onPressed: () => context.push('/qr'),
+                          icon: const Icon(Icons.qr_code_2_rounded, size: 18),
+                          label: const Text('QR-пейринг'),
+                        ),
+                        TextButton(
+                          key: const ValueKey('sync-lan-stop'),
+                          onPressed: controller.lanStop,
+                          child: const Text('Остановить'),
+                        ),
+                      ],
+                    ),
+                    if (state.lanAddress != null || state.jamActive) ...[
+                      const SizedBox(height: OmniSpace.sm),
+                      _InfoBox(
+                        icon: state.jamActive
+                            ? Icons.groups_rounded
+                            : Icons.wifi_rounded,
+                        color: scheme.secondary,
+                        child: Text(
+                          '${state.lanAddress == null ? '' : 'Адрес: ${state.lanAddress} · '}'
+                          '${state.jamActive ? 'Jam активен' : ''}',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (state.discoveredPeers.isNotEmpty) ...[
+                      const SizedBox(height: OmniSpace.md),
+                      Wrap(
+                        spacing: OmniSpace.xs,
+                        runSpacing: OmniSpace.xs,
+                        children: [
+                          for (final peer in state.discoveredPeers)
+                            ActionChip(
+                              key: ValueKey('sync-peer-$peer'),
+                              label: Text(peer),
+                              onPressed: () {
+                                _lanAddr.text = peer;
+                                controller.handoffTo(peer);
+                              },
+                            ),
+                        ],
+                      ),
+                    ],
+                    const _CardDivider(),
+                    TextField(
+                      key: const ValueKey('sync-lan-addr'),
+                      controller: _lanAddr,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        labelText: 'Адрес хоста для клиента',
+                        prefixIcon: Icon(Icons.link_rounded, size: 18),
+                      ),
+                    ),
+                    const SizedBox(height: OmniSpace.sm),
+                    Wrap(
+                      spacing: OmniSpace.sm,
+                      runSpacing: OmniSpace.xs,
+                      children: [
+                        OutlinedButton(
+                          key: const ValueKey('sync-lan-get'),
+                          onPressed: state.busy
+                              ? null
+                              : () => controller.lanGet(_lanAddr.text),
+                          child: const Text('Получить'),
+                        ),
+                        OutlinedButton(
+                          key: const ValueKey('sync-lan-ping'),
+                          onPressed: () => controller.lanPing(_lanAddr.text),
+                          child: const Text('Ping'),
+                        ),
+                        OutlinedButton.icon(
+                          key: const ValueKey('sync-lan-handoff'),
+                          onPressed: state.busy
+                              ? null
+                              : () => controller.handoffTo(_lanAddr.text),
+                          icon: const Icon(
+                            Icons.send_to_mobile_rounded,
+                            size: 18,
+                          ),
+                          label: const Text('Handoff →'),
+                        ),
+                        OutlinedButton.icon(
+                          key: const ValueKey('sync-lan-jam-join'),
+                          onPressed: state.busy
+                              ? null
+                              : () => controller.handoffTo(
+                                  _lanAddr.text,
+                                  jam: true,
+                                ),
+                          icon: const Icon(Icons.sync_alt_rounded, size: 18),
+                          label: const Text('Jam с хостом'),
+                        ),
+                        OutlinedButton.icon(
+                          key: const ValueKey('sync-lan-apply'),
+                          onPressed: state.busy
+                              ? null
+                              : () => controller.applyRemoteLan(_lanAddr.text),
+                          icon: const Icon(
+                            Icons.play_circle_outline_rounded,
+                            size: 18,
+                          ),
+                          label: const Text('← Принять и играть'),
+                        ),
+                      ],
+                    ),
+                    if (state.lanState != null) ...[
+                      const SizedBox(height: OmniSpace.md),
+                      _InfoBox(
+                        icon: state.lanState!.isPlaying
+                            ? Icons.play_circle_rounded
+                            : Icons.pause_circle_rounded,
+                        color: scheme.primary,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Сейчас: ${state.lanState!.track?.title ?? state.lanState!.trackId ?? '—'}'
+                              ' · ${state.lanState!.isPlaying ? 'играет' : 'пауза'}'
+                              ' · ${state.lanState!.positionMs} мс · хост ${state.lanState!.hostName}',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: OmniSpace.xs),
+                            Wrap(
+                              spacing: OmniSpace.xs,
+                              runSpacing: OmniSpace.xs,
+                              children: [
+                                OutlinedButton(
+                                  onPressed: () => controller.lanSetState(
+                                    _lanAddr.text,
+                                    isPlaying: true,
+                                  ),
+                                  child: const Text('Отметить playing'),
+                                ),
+                                OutlinedButton(
+                                  onPressed: () => controller.lanSetState(
+                                    _lanAddr.text,
+                                    isPlaying: false,
+                                  ),
+                                  child: const Text('Отметить paused'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (state.clock != null) ...[
+                      const SizedBox(height: OmniSpace.sm),
+                      Text(
+                        'RTT ${state.clock!.rttMs} мс · offset ${state.clock!.offsetMs} мс',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
+bool _isDark(BuildContext context) =>
+    Theme.of(context).brightness == Brightness.dark;
+
+Color _cardBorder(BuildContext context) {
+  final dark = _isDark(context);
+  return dark
+      ? Colors.white.withValues(alpha: 0.08)
+      : Colors.black.withValues(alpha: 0.08);
+}
+
+class _SyncHero extends StatelessWidget {
+  const _SyncHero({
+    required this.connected,
+    required this.username,
+    required this.jamActive,
+  });
+
+  final bool connected;
+  final String? username;
+  final bool jamActive;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = _isDark(context);
+    final foreground = isDark ? Colors.white : scheme.onSurface;
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(OmniRadii.xxl),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color.lerp(
+              scheme.surfaceContainerHigh,
+              scheme.primary,
+              isDark ? 0.42 : 0.26,
+            )!,
+            Color.lerp(
+              scheme.surfaceContainerHigh,
+              const Color(0xFF1D2B4D),
+              isDark ? 0.50 : 0.16,
+            )!,
+            Color.lerp(
+              scheme.surfaceContainerHigh,
+              scheme.secondary,
+              isDark ? 0.30 : 0.18,
+            )!,
+          ],
+        ),
+        border: Border.all(color: foreground.withValues(alpha: 0.12)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        children: [
+          Positioned(
+            right: -28,
+            top: -40,
+            child: IgnorePointer(
+              child: Container(
+                width: 150,
+                height: 150,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.white.withValues(alpha: 0.06),
+                ),
+              ),
+            ),
+          ),
+          Positioned(
+            right: 14,
+            bottom: -16,
+            child: IgnorePointer(
+              child: Icon(
+                Icons.sync_rounded,
+                size: 112,
+                color: Colors.white.withValues(alpha: 0.08),
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(OmniSpace.xl),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      width: 44,
+                      height: 44,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.white.withValues(alpha: 0.14),
+                      ),
+                      child: const Icon(
+                        Icons.sync_rounded,
+                        size: 22,
+                        color: Colors.white,
+                      ),
+                    ),
+                    const SizedBox(width: OmniSpace.md),
+                    Expanded(
+                      child: Text(
+                        'Синхронизация, бэкап и LAN',
+                        style: TextStyle(
+                          fontSize: 30,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.6,
+                          height: 1.1,
+                          color: foreground,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: OmniSpace.sm),
+                Text(
+                  'Zero-knowledge сервер, WebDAV, GitHub, зашифрованный бэкап и LAN / Jam',
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: foreground.withValues(alpha: 0.78),
                   ),
-                ],
-                if (state.clock != null) ...[
-                  const SizedBox(height: 6),
-                  Text(
-                    'RTT ${state.clock!.rttMs} мс · offset ${state.clock!.offsetMs} мс',
-                    style: const TextStyle(fontSize: 11.5),
-                  ),
-                ],
+                ),
+                const SizedBox(height: OmniSpace.md),
+                Wrap(
+                  spacing: OmniSpace.xs,
+                  runSpacing: OmniSpace.xs,
+                  children: [
+                    _HeroPill(
+                      icon: connected
+                          ? Icons.verified_user_rounded
+                          : Icons.cloud_off_rounded,
+                      label: connected
+                          ? 'Сессия: ${username ?? '—'}'
+                          : 'Нет активной сессии',
+                    ),
+                    const _HeroPill(
+                      icon: Icons.lock_rounded,
+                      label: 'Argon2id + AES-GCM',
+                    ),
+                    if (jamActive)
+                      const _HeroPill(
+                        icon: Icons.groups_rounded,
+                        label: 'Jam активен',
+                      ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -683,73 +945,272 @@ class _SyncPageState extends ConsumerState<SyncPage> {
   }
 }
 
-class _Card extends StatelessWidget {
-  const _Card({required this.title, this.subtitle, required this.child});
+class _HeroPill extends StatelessWidget {
+  const _HeroPill({required this.icon, required this.label});
 
-  final String title;
-  final String? subtitle;
-  final Widget child;
+  final IconData icon;
+  final String label;
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: Material(
-        color: const Color(0xFF0B0F17),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(18),
-          side: BorderSide(color: Colors.white.withValues(alpha: 0.06)),
-        ),
-        clipBehavior: Clip.antiAlias,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              if (subtitle != null) ...[
-                const SizedBox(height: 4),
-                Text(
-                  subtitle!,
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    height: 1.35,
-                    color: Colors.white.withValues(alpha: 0.55),
-                  ),
-                ),
-              ],
-              const SizedBox(height: 10),
-              child,
-            ],
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = _isDark(context);
+    final foreground = isDark ? Colors.white : scheme.onSurface;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: OmniSpace.md,
+        vertical: OmniSpace.xs,
+      ),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(OmniRadii.pill),
+        color: foreground.withValues(alpha: 0.14),
+        border: Border.all(color: foreground.withValues(alpha: 0.10)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: foreground),
+          const SizedBox(width: OmniSpace.xs),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: foreground,
+            ),
           ),
-        ),
+        ],
       ),
     );
   }
 }
 
-class _Banner extends StatelessWidget {
-  const _Banner({required this.text, required this.color});
+class _SectionLabel extends StatelessWidget {
+  const _SectionLabel(this.text);
 
   final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        OmniSpace.xs,
+        OmniSpace.xxl,
+        OmniSpace.xs,
+        OmniSpace.sm,
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 3,
+            height: 12,
+            decoration: BoxDecoration(
+              color: scheme.primary,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(width: OmniSpace.sm),
+          Text(
+            text.toUpperCase(),
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.8,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GlassCard extends StatelessWidget {
+  const _GlassCard({
+    required this.title,
+    this.subtitle,
+    this.icon,
+    required this.child,
+  });
+
+  final String title;
+  final String? subtitle;
+  final IconData? icon;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = _isDark(context);
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(OmniSpace.xl),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Colors.white.withValues(alpha: isDark ? 0.075 : 0.82),
+            Colors.white.withValues(alpha: isDark ? 0.045 : 0.66),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(OmniRadii.xxl),
+        border: Border.all(color: _cardBorder(context)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (icon != null) ...[
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(OmniRadii.md + 2),
+                    color: scheme.primary.withValues(alpha: 0.16),
+                    border: Border.all(
+                      color: scheme.primary.withValues(alpha: 0.18),
+                    ),
+                  ),
+                  child: Icon(icon, size: 21, color: scheme.primary),
+                ),
+                const SizedBox(width: OmniSpace.md),
+              ],
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: -0.2,
+                        height: 1.25,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                    if (subtitle != null) ...[
+                      const SizedBox(height: OmniSpace.xs),
+                      Text(
+                        subtitle!,
+                        style: TextStyle(
+                          fontSize: 12,
+                          height: 1.4,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: OmniSpace.lg),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+class _InfoBox extends StatelessWidget {
+  const _InfoBox({
+    required this.icon,
+    required this.color,
+    required this.child,
+  });
+
+  final IconData icon;
   final Color color;
+  final Widget child;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(12),
+      width: double.infinity,
+      padding: const EdgeInsets.all(OmniSpace.md),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(OmniRadii.lg),
+        border: Border.all(color: color.withValues(alpha: 0.22)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: color),
+          const SizedBox(width: OmniSpace.sm),
+          Expanded(child: child),
+        ],
+      ),
+    );
+  }
+}
+
+class _CodePanel extends StatelessWidget {
+  const _CodePanel({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(OmniSpace.md),
+      decoration: BoxDecoration(
+        color: _isDark(context)
+            ? Colors.black.withValues(alpha: 0.35)
+            : scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(OmniRadii.lg),
+        border: Border.all(color: _cardBorder(context)),
+      ),
+      child: child,
+    );
+  }
+}
+
+class _CardDivider extends StatelessWidget {
+  const _CardDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 1,
+      margin: const EdgeInsets.symmetric(vertical: OmniSpace.lg),
+      color: _cardBorder(context),
+    );
+  }
+}
+
+class _Banner extends StatelessWidget {
+  const _Banner({required this.text, required this.color, required this.icon});
+
+  final String text;
+  final Color color;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(OmniSpace.md),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(OmniRadii.lg),
+        border: Border.all(color: color.withValues(alpha: 0.22)),
       ),
-      child: Text(text, style: const TextStyle(fontSize: 12)),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: color),
+          const SizedBox(width: OmniSpace.sm),
+          Expanded(child: Text(text, style: const TextStyle(fontSize: 12.2))),
+        ],
+      ),
     );
   }
 }

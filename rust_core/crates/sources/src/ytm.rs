@@ -1,4 +1,4 @@
-//! Real YouTube Music InnerTube client: anonymous WEB_REMIX search plus player resolution across
+﻿//! Real YouTube Music InnerTube client: anonymous WEB_REMIX search plus player resolution across
 //! several public clients. No account, cookie or paid API key is required.
 //!
 //! Player requests use the same visitor session that YouTube issues on its web pages and the
@@ -28,10 +28,12 @@ const CONSENT_COOKIE: &str = "SOCS=CAISAiAD";
 /// Transport timeout for a single InnerTube call. Kept short so a blocked/unreachable YouTube
 /// (typical in RF without VPN) fails over to the preview/cascade sources quickly instead of
 /// stalling playback for tens of seconds.
-const INNERTUBE_TIMEOUT: Duration = Duration::from_secs(4);
+const INNERTUBE_TIMEOUT: Duration = Duration::from_secs(8);
 /// After a transport-level failure (timeout/TLS/connection reset) YouTube is considered
 /// unreachable directly for this many milliseconds; all InnerTube calls fail fast during it.
 const EGRESS_COOLDOWN_MS: u64 = 3 * 60 * 1000;
+/// Shorter pause after Google's HTML "automated queries" block page (recovers faster).
+const BLOCK_COOLDOWN_MS: u64 = 30 * 1000;
 
 static YTM_EGRESS_DOWN_UNTIL_MS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
@@ -48,7 +50,11 @@ pub fn ytm_cooldown_remaining_ms() -> u64 {
 }
 
 fn mark_ytm_egress_down() {
-    let until = (now_ms().max(0) as u64).saturating_add(EGRESS_COOLDOWN_MS);
+    mark_ytm_egress_down_for(EGRESS_COOLDOWN_MS);
+}
+
+fn mark_ytm_egress_down_for(cooldown_ms: u64) {
+    let until = (now_ms().max(0) as u64).saturating_add(cooldown_ms);
     YTM_EGRESS_DOWN_UNTIL_MS.store(until, std::sync::atomic::Ordering::Relaxed);
 }
 
@@ -167,6 +173,36 @@ impl YtmSource {
     }
 
     async fn fetch_visitor_data(&self, url: &str) -> Option<String> {
+        // Preferred source (donor protocol): `sw.js_data` returns a JSON array whose first
+        // visitorData string matches `Cg[ts]...`; falls back to scanning the HTML page.
+        let origin = self.base_url.trim_end_matches('/').to_string();
+        let sw_url = format!("{origin}/sw.js_data");
+        let (client, _) = self.network.client_for_url(&sw_url).ok()?;
+        match client
+            .get(&sw_url)
+            .header(reqwest::header::USER_AGENT, BROWSER_UA)
+            .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
+            .header(reqwest::header::COOKIE, CONSENT_COOKIE)
+            .timeout(INNERTUBE_TIMEOUT)
+            .send()
+            .await
+        {
+            Ok(response) => {
+                mark_ytm_egress_ok();
+                if response.status().is_success() {
+                    if let Ok(body) = response.text().await {
+                        if let Some(found) = extract_visitor_from_sw_data(&body) {
+                            return Some(found);
+                        }
+                    }
+                }
+            }
+            Err(_) => {
+                // Same host as InnerTube: a transport failure means the egress is blocked.
+                mark_ytm_egress_down();
+                return None;
+            }
+        }
         let (client, _) = self.network.client_for_url(url).ok()?;
         let response = client
             .get(url)
@@ -272,13 +308,15 @@ impl YtmSource {
             core_models::public_keys::innertube_web_key()
         );
         let mut last_errors = Vec::new();
-        // Round 0 uses only an already cached visitor (usually none): the tokenless clients work
-        // without one. Round 1 fetches a fresh visitor id and retries only when YouTube answered
-        // with a bot check. A transport error aborts immediately (egress is blocked) so the
-        // cascade can fall over to previews without burning one timeout per client.
+        // Round 0 fetches a visitor id (donor protocol: VISIONOS 0.1 works best with a visitor);
+        // round 1 refreshes it and retries only after a bot-check response. A transport error
+        // aborts immediately (egress is blocked) so the cascade falls over to previews quickly.
         for round in 0..2 {
             let visitor = if round == 0 {
-                self.cached_visitor()
+                match self.cached_visitor() {
+                    Some(cached) => Some(cached),
+                    None => self.visitor_data().await,
+                }
             } else {
                 self.clear_visitor();
                 tokio::time::sleep(Duration::from_millis(400)).await;
@@ -307,20 +345,25 @@ impl YtmSource {
                 match parse_player_response(&response, client.user_agent, quality) {
                     Ok(mut stream) => {
                         stream.source_id = "youtube".into();
+                        stream.url_or_path =
+                            patch_client_version(&stream.url_or_path, client.client_version);
                         stream
                             .headers
                             .entry("User-Agent".into())
                             .or_insert_with(|| client.user_agent.to_string());
-                        // googlevideo requests for several InnerTube clients require the web
-                        // Origin/Referer; send them together with the matching client UA.
-                        stream
-                            .headers
-                            .entry("Origin".into())
-                            .or_insert_with(|| "https://www.youtube.com".into());
-                        stream
-                            .headers
-                            .entry("Referer".into())
-                            .or_insert_with(|| "https://www.youtube.com/".into());
+                        // Native clients play without Origin/Referer; web-like clients need both.
+                        if let Some(origin) = client.origin {
+                            stream
+                                .headers
+                                .entry("Origin".into())
+                                .or_insert_with(|| origin.to_string());
+                        }
+                        if let Some(referer) = client.referer {
+                            stream
+                                .headers
+                                .entry("Referer".into())
+                                .or_insert_with(|| referer.to_string());
+                        }
                         return Ok(stream);
                     }
                     Err(err) => errors.push(format!("{}: {err}", client.name)),
@@ -329,7 +372,13 @@ impl YtmSource {
             if transport_failed {
                 return Err(ytm_unreachable_error());
             }
-            let bot_checked = errors.iter().any(|error| error.contains("LOGIN_REQUIRED"));
+            let bot_checked = errors.iter().any(|error| {
+                let lower = error.to_ascii_lowercase();
+                error.contains("LOGIN_REQUIRED")
+                    || lower.contains("unusual traffic")
+                    || lower.contains("not a bot")
+                    || lower.contains("automated")
+            });
             last_errors = errors;
             if !bot_checked {
                 break;
@@ -467,6 +516,9 @@ struct PlayerClient {
     /// Value for `X-YouTube-Client-Version`.
     client_version: &'static str,
     user_agent: &'static str,
+    /// `Origin` / `X-Origin` for web-like clients; native clients send none.
+    origin: Option<&'static str>,
+    referer: Option<&'static str>,
     context: Value,
 }
 
@@ -486,31 +538,35 @@ fn client_context(mut context: Value, visitor_data: Option<&str>) -> Value {
 }
 
 fn player_clients(visitor_data: Option<&str>) -> Vec<PlayerClient> {
-    // IOS 20.10.4 is the client version that keeps returning direct `googlevideo` audio URLs
-    // without a PO token; newer IOS builds (21.x) answer `playabilityStatus=OK` with only
-    // ciphered formats, so they are kept strictly as a last-resort fallback.
+    // Donor protocol (Metrolist docs/innertube.md, YumaPlayer YouTubeClient.kt):
+    //  1. VISIONOS 0.1 serves complete songs without a PO token (tokenless fast path).
+    //  2. IOS_PRODUCER returns a full-length muxed 360p MP4 (itag 18) without a token.
+    //  3. ANDROID_VR / IOS / VISIONOS 1.02 are additional tokenless fallbacks.
+    //  4. TVHTML5 is a web-like fallback (sends Origin/Referer).
     let ios_ua = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_0 like Mac OS X;)";
     let ios_producer_ua =
         "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+    let vision_v01_ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
     let vision_ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
     let tv_ua = "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1";
     let vr_ua = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
     vec![
         PlayerClient {
-            name: "IOS",
-            header_name: "5",
-            client_version: "20.10.4",
-            user_agent: ios_ua,
+            name: "VISIONOS_0_1",
+            header_name: "101",
+            client_version: "0.1",
+            user_agent: vision_v01_ua,
+            origin: None,
+            referer: None,
             context: client_context(
                 json!({
-                    "clientName": "IOS",
-                    "clientVersion": "20.10.4",
+                    "clientName": "VISIONOS",
+                    "clientVersion": "0.1",
                     "deviceMake": "Apple",
-                    "deviceModel": "iPhone16,2",
-                    "osName": "iPhone",
-                    "osVersion": "18.3.0.22D72",
-                    "platform": "MOBILE",
-                    "userAgent": ios_ua
+                    "deviceModel": "RealityDevice14,1",
+                    "osName": "visionOS",
+                    "osVersion": "1.3.21O771",
+                    "userAgent": vision_v01_ua
                 }),
                 visitor_data,
             ),
@@ -520,6 +576,8 @@ fn player_clients(visitor_data: Option<&str>) -> Vec<PlayerClient> {
             header_name: "92",
             client_version: "0.147.945",
             user_agent: ios_producer_ua,
+            origin: None,
+            referer: None,
             context: client_context(
                 json!({
                     "clientName": "IOS_PRODUCER",
@@ -535,10 +593,55 @@ fn player_clients(visitor_data: Option<&str>) -> Vec<PlayerClient> {
             ),
         },
         PlayerClient {
+            name: "ANDROID_VR",
+            header_name: "28",
+            client_version: "1.65.10",
+            user_agent: vr_ua,
+            origin: None,
+            referer: None,
+            context: client_context(
+                json!({
+                    "clientName": "ANDROID_VR",
+                    "clientVersion": "1.65.10",
+                    "deviceMake": "Oculus",
+                    "deviceModel": "Quest 3",
+                    "androidSdkVersion": 32,
+                    "osName": "Android",
+                    "osVersion": "12L",
+                    "platform": "MOBILE",
+                    "userAgent": vr_ua
+                }),
+                visitor_data,
+            ),
+        },
+        PlayerClient {
+            name: "IOS",
+            header_name: "5",
+            client_version: "20.10.4",
+            user_agent: ios_ua,
+            origin: None,
+            referer: None,
+            context: client_context(
+                json!({
+                    "clientName": "IOS",
+                    "clientVersion": "20.10.4",
+                    "deviceMake": "Apple",
+                    "deviceModel": "iPhone16,2",
+                    "osName": "iPhone",
+                    "osVersion": "18.3.0.22D72",
+                    "platform": "MOBILE",
+                    "userAgent": ios_ua
+                }),
+                visitor_data,
+            ),
+        },
+        PlayerClient {
             name: "VISIONOS",
             header_name: "101",
             client_version: "1.02",
             user_agent: vision_ua,
+            origin: None,
+            referer: None,
             context: client_context(
                 json!({
                     "clientName": "VISIONOS",
@@ -557,6 +660,8 @@ fn player_clients(visitor_data: Option<&str>) -> Vec<PlayerClient> {
             header_name: "7",
             client_version: "5.20260707",
             user_agent: tv_ua,
+            origin: Some("https://www.youtube.com"),
+            referer: Some("https://www.youtube.com/tv"),
             context: client_context(
                 json!({
                     "clientName": "TVHTML5",
@@ -566,26 +671,6 @@ fn player_clients(visitor_data: Option<&str>) -> Vec<PlayerClient> {
                     "osName": "Tizen",
                     "osVersion": "2.4.0",
                     "userAgent": tv_ua
-                }),
-                visitor_data,
-            ),
-        },
-        PlayerClient {
-            name: "ANDROID_VR",
-            header_name: "28",
-            client_version: "1.65.10",
-            user_agent: vr_ua,
-            context: client_context(
-                json!({
-                    "clientName": "ANDROID_VR",
-                    "clientVersion": "1.65.10",
-                    "deviceMake": "Oculus",
-                    "deviceModel": "Quest 3",
-                    "androidSdkVersion": 32,
-                    "osName": "Android",
-                    "osVersion": "12L",
-                    "platform": "MOBILE",
-                    "userAgent": vr_ua
                 }),
                 visitor_data,
             ),
@@ -610,7 +695,10 @@ fn search_headers(visitor_data: Option<&str>) -> Vec<(String, String)> {
 
 fn player_request_body(client: &PlayerClient, video_id: &str) -> Value {
     json!({
-        "context": {"client": client.context},
+        "context": {
+            "client": client.context,
+            "request": {"internalExperimentFlags": [], "useSsl": true}
+        },
         "videoId": video_id,
         "contentCheckOk": true,
         "racyCheckOk": true
@@ -621,22 +709,69 @@ fn player_headers(client: &PlayerClient, visitor_data: Option<&str>) -> Vec<(Str
     let mut headers = vec![
         ("User-Agent".into(), client.user_agent.into()),
         ("Accept-Language".into(), "en-US,en;q=0.9".into()),
-        ("Origin".into(), "https://www.youtube.com".into()),
-        ("Referer".into(), "https://www.youtube.com/".into()),
+        ("Content-Type".into(), "application/json".into()),
         ("Cookie".into(), CONSENT_COOKIE.into()),
         ("X-YouTube-Client-Name".into(), client.header_name.into()),
         (
             "X-YouTube-Client-Version".into(),
             client.client_version.into(),
         ),
+        ("X-Goog-Api-Format-Version".into(), "1".into()),
     ];
-    if matches!(client.header_name, "5" | "28") {
-        headers.push(("X-Goog-Api-Format-Version".into(), "2".into()));
+    if let Some(origin) = client.origin {
+        headers.push(("Origin".into(), origin.into()));
+        headers.push(("X-Origin".into(), origin.into()));
+    }
+    if let Some(referer) = client.referer {
+        headers.push(("Referer".into(), referer.into()));
     }
     if let Some(visitor) = visitor_data {
         headers.push(("X-Goog-Visitor-Id".into(), visitor.into()));
     }
     headers
+}
+
+/// Extracts the visitor id from YouTube's `sw.js_data` payload (`)]}'` prefix + JSON array).
+pub fn extract_visitor_from_sw_data(body: &str) -> Option<String> {
+    let start = body.find('[')?;
+    let value: Value = serde_json::from_str(&body[start..]).ok()?;
+    fn walk(value: &Value) -> Option<String> {
+        match value {
+            Value::String(text) => {
+                let valid_prefix = text.starts_with("Cgt") || text.starts_with("Cgs");
+                let valid_chars = text.len() >= 23
+                    && text.len() <= 512
+                    && text
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'%'));
+                (valid_prefix && valid_chars).then(|| text.clone())
+            }
+            Value::Array(items) => items.iter().find_map(walk),
+            Value::Object(map) => map.values().find_map(walk),
+            _ => None,
+        }
+    }
+    walk(&value)
+}
+
+/// Keeps the `cver` query parameter in sync with the client that resolved the stream.
+fn patch_client_version(url: &str, client_version: &str) -> String {
+    let Some((base, query)) = url.split_once('?') else {
+        return url.to_string();
+    };
+    let patched = query
+        .split('&')
+        .map(|part| {
+            if let Some((key, _)) = part.split_once('=') {
+                if key == "cver" {
+                    return format!("cver={client_version}");
+                }
+            }
+            part.to_string()
+        })
+        .collect::<Vec<_>>()
+        .join("&");
+    format!("{base}?{patched}")
 }
 
 /// Extracts `visitorData` from the embedded JSON of a YouTube/YouTube Music page.
@@ -730,6 +865,21 @@ async fn post_inner_tube(
     };
     let status = response.status();
     if !status.is_success() {
+        let body = response.text().await.unwrap_or_default();
+        let lower = body
+            .chars()
+            .take(64 * 1024)
+            .collect::<String>()
+            .to_ascii_lowercase();
+        if lower.contains("automated queries") || lower.contains("answer/86640") {
+            // Google's HTML block page: short pause so the next egress/retry can recover.
+            mark_ytm_egress_down_for(BLOCK_COOLDOWN_MS);
+            return Err(SourceError::Network(format!(
+                "YouTube blocked this egress with an automated-queries page (HTTP {}); paused for {}s",
+                status.as_u16(),
+                BLOCK_COOLDOWN_MS / 1000
+            )));
+        }
         return Err(SourceError::Network(format!(
             "InnerTube HTTP {} from {}",
             status.as_u16(),
@@ -1033,10 +1183,26 @@ pub fn parse_player_response(
         formats.extend(list.iter());
     }
 
+    let expected_ms = response
+        .pointer("/videoDetails/lengthSeconds")
+        .and_then(|value| {
+            value
+                .as_str()
+                .and_then(|s| s.parse::<u64>().ok())
+                .or_else(|| value.as_u64())
+        })
+        .unwrap_or(0)
+        .saturating_mul(1000);
+    let mut skipped_previews = 0usize;
     let mut candidates: Vec<AudioStreamResult> = Vec::new();
     for format in formats {
         let mime = format.get("mimeType").and_then(Value::as_str).unwrap_or("");
-        if !mime.starts_with("audio/") {
+        let itag = format.get("itag").and_then(Value::as_u64).unwrap_or(0);
+        let is_audio_only = mime.starts_with("audio/");
+        // IOS_PRODUCER's tokenless progressive fallback is muxed 360p MP4 (itag 18); its AAC
+        // track is full-length and playable as audio-only by mpv.
+        let is_muxed_audio = mime.starts_with("video/mp4") && itag == 18;
+        if !is_audio_only && !is_muxed_audio {
             continue;
         }
         let Some(url) = format
@@ -1046,6 +1212,23 @@ pub fn parse_player_response(
         else {
             continue;
         };
+        // Guard against 30-second preview formats masquerading as the full track.
+        let approx_ms = format
+            .get("approxDurationMs")
+            .and_then(|value| {
+                value
+                    .as_str()
+                    .and_then(|s| s.parse::<u64>().ok())
+                    .or_else(|| value.as_u64())
+            })
+            .unwrap_or(0);
+        if expected_ms >= 90_000 && approx_ms > 0 {
+            let preview_cutoff = std::cmp::min(90_000, expected_ms.saturating_mul(9) / 10);
+            if approx_ms <= preview_cutoff {
+                skipped_previews += 1;
+                continue;
+            }
+        }
         let codec = if mime.contains("opus") {
             AudioCodec::Opus
         } else if mime.contains("mp4") || mime.contains("aac") {
@@ -1107,6 +1290,11 @@ pub fn parse_player_response(
     }
 
     if candidates.is_empty() {
+        if skipped_previews > 0 {
+            return Err(SourceError::Unsupported(format!(
+                "only preview-length formats returned ({skipped_previews} skipped); full track unavailable"
+            )));
+        }
         return Err(SourceError::Unsupported(
             "streamingData has no direct audio URL (formats may be ciphered or require a PO token)"
                 .into(),
@@ -1298,32 +1486,110 @@ mod tests {
         let names: Vec<_> = clients.iter().map(|c| c.name).collect();
         assert_eq!(
             names,
-            ["IOS", "IOS_PRODUCER", "VISIONOS", "TVHTML5", "ANDROID_VR"]
+            [
+                "VISIONOS_0_1",
+                "IOS_PRODUCER",
+                "ANDROID_VR",
+                "IOS",
+                "VISIONOS",
+                "TVHTML5"
+            ]
         );
 
-        let ios = &clients[0];
-        assert_eq!(ios.header_name, "5");
-        assert_eq!(ios.client_version, "20.10.4");
-        assert_eq!(ios.context["clientName"], "IOS");
-        assert_eq!(ios.context["visitorData"], "visitor-1");
-        assert_eq!(ios.context["deviceModel"], "iPhone16,2");
+        let vision01 = &clients[0];
+        assert_eq!(vision01.header_name, "101");
+        assert_eq!(vision01.client_version, "0.1");
+        assert_eq!(vision01.context["clientName"], "VISIONOS");
+        assert_eq!(vision01.context["visitorData"], "visitor-1");
+        assert_eq!(vision01.context["osName"], "visionOS");
         assert_eq!(
-            player_request_body(ios, "K0HSD_i2DvA")["videoId"],
+            player_request_body(vision01, "K0HSD_i2DvA")["videoId"],
             "K0HSD_i2DvA"
         );
-
-        let headers = player_headers(ios, Some("visitor-1"));
-        let header = |name: &str| {
+        let vision_headers = player_headers(vision01, Some("visitor-1"));
+        let header_of = |headers: &[(String, String)], name: &str| {
             headers
                 .iter()
                 .find(|(key, _)| key == name)
-                .map(|(_, value)| value.as_str())
+                .map(|(_, value)| value.as_str().to_string())
         };
-        assert_eq!(header("X-YouTube-Client-Name"), Some("5"));
-        assert_eq!(header("X-YouTube-Client-Version"), Some("20.10.4"));
-        assert_eq!(header("X-Goog-Visitor-Id"), Some("visitor-1"));
-        assert_eq!(header("X-Goog-Api-Format-Version"), Some("2"));
-        assert_eq!(header("Origin"), Some("https://www.youtube.com"));
+        assert_eq!(
+            header_of(&vision_headers, "X-YouTube-Client-Name").as_deref(),
+            Some("101")
+        );
+        assert_eq!(
+            header_of(&vision_headers, "X-YouTube-Client-Version").as_deref(),
+            Some("0.1")
+        );
+        assert_eq!(
+            header_of(&vision_headers, "X-Goog-Visitor-Id").as_deref(),
+            Some("visitor-1")
+        );
+        assert_eq!(
+            header_of(&vision_headers, "X-Goog-Api-Format-Version").as_deref(),
+            Some("1")
+        );
+        // Native clients must not send Origin/Referer.
+        assert_eq!(header_of(&vision_headers, "Origin"), None);
+
+        let ios = clients
+            .iter()
+            .find(|c| c.name == "IOS")
+            .expect("IOS fallback");
+        assert_eq!(ios.header_name, "5");
+        assert_eq!(ios.client_version, "20.10.4");
+        assert_eq!(ios.context["clientName"], "IOS");
+        assert_eq!(ios.context["deviceModel"], "iPhone16,2");
+
+        let tv = clients
+            .iter()
+            .find(|c| c.name == "TVHTML5")
+            .expect("TV fallback");
+        let tv_headers = player_headers(tv, None);
+        assert_eq!(
+            header_of(&tv_headers, "Origin").as_deref(),
+            Some("https://www.youtube.com")
+        );
+        assert_eq!(
+            header_of(&tv_headers, "Referer").as_deref(),
+            Some("https://www.youtube.com/tv")
+        );
+    }
+
+    #[test]
+    fn sw_js_data_and_cver_helpers_work() {
+        let body = ")]}'\n[[{\"a\":\"CgtVISITORswjsDATA1234567890\"}]]";
+        assert_eq!(
+            extract_visitor_from_sw_data(body).as_deref(),
+            Some("CgtVISITORswjsDATA1234567890")
+        );
+        assert_eq!(
+            patch_client_version(
+                "https://rr1.example.invalid/videoplayback?c=IOS&cver=20.10.4&expire=1",
+                "0.1"
+            ),
+            "https://rr1.example.invalid/videoplayback?c=IOS&cver=0.1&expire=1"
+        );
+    }
+
+    #[test]
+    fn parse_player_response_skips_preview_formats() {
+        let response = json!({
+            "playabilityStatus": {"status": "OK"},
+            "videoDetails": {"lengthSeconds": "200"},
+            "streamingData": {
+                "adaptiveFormats": [
+                    {
+                        "mimeType": "audio/webm; codecs=\"opus\"",
+                        "url": "https://rr1.example.invalid/videoplayback?expire=1",
+                        "bitrate": 160000,
+                        "approxDurationMs": "30000"
+                    }
+                ]
+            }
+        });
+        let err = parse_player_response(&response, "UA", &QualityProfile::default()).unwrap_err();
+        assert!(err.to_string().contains("preview-length"), "{err}");
     }
 
     #[test]
@@ -1359,9 +1625,9 @@ mod tests {
         let seen = Arc::new(Mutex::new(Vec::<String>::new()));
         let seen_clone = seen.clone();
         let server = tokio::spawn(async move {
-            // Round 0 tries the tokenless clients directly: only one POST is needed for the
-            // first (IOS 20.10.4) client to succeed — no visitor page GET.
-            for _ in 0..1 {
+            // Round 0 fetches the visitor via sw.js_data, then the first tokenless client
+            // (VISIONOS 0.1) succeeds — two requests total.
+            for _ in 0..2 {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut buf = Vec::new();
                 let mut tmp = [0u8; 4096];
@@ -1397,7 +1663,12 @@ mod tests {
                 }
                 let request = String::from_utf8_lossy(&buf).to_string();
                 seen_clone.lock().unwrap().push(request);
-                let (content_type, body) = if head.starts_with("GET / ") {
+                let (content_type, body) = if head.starts_with("GET /sw.js_data") {
+                    (
+                        "application/json",
+                        ")]}'\n[[{\"v\":\"CgtVISITORswjsDATA1234567890\"}]]".to_string(),
+                    )
+                } else if head.starts_with("GET / ") {
                     (
                         "text/html; charset=utf-8",
                         "<html><script>{\"visitorData\":\"visitor-from-page%3D%3D\"}</script></html>"
@@ -1433,14 +1704,19 @@ mod tests {
         server.await.unwrap();
 
         let requests = seen.lock().unwrap();
-        assert_eq!(requests.len(), 1);
-        assert!(requests[0].starts_with("POST /youtubei/v1/player"));
-        let lower = requests[0].to_ascii_lowercase();
-        assert!(lower.contains("x-youtube-client-name: 5"));
-        assert!(lower.contains("x-youtube-client-version: 20.10.4"));
-        assert!(requests[0].contains("\"videoId\":\"K0HSD_i2DvA\""));
-        // Tokenless clients do not pay for a visitor page request on the happy path.
-        assert!(!lower.contains("x-goog-visitor-id"));
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].starts_with("GET /sw.js_data"));
+        let post = requests
+            .iter()
+            .find(|r| r.starts_with("POST /youtubei/v1/player"))
+            .expect("player POST");
+        let lower = post.to_ascii_lowercase();
+        assert!(lower.contains("x-youtube-client-name: 101"));
+        assert!(lower.contains("x-youtube-client-version: 0.1"));
+        assert!(lower.contains("x-goog-visitor-id: cgtvisitorswjsdata1234567890"));
+        assert!(post.contains("\"videoId\":\"K0HSD_i2DvA\""));
+        // Native VISIONOS client sends no browser Origin/Referer headers.
+        assert!(!lower.contains("origin:"));
     }
 
     #[tokio::test]
@@ -1456,9 +1732,9 @@ mod tests {
         let server = tokio::spawn(async move {
             let mut player_posts = 0usize;
             let mut page_gets = 0usize;
-            // Round 0: 5 tokenless client POSTs all LOGIN_REQUIRED (no visitor GET).
-            // Round 1: 1 GET visitor page + 1 OK POST with that visitor.
-            for _ in 0..7 {
+            // Round 0: 1 sw.js_data GET + 6 tokenless client POSTs all LOGIN_REQUIRED.
+            // Round 1: 1 fresh sw.js_data GET + 1 OK POST with the refreshed visitor.
+            for _ in 0..9 {
                 let (mut socket, _) = listener.accept().await.unwrap();
                 let mut buf = Vec::new();
                 let mut tmp = [0u8; 4096];
@@ -1494,17 +1770,17 @@ mod tests {
                 }
                 let request = String::from_utf8_lossy(&buf).to_string();
                 seen_clone.lock().unwrap().push(request);
-                let (content_type, body) = if head.starts_with("GET / ") {
+                let (content_type, body) = if head.starts_with("GET /sw.js_data")
+                    || head.starts_with("GET / ")
+                {
                     page_gets += 1;
                     (
-                        "text/html; charset=utf-8",
-                        format!(
-                            "<html><script>{{\"visitorData\":\"visitor-{page_gets}%3D%3D\"}}</script></html>"
-                        ),
+                        "application/json",
+                        format!(")]}}'\n[[{{\"v\":\"CgtVISITOR{page_gets}ABCDEFGH1234567890\"}}]]"),
                     )
                 } else {
                     player_posts += 1;
-                    if player_posts <= 5 {
+                    if player_posts <= 6 {
                         (
                             "application/json",
                             json!({
@@ -1545,15 +1821,22 @@ mod tests {
         server.await.unwrap();
 
         let requests = requests_seen.lock().unwrap();
-        assert_eq!(requests.len(), 7);
+        assert_eq!(requests.len(), 9);
         let post_count = requests
             .iter()
             .filter(|r| r.starts_with("POST /youtubei/v1/player"))
             .count();
-        assert_eq!(post_count, 6);
-        let get_count = requests.iter().filter(|r| r.starts_with("GET / ")).count();
-        assert_eq!(get_count, 1);
+        assert_eq!(post_count, 7);
+        let get_count = requests
+            .iter()
+            .filter(|r| r.starts_with("GET /sw.js_data") || r.starts_with("GET / "))
+            .count();
+        assert_eq!(get_count, 2);
         let last = requests.last().unwrap();
-        assert!(last.contains("\"visitorData\":\"visitor-1%3D%3D\""));
+        assert!(
+            last.to_ascii_lowercase()
+                .contains("x-goog-visitor-id: cgtvisitor2abcdefgh1234567890"),
+            "{last}"
+        );
     }
 }

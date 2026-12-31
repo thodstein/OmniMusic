@@ -434,8 +434,18 @@ impl VpnProvider for VpnEngine {
 }
 
 fn create_temp_dir() -> Result<PathBuf, VpnError> {
+    // Android has no writable system temp directory for untrusted apps; the Flutter layer points
+    // OMNIMUSIC_TEMP_DIR at the app's private cache directory before VPN start.
+    let base = std::env::var_os("OMNIMUSIC_TEMP_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    create_temp_dir_in(&base)
+}
+
+fn create_temp_dir_in(base: &Path) -> Result<PathBuf, VpnError> {
     let nonce = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("omnimusic-vpn-{}-{nonce}", std::process::id()));
+    let dir = base.join(format!("omnimusic-vpn-{}-{nonce}", std::process::id()));
     std::fs::create_dir_all(&dir)
         .map_err(|e| VpnError::Process(format!("cannot create temp dir: {e}")))?;
     Ok(dir)
@@ -557,6 +567,15 @@ mod tests {
     fn finds_committed_singbox_binary() {
         let path = resolve_singbox_binary().expect("pinned sing-box binary must be present");
         assert!(path.is_file(), "{}", path.display());
+    }
+
+    #[test]
+    fn creates_temp_dir_under_writable_base() {
+        let root = std::env::temp_dir().join(format!("omni-vpn-test-{}", std::process::id()));
+        let dir = create_temp_dir_in(&root).expect("temp dir");
+        assert!(dir.is_dir());
+        assert!(dir.starts_with(&root));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

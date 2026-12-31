@@ -39,7 +39,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1704564876;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 495673047;
 
 // Section: executor
 
@@ -4414,6 +4414,38 @@ fn wire__crate__api__vpn_set_nodes_impl(
         },
     )
 }
+fn wire__crate__api__vpn_set_temp_dir_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "vpn_set_temp_dir",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_path = <Option<String>>::sse_decode(&mut deserializer);
+            deserializer.end();
+            transform_result_sse::<_, ()>((move || {
+                let output_ok = Ok::<_, ()>({
+                    crate::api::vpn_set_temp_dir(api_path);
+                })?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__vpn_start_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -7271,10 +7303,10 @@ fn pde_ffi_dispatcher_primary_impl(
         113 => wire__crate__api__vpn_refresh_nodes_impl(port, ptr, rust_vec_len, data_len),
         115 => wire__crate__api__vpn_select_fastest_node_impl(port, ptr, rust_vec_len, data_len),
         116 => wire__crate__api__vpn_set_nodes_impl(port, ptr, rust_vec_len, data_len),
-        117 => wire__crate__api__vpn_start_impl(port, ptr, rust_vec_len, data_len),
-        119 => wire__crate__api__vpn_stop_impl(port, ptr, rust_vec_len, data_len),
-        125 => wire__crate__api__ytm_resolve_impl(port, ptr, rust_vec_len, data_len),
-        126 => wire__crate__api__ytm_search_impl(port, ptr, rust_vec_len, data_len),
+        118 => wire__crate__api__vpn_start_impl(port, ptr, rust_vec_len, data_len),
+        120 => wire__crate__api__vpn_stop_impl(port, ptr, rust_vec_len, data_len),
+        126 => wire__crate__api__ytm_resolve_impl(port, ptr, rust_vec_len, data_len),
+        127 => wire__crate__api__ytm_search_impl(port, ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -7340,12 +7372,13 @@ fn pde_ffi_dispatcher_sync_impl(
         108 => wire__crate__api__updater_prepare_windows_impl(ptr, rust_vec_len, data_len),
         112 => wire__crate__api__vpn_nodes_impl(ptr, rust_vec_len, data_len),
         114 => wire__crate__api__vpn_resolve_binary_impl(ptr, rust_vec_len, data_len),
-        118 => wire__crate__api__vpn_status_impl(ptr, rust_vec_len, data_len),
-        120 => wire__crate__api__vpn_validate_config_impl(ptr, rust_vec_len, data_len),
-        121 => wire__crate__api__wave_add_weight_impl(ptr, rust_vec_len, data_len),
-        122 => wire__crate__api__wave_apply_event_impl(ptr, rust_vec_len, data_len),
-        123 => wire__crate__api__wave_generate_impl(ptr, rust_vec_len, data_len),
-        124 => wire__crate__api__wrapped_stats_impl(ptr, rust_vec_len, data_len),
+        117 => wire__crate__api__vpn_set_temp_dir_impl(ptr, rust_vec_len, data_len),
+        119 => wire__crate__api__vpn_status_impl(ptr, rust_vec_len, data_len),
+        121 => wire__crate__api__vpn_validate_config_impl(ptr, rust_vec_len, data_len),
+        122 => wire__crate__api__wave_add_weight_impl(ptr, rust_vec_len, data_len),
+        123 => wire__crate__api__wave_apply_event_impl(ptr, rust_vec_len, data_len),
+        124 => wire__crate__api__wave_generate_impl(ptr, rust_vec_len, data_len),
+        125 => wire__crate__api__wrapped_stats_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }

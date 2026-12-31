@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:path_provider/path_provider.dart';
 
 import '../../core/core_bridge.dart';
 import '../../core/vpn_secret_store.dart';
@@ -118,6 +119,13 @@ class VpnController extends Notifier<VpnUiState> {
           }
         } catch (error) {
           debugPrint('OmniMusic: nativeLibraryDir lookup failed: $error');
+        }
+        // Android has no writable system temp dir: sing-box config/log live in app cache.
+        try {
+          final cacheDir = await getTemporaryDirectory();
+          _bridge.vpnSetTempDir(cacheDir.path);
+        } catch (error) {
+          debugPrint('OmniMusic: VPN temp dir lookup failed: $error');
         }
       } else if (Platform.isWindows) {
         binaryPath = _bridge.vpnResolveBinary();
@@ -239,6 +247,9 @@ class VpnController extends Notifier<VpnUiState> {
   }
 
   Future<void> saveNodes(String payload, {String? subscriptionUrl}) async {
+    if (!state.initialized) {
+      await initialize();
+    }
     final trimmed = payload.trim();
     if (trimmed.isEmpty) {
       state = state.copyWith(error: 'Вставьте ссылки узлов или sing-box JSON');
@@ -269,6 +280,9 @@ class VpnController extends Notifier<VpnUiState> {
   /// Refreshes a subscription (if configured), measures node latency, picks the fastest node and
   /// restarts the proxy when it was running.
   Future<void> refreshAndSelectFastest() async {
+    if (!state.initialized) {
+      await initialize();
+    }
     if (_busy) return;
     final url = state.subscriptionUrl.trim();
     if (url.isEmpty && state.nodes.isEmpty) {

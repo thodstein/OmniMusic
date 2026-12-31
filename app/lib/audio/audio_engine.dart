@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:smtc_windows/smtc_windows.dart';
 
@@ -141,6 +142,11 @@ abstract class AudioEngine {
 
   Future<void> initialize();
   Future<void> play(PlaybackRequest request);
+
+  /// Updates the artwork shown in the media session/notification without restarting playback
+  /// (e.g. after the Android cover cache produced a content:// URI).
+  Future<void> updateArtwork(PlaybackRequest request) async {}
+
   Future<void> pause();
   Future<void> resume();
   Future<void> seek(Duration position);
@@ -334,6 +340,12 @@ class MediaKitAudioEngine implements AudioEngine {
 
   Future<void> _initAndroidAudioService() async {
     try {
+      await const MethodChannel('dev.thodstein.omnimusic/native')
+          .invokeMethod<bool>('requestNotificationPermission');
+    } catch (_) {
+      // Notification permission is optional for playback; the media session still works.
+    }
+    try {
       final session = await AudioSession.instance;
       _audioSession = session;
       await session.configure(const AudioSessionConfiguration.music());
@@ -367,7 +379,7 @@ class MediaKitAudioEngine implements AudioEngine {
           androidNotificationChannelName: 'OmniMusic playback',
           androidNotificationOngoing: true,
           androidStopForegroundOnPause: true,
-          androidNotificationIcon: 'mipmap/ic_launcher',
+          androidNotificationIcon: 'drawable/ic_stat_omni',
         ),
       );
       _applyHandlerCallbacks();
@@ -620,6 +632,11 @@ class MediaKitAudioEngine implements AudioEngine {
         _snapshot.copyWith(error: safeError, playing: false, buffering: false),
       );
     }
+  }
+
+  @override
+  Future<void> updateArtwork(PlaybackRequest request) async {
+    _handler?.setMediaItem(request);
   }
 
   @override

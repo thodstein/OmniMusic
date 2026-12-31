@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
+import 'omni_tokens.dart';
+
 /// AMOLED-first Material 3 Expressive theme with selectable accent presets and optional light variant.
 class OmniTheme {
   OmniTheme._();
@@ -132,7 +134,11 @@ class OmniTheme {
         (scheme.brightness == Brightness.dark
                 ? typography.white
                 : typography.black)
-            .apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface);
+            .apply(
+              fontFamily: 'Poppins',
+              bodyColor: scheme.onSurface,
+              displayColor: scheme.onSurface,
+            );
     return base.copyWith(
       displaySmall: base.displaySmall?.copyWith(
         fontSize: 30,
@@ -240,6 +246,7 @@ class OmniTheme {
     return ThemeData(
       useMaterial3: true,
       brightness: scheme.brightness,
+      fontFamily: 'Poppins',
       colorScheme: scheme,
       scaffoldBackgroundColor: background,
       canvasColor: background,
@@ -268,7 +275,7 @@ class OmniTheme {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           minimumSize: const Size(48, 44),
-          padding: const EdgeInsets.symmetric(horizontal: 20),
+          padding: const EdgeInsets.symmetric(horizontal: OmniSpace.xl),
           shape: const StadiumBorder(),
           textStyle: bodyTextStyle,
           backgroundColor: primary,
@@ -276,18 +283,22 @@ class OmniTheme {
           disabledBackgroundColor: scheme.onSurface.withValues(alpha: 0.12),
           disabledForegroundColor: disabledInk,
           elevation: 0,
+          splashFactory: animationsEnabled
+              ? InkSparkle.splashFactory
+              : NoSplash.splashFactory,
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           minimumSize: const Size(48, 44),
-          padding: const EdgeInsets.symmetric(horizontal: 20),
+          padding: const EdgeInsets.symmetric(horizontal: OmniSpace.xl),
           shape: const StadiumBorder(),
           textStyle: bodyTextStyle,
           foregroundColor: scheme.onSurface,
           disabledForegroundColor: disabledInk,
           side: BorderSide(color: hairline, width: 1),
           backgroundColor: isDark ? Colors.white.withValues(alpha: 0.03) : null,
+          surfaceTintColor: Colors.transparent,
         ),
       ),
       textButtonTheme: TextButtonThemeData(
@@ -304,6 +315,7 @@ class OmniTheme {
         style: ButtonStyle(
           visualDensity: VisualDensity.standard,
           tapTargetSize: MaterialTapTargetSize.padded,
+          shape: const WidgetStatePropertyAll(CircleBorder()),
           foregroundColor: WidgetStateProperty.resolveWith(
             (states) =>
                 states.contains(WidgetState.disabled) ? disabledInk : mutedIcon,
@@ -312,6 +324,13 @@ class OmniTheme {
             (states) => primary.withValues(
               alpha: states.contains(WidgetState.pressed) ? 0.16 : 0.08,
             ),
+          ),
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) =>
+                states.contains(WidgetState.hovered) ||
+                    states.contains(WidgetState.focused)
+                ? scheme.onSurface.withValues(alpha: 0.05)
+                : Colors.transparent,
           ),
         ),
       ),
@@ -332,10 +351,16 @@ class OmniTheme {
               ? Colors.white.withValues(alpha: 0.05)
               : scheme.surfaceContainerLow;
         }),
-        side: const BorderSide(color: Colors.transparent),
+        side: BorderSide(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.06)
+              : scheme.outlineVariant,
+          width: 1,
+        ),
         shape: const StadiumBorder(),
         showCheckmark: false,
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        labelPadding: const EdgeInsets.symmetric(horizontal: OmniSpace.xxs),
         labelStyle: TextStyle(
           fontSize: 12.5,
           fontWeight: FontWeight.w600,
@@ -364,7 +389,7 @@ class OmniTheme {
         fillColor: inputFill,
         isDense: false,
         contentPadding: const EdgeInsets.symmetric(
-          horizontal: 16,
+          horizontal: OmniSpace.lg,
           vertical: 14,
         ),
         hintStyle: TextStyle(
@@ -376,31 +401,32 @@ class OmniTheme {
         floatingLabelStyle: TextStyle(color: primary, fontSize: 13.5),
         prefixIconColor: scheme.onSurfaceVariant,
         suffixIconColor: scheme.onSurfaceVariant,
+        hoverColor: scheme.onSurface.withValues(alpha: 0.02),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(OmniRadii.lg),
           borderSide: BorderSide(color: hairline, width: 1),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(OmniRadii.lg),
           borderSide: BorderSide(color: hairline, width: 1),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(OmniRadii.lg),
           borderSide: BorderSide(color: primary, width: 1.5),
         ),
         disabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(OmniRadii.lg),
           borderSide: BorderSide(
             color: scheme.onSurface.withValues(alpha: 0.04),
             width: 1,
           ),
         ),
         errorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(OmniRadii.lg),
           borderSide: BorderSide(color: scheme.error, width: 1),
         ),
         focusedErrorBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(OmniRadii.lg),
           borderSide: BorderSide(color: scheme.error, width: 1.5),
         ),
       ),
@@ -414,10 +440,16 @@ class OmniTheme {
         thumbColor: scheme.onPrimary,
         disabledThumbColor: scheme.onSurface.withValues(alpha: 0.38),
         overlayColor: primary.withValues(alpha: 0.16),
-        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
-        overlayShape: const RoundSliderOverlayShape(overlayRadius: 16),
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6.5),
+        overlayShape: const RoundSliderOverlayShape(overlayRadius: 17),
         trackShape: const RoundedRectSliderTrackShape(),
+        trackGap: 3,
         valueIndicatorColor: primary,
+        valueIndicatorTextStyle: TextStyle(
+          color: scheme.onPrimary,
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+        ),
         showValueIndicator: ShowValueIndicator.never,
       ),
       segmentedButtonTheme: SegmentedButtonThemeData(
@@ -458,9 +490,40 @@ class OmniTheme {
         color: isDark ? panel : scheme.surfaceContainerLow,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
+        clipBehavior: Clip.antiAlias,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(20),
+          borderRadius: BorderRadius.circular(OmniRadii.xl),
           side: BorderSide(color: hairline),
+        ),
+      ),
+      listTileTheme: ListTileThemeData(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(OmniRadii.lg),
+        ),
+        iconColor: scheme.onSurfaceVariant,
+        textColor: scheme.onSurface,
+        selectedColor: primary,
+        tileColor: Colors.transparent,
+        selectedTileColor: primary.withValues(alpha: 0.12),
+        contentPadding: const EdgeInsets.symmetric(horizontal: OmniSpace.md),
+        horizontalTitleGap: OmniSpace.md,
+        minLeadingWidth: 24,
+        minVerticalPadding: 6,
+        titleTextStyle: TextStyle(
+          fontSize: 14,
+          fontWeight: FontWeight.w600,
+          letterSpacing: -0.1,
+          color: scheme.onSurface,
+        ),
+        subtitleTextStyle: TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w500,
+          color: scheme.onSurfaceVariant,
+        ),
+        leadingAndTrailingTextStyle: TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w600,
+          color: scheme.onSurfaceVariant,
         ),
       ),
       dialogTheme: DialogThemeData(
@@ -468,7 +531,7 @@ class OmniTheme {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(24),
+          borderRadius: BorderRadius.circular(OmniRadii.xxl),
           side: BorderSide(color: hairline),
         ),
         titleTextStyle: textTheme.titleLarge?.copyWith(
@@ -478,7 +541,16 @@ class OmniTheme {
         contentTextStyle: textTheme.bodyMedium?.copyWith(
           color: scheme.onSurfaceVariant,
         ),
-        actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 14),
+        actionsPadding: const EdgeInsets.fromLTRB(
+          OmniSpace.lg,
+          0,
+          OmniSpace.lg,
+          14,
+        ),
+        insetPadding: const EdgeInsets.symmetric(
+          horizontal: OmniSpace.xxl,
+          vertical: OmniSpace.xxl,
+        ),
       ),
       snackBarTheme: SnackBarThemeData(
         behavior: SnackBarBehavior.floating,
@@ -504,8 +576,11 @@ class OmniTheme {
         modalElevation: 0,
         showDragHandle: true,
         dragHandleColor: scheme.onSurfaceVariant.withValues(alpha: 0.4),
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        dragHandleSize: const Size(36, 4),
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(
+          borderRadius: OmniRadii.sheet,
+          side: BorderSide(color: hairline),
         ),
       ),
       expansionTileTheme: ExpansionTileThemeData(
@@ -568,10 +643,14 @@ class OmniTheme {
         linearMinHeight: 2,
       ),
       navigationBarTheme: NavigationBarThemeData(
+        height: OmniSizes.navBarHeight,
         backgroundColor: isDark ? panel : scheme.surfaceContainer,
         indicatorColor: primary.withValues(alpha: 0.22),
+        indicatorShape: const StadiumBorder(),
         surfaceTintColor: Colors.transparent,
+        shadowColor: Colors.transparent,
         elevation: 0,
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
         iconTheme: WidgetStateProperty.resolveWith(
           (states) => IconThemeData(
             size: 24,
@@ -582,19 +661,41 @@ class OmniTheme {
         ),
         labelTextStyle: WidgetStateProperty.resolveWith(
           (states) => TextStyle(
-            fontSize: 12,
+            fontSize: 11.5,
             fontWeight: states.contains(WidgetState.selected)
                 ? FontWeight.w700
                 : FontWeight.w500,
+            letterSpacing: 0.1,
             color: states.contains(WidgetState.selected)
                 ? scheme.onSurface
                 : scheme.onSurfaceVariant,
+          ),
+        ),
+        overlayColor: WidgetStateProperty.resolveWith(
+          (states) => primary.withValues(
+            alpha: states.contains(WidgetState.pressed) ? 0.14 : 0.06,
           ),
         ),
       ),
       navigationRailTheme: NavigationRailThemeData(
         backgroundColor: isDark ? panel : scheme.surfaceContainer,
         indicatorColor: primary.withValues(alpha: 0.22),
+        indicatorShape: const StadiumBorder(),
+        selectedIconTheme: IconThemeData(color: primary, size: 22),
+        unselectedIconTheme: IconThemeData(
+          color: scheme.onSurfaceVariant,
+          size: 22,
+        ),
+        selectedLabelTextStyle: TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w700,
+          color: scheme.onSurface,
+        ),
+        unselectedLabelTextStyle: TextStyle(
+          fontSize: 12.5,
+          fontWeight: FontWeight.w500,
+          color: scheme.onSurfaceVariant,
+        ),
       ),
     );
   }

@@ -29,6 +29,9 @@ abstract class CoreBridge {
   });
   String? vpnResolveBinary();
   Future<rust.VpnStatus> vpnInitialize({String? binaryPath});
+
+  /// Sets the writable directory used for the sing-box config/log (Android app cache).
+  void vpnSetTempDir(String? path) {}
   Future<rust.VpnStatus> vpnStart({
     required rust.VpnMode mode,
     required int port,
@@ -983,6 +986,9 @@ class NativeCoreBridge extends CoreBridge {
   @override
   Future<rust.VpnStatus> vpnInitialize({String? binaryPath}) =>
       rust.vpnInitialize(binaryPath: binaryPath);
+
+  @override
+  void vpnSetTempDir(String? path) => rust.vpnSetTempDir(path: path);
 
   @override
   Future<rust.VpnStatus> vpnStart({

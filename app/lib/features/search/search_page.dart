@@ -1,15 +1,105 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:ui' show ImageFilter;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/app_intents.dart';
+import '../../core/artwork_palette.dart';
 import '../../core/core_bridge.dart';
+import '../../core/database/app_database_repo.dart';
+import '../../core/omni_tokens.dart';
+import '../../core/providers.dart';
 import '../../core/secret_store.dart';
 import '../../src/rust/api.dart' as rust;
 import '../../widgets/media_tile.dart';
+import '../../widgets/omni_artwork.dart';
+import '../../widgets/section_shelf.dart';
 import '../player/player_controller.dart';
 import '../vpn/vpn_controller.dart';
 
 const _suggestions = ['Daft Punk', 'Кино', 'The Weeknd', 'Radiohead'];
+
+class _GenreTile {
+  const _GenreTile(this.label, this.seed, this.icon);
+
+  final String label;
+  final Color seed;
+  final IconData icon;
+}
+
+const _genres = <_GenreTile>[
+  _GenreTile('Поп', Color(0xFFFF4D8D), Icons.auto_awesome_rounded),
+  _GenreTile('Рок', Color(0xFFE0453A), Icons.bolt_rounded),
+  _GenreTile('Электроника', Color(0xFF15B8A6), Icons.graphic_eq_rounded),
+  _GenreTile('Хип-хоп', Color(0xFFF08A24), Icons.mic_rounded),
+  _GenreTile('R&B', Color(0xFF8B5CF6), Icons.nightlife_rounded),
+  _GenreTile('Джаз', Color(0xFF2F6FED), Icons.piano_rounded),
+  _GenreTile('Классика', Color(0xFFB08D57), Icons.music_note_rounded),
+  _GenreTile('Инди', Color(0xFF22A565), Icons.explore_rounded),
+  _GenreTile('Русское', Color(0xFF5267E8), Icons.public_rounded),
+];
+
+/// In-memory recent searches backed by the existing `settings` table so the
+/// list survives restarts without introducing a new settings field.
+class RecentSearchesController extends Notifier<List<String>> {
+  static const storageKey = 'search.recent';
+  static const _limit = 8;
+
+  @override
+  List<String> build() => const [];
+
+  Future<void> load() async {
+    try {
+      final raw = await ref.read(appDatabaseProvider).getSetting(storageKey);
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return;
+      final items = decoded
+          .whereType<String>()
+          .map((value) => value.trim())
+          .where((value) => value.isNotEmpty)
+          .take(_limit)
+          .toList();
+      state = items;
+    } catch (_) {
+      // Corrupt or unavailable recent-search cache is ignored.
+    }
+  }
+
+  Future<void> add(String query) async {
+    final clean = query.trim();
+    if (clean.isEmpty) return;
+    final next = [
+      clean,
+      ...state.where((entry) => entry.toLowerCase() != clean.toLowerCase()),
+    ].take(_limit).toList();
+    state = next;
+    await _persist();
+  }
+
+  Future<void> clear() async {
+    if (state.isEmpty) return;
+    state = const [];
+    await _persist();
+  }
+
+  Future<void> _persist() async {
+    try {
+      await ref
+          .read(appDatabaseProvider)
+          .setSetting(storageKey, jsonEncode(state));
+    } catch (_) {
+      // Persistence is best-effort; the in-memory list still applies.
+    }
+  }
+}
+
+final recentSearchesProvider =
+    NotifierProvider<RecentSearchesController, List<String>>(
+      RecentSearchesController.new,
+    );
 
 class _SearchHit {
   const _SearchHit({required this.track, required this.isSubsonic});
@@ -27,6 +117,7 @@ class SearchPage extends ConsumerStatefulWidget {
 
 class _SearchPageState extends ConsumerState<SearchPage> {
   final TextEditingController _controller = TextEditingController();
+  final FocusNode _focus = FocusNode();
   String _subsonicBase = '';
   String _subsonicUser = '';
   String _subsonicPassword = '';
@@ -39,7 +130,17 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _reloadSubsonic());
+    _focus.addListener(_onFocusChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      await ref.read(recentSearchesProvider.notifier).load();
+      if (!mounted) return;
+      await _reloadSubsonic();
+    });
+  }
+
+  void _onFocusChanged() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _reloadSubsonic() async {
@@ -59,7 +160,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
 
   @override
   void dispose() {
+    _focus.removeListener(_onFocusChanged);
     _controller.dispose();
+    _focus.dispose();
     super.dispose();
   }
 
@@ -75,6 +178,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
   Future<void> _search() async {
     final query = _controller.text.trim();
     if (query.isEmpty || _loading) return;
+    unawaited(ref.read(recentSearchesProvider.notifier).add(query));
     setState(() {
       _loading = true;
       _error = null;
@@ -191,24 +295,47 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     await _search();
   }
 
-  Future<void> _play(_SearchHit hit) async {
+  void _clearSearch() {
+    _controller.clear();
+    setState(() {
+      _results = const [];
+      _error = null;
+      _notice = null;
+      _searchedFor = null;
+      _loading = false;
+    });
+    _focus.requestFocus();
+  }
+
+  PlayerQueueItem _queueItemFor(_SearchHit hit) {
     final track = hit.track;
-    final player = ref.read(playerControllerProvider.notifier);
-    final PlayerQueueItem item;
     if (hit.isSubsonic) {
-      item = PlayerQueueItem.fromSubsonicTrack(
+      return PlayerQueueItem.fromSubsonicTrack(
         track,
         baseUrl: _subsonicBase,
         username: _subsonicUser,
         password: _subsonicPassword,
       );
-    } else if (track.localPath != null && track.localPath!.isNotEmpty) {
-      item = PlayerQueueItem.fromLocalTrack(track, context: 'search');
-    } else {
-      item = PlayerQueueItem.fromCatalogTrack(track, context: 'search');
+    }
+    if (track.localPath != null && track.localPath!.isNotEmpty) {
+      return PlayerQueueItem.fromLocalTrack(track, context: 'search');
+    }
+    return PlayerQueueItem.fromCatalogTrack(track, context: 'search');
+  }
+
+  Future<void> _play(_SearchHit hit) async {
+    final player = ref.read(playerControllerProvider.notifier);
+    // Queue the whole result set from the tapped entry so next/previous and auto-advance work.
+    final queue = [for (final h in _results) _queueItemFor(h)];
+    var startIndex = _results.indexWhere(
+      (h) => h.track.id == hit.track.id && h.isSubsonic == hit.isSubsonic,
+    );
+    if (startIndex < 0) {
+      startIndex = 0;
+      queue.insert(0, _queueItemFor(hit));
     }
     try {
-      await player.playItem(item);
+      await player.playQueue(queue, startIndex: startIndex);
       final playbackError = ref.read(playerControllerProvider).error;
       if (playbackError != null && playbackError.trim().isNotEmpty) {
         throw StateError(playbackError);
@@ -239,10 +366,13 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     return 'Каталог';
   }
 
+  String _sourceFor(_SearchHit hit) =>
+      hit.isSubsonic ? 'OpenSubsonic' : _sourceLabel(hit.track);
+
   Widget _suggestionsWrap({String keyPrefix = 'search-suggestion'}) {
     return Wrap(
-      spacing: 8,
-      runSpacing: 8,
+      spacing: OmniSpace.sm,
+      runSpacing: OmniSpace.sm,
       alignment: WrapAlignment.center,
       children: [
         for (final suggestion in _suggestions)
@@ -252,6 +382,52 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             label: Text(suggestion),
             onPressed: _loading ? null : () => _runSuggestion(suggestion),
           ),
+      ],
+    );
+  }
+
+  Widget _recentWrap(List<String> recent) {
+    if (recent.isEmpty) return const SizedBox.shrink();
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              'Недавние запросы',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w700,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(width: OmniSpace.xxs),
+            IconButton(
+              key: const ValueKey('search-recent-clear'),
+              tooltip: 'Очистить историю поиска',
+              visualDensity: VisualDensity.compact,
+              onPressed: () =>
+                  ref.read(recentSearchesProvider.notifier).clear(),
+              icon: const Icon(Icons.close_rounded, size: 16),
+            ),
+          ],
+        ),
+        Wrap(
+          spacing: OmniSpace.sm,
+          runSpacing: OmniSpace.sm,
+          alignment: WrapAlignment.center,
+          children: [
+            for (final query in recent)
+              ActionChip(
+                key: ValueKey('search-recent-$query'),
+                avatar: const Icon(Icons.history_rounded, size: 16),
+                label: Text(query),
+                onPressed: _loading ? null : () => _runSuggestion(query),
+              ),
+          ],
+        ),
+        const SizedBox(height: OmniSpace.lg),
       ],
     );
   }
@@ -267,6 +443,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       });
     });
     final player = ref.watch(playerControllerProvider);
+    final recent = ref.watch(recentSearchesProvider);
+    final paletteSeed =
+        ref.watch(artworkPaletteProvider) ?? OmniPalette.brandViolet;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
@@ -274,18 +453,26 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     final fieldFill = isDark
         ? const Color(0xFF0D121C)
         : scheme.surfaceContainerLow;
-    final fieldBorder = isDark
-        ? Colors.white.withValues(alpha: 0.08)
-        : scheme.outlineVariant.withValues(alpha: 0.35);
-    final skeletonColor = isDark
-        ? Colors.white.withValues(alpha: 0.04)
-        : scheme.onSurface.withValues(alpha: 0.04);
+    final fieldBorder = _focus.hasFocus
+        ? scheme.primary.withValues(alpha: 0.55)
+        : (isDark
+              ? Colors.white.withValues(alpha: 0.08)
+              : scheme.outlineVariant.withValues(alpha: 0.35));
+    final hasResults = !_loading && _results.isNotEmpty;
+    // A single hit is rendered as a regular result row; the editorial top card only
+    // appears when there is something to compare it against.
+    final topHit = hasResults && _results.length > 1 ? _results.first : null;
 
     return CustomScrollView(
       key: const PageStorageKey('search-scroll'),
       slivers: [
         SliverPadding(
-          padding: const EdgeInsets.fromLTRB(24, 20, 20, 8),
+          padding: const EdgeInsets.fromLTRB(
+            OmniSpace.xxl,
+            OmniSpace.xl,
+            OmniSpace.xxl,
+            OmniSpace.sm,
+          ),
           sliver: SliverToBoxAdapter(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -293,112 +480,168 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 Text(
                   'Поиск',
                   style: TextStyle(
-                    fontSize: 28,
+                    fontSize: 32,
                     fontWeight: FontWeight.w800,
-                    letterSpacing: -0.5,
-                    height: 1.15,
+                    letterSpacing: -0.9,
+                    height: 1.1,
                     color: scheme.onSurface,
                   ),
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: OmniSpace.xxs),
                 Text(
                   'Треки, исполнители и альбомы из всех источников',
                   style: TextStyle(
-                    fontSize: 13,
+                    fontSize: 13.5,
                     color: scheme.onSurfaceVariant,
                   ),
                 ),
-                const SizedBox(height: 16),
-                Container(
-                  height: 56,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: fieldFill,
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: fieldBorder),
-                  ),
-                  child: TextField(
-                    key: const ValueKey('search-field'),
-                    controller: _controller,
-                    textInputAction: TextInputAction.search,
-                    onSubmitted: (_) => _search(),
-                    style: TextStyle(fontSize: 15, color: scheme.onSurface),
-                    decoration: InputDecoration(
-                      hintText: 'Трек, исполнитель или альбом',
-                      hintStyle: TextStyle(
-                        color: scheme.onSurfaceVariant,
-                        fontSize: 14.5,
-                      ),
-                      prefixIcon: Icon(
-                        Icons.search_rounded,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                      suffixIcon: IconButton(
-                        key: const ValueKey('search-submit'),
-                        tooltip: 'Найти',
-                        onPressed: _loading ? null : _search,
-                        icon: _loading
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
+                const SizedBox(height: OmniSpace.md),
+                OmniGlass(
+                  borderRadius: BorderRadius.circular(24),
+                  blurSigma: 18,
+                  padding: EdgeInsets.zero,
+                  color: fieldFill.withValues(alpha: isDark ? 0.72 : 0.86),
+                  borderColor: fieldBorder,
+                  shadows: _focus.hasFocus
+                      ? [
+                          BoxShadow(
+                            color: scheme.primary.withValues(alpha: 0.16),
+                            blurRadius: 20,
+                            offset: const Offset(0, 6),
+                          ),
+                        ]
+                      : null,
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 60),
+                    alignment: Alignment.center,
+                    child: TextField(
+                      key: const ValueKey('search-field'),
+                      controller: _controller,
+                      focusNode: _focus,
+                      textInputAction: TextInputAction.search,
+                      onChanged: (_) => setState(() {}),
+                      onSubmitted: (_) => _search(),
+                      style: TextStyle(fontSize: 15.5, color: scheme.onSurface),
+                      decoration: InputDecoration(
+                        hintText: 'Трек, исполнитель или альбом',
+                        hintStyle: TextStyle(
+                          color: scheme.onSurfaceVariant,
+                          fontSize: 14.5,
+                        ),
+                        prefixIcon: Icon(
+                          Icons.search_rounded,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                        suffixIcon: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (_controller.text.isNotEmpty)
+                              IconButton(
+                                key: const ValueKey('search-clear'),
+                                tooltip: 'Очистить',
+                                onPressed: _clearSearch,
+                                icon: Icon(
+                                  Icons.close_rounded,
+                                  size: 20,
+                                  color: scheme.onSurfaceVariant,
                                 ),
-                              )
-                            : Icon(
-                                Icons.arrow_forward_rounded,
-                                color: scheme.primary,
                               ),
+                            IconButton(
+                              key: const ValueKey('search-submit'),
+                              tooltip: 'Найти',
+                              onPressed: _loading ? null : _search,
+                              icon: _loading
+                                  ? const SizedBox(
+                                      width: 18,
+                                      height: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                      ),
+                                    )
+                                  : Icon(
+                                      Icons.arrow_forward_rounded,
+                                      color: scheme.primary,
+                                    ),
+                            ),
+                          ],
+                        ),
+                        filled: false,
+                        isDense: true,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        contentPadding: const EdgeInsets.symmetric(
+                          vertical: 18,
+                        ),
                       ),
-                      filled: false,
-                      isDense: true,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      contentPadding: const EdgeInsets.symmetric(vertical: 16),
                     ),
                   ),
                 ),
+                if (recent.isNotEmpty &&
+                    (_loading || hasResults || _error != null))
+                  Padding(
+                    padding: const EdgeInsets.only(top: OmniSpace.md),
+                    child: _recentWrap(recent),
+                  ),
               ],
             ),
           ),
         ),
         if (_notice != null)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(24, 0, 24, 6),
+            padding: const EdgeInsets.fromLTRB(
+              OmniSpace.xxl,
+              OmniSpace.xs,
+              OmniSpace.xxl,
+              OmniSpace.xs,
+            ),
             sliver: SliverToBoxAdapter(
-              child: Text(
-                _notice!,
-                key: const ValueKey('search-notice'),
-                style: TextStyle(
-                  color: scheme.onSurfaceVariant,
-                  fontSize: 12,
-                  height: 1.3,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: OmniSpace.md,
+                  vertical: OmniSpace.sm,
+                ),
+                decoration: BoxDecoration(
+                  color: scheme.surfaceContainerHigh.withValues(alpha: 0.6),
+                  borderRadius: BorderRadius.circular(OmniRadii.md),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      Icons.info_outline_rounded,
+                      size: 16,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: OmniSpace.sm),
+                    Expanded(
+                      child: Text(
+                        _notice!,
+                        key: const ValueKey('search-notice'),
+                        style: TextStyle(
+                          color: scheme.onSurfaceVariant,
+                          fontSize: 12,
+                          height: 1.3,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
           ),
         if (_loading)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+            padding: const EdgeInsets.only(top: OmniSpace.md),
             sliver: SliverToBoxAdapter(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (var i = 0; i < 4; i++)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: Container(
-                        height: 72,
-                        decoration: BoxDecoration(
-                          color: skeletonColor,
-                          borderRadius: BorderRadius.circular(16),
-                        ),
-                      ),
-                    ),
-                  const SizedBox(height: 4),
+                  const OmniSkeletonList(itemCount: 5),
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: OmniSpace.xxl,
+                    ),
                     child: Text(
                       'Ищем по каталогам…',
                       style: TextStyle(
@@ -413,14 +656,19 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           ),
         if (!_loading && _error != null)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 12, 20, 12),
+            padding: const EdgeInsets.fromLTRB(
+              OmniSpace.xl,
+              OmniSpace.md,
+              OmniSpace.xl,
+              OmniSpace.md,
+            ),
             sliver: SliverToBoxAdapter(
               child: Container(
                 key: const ValueKey('search-error'),
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(OmniSpace.lg),
                 decoration: BoxDecoration(
                   color: scheme.errorContainer.withValues(alpha: 0.55),
-                  borderRadius: BorderRadius.circular(18),
+                  borderRadius: BorderRadius.circular(OmniRadii.xl),
                   border: Border.all(
                     color: scheme.error.withValues(alpha: 0.35),
                   ),
@@ -436,7 +684,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                           color: scheme.error,
                           size: 22,
                         ),
-                        const SizedBox(width: 10),
+                        const SizedBox(width: OmniSpace.md),
                         Expanded(
                           child: Text(
                             _error!,
@@ -449,7 +697,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: OmniSpace.md),
                     FilledButton.tonalIcon(
                       key: const ValueKey('search-retry'),
                       onPressed: _search,
@@ -461,9 +709,32 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               ),
             ),
           ),
-        if (!_loading && _results.isNotEmpty) ...[
+        if (topHit != null)
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(24, 8, 24, 6),
+            padding: const EdgeInsets.fromLTRB(
+              OmniSpace.xl,
+              OmniSpace.sm,
+              OmniSpace.xl,
+              OmniSpace.xs,
+            ),
+            sliver: SliverToBoxAdapter(
+              child: _TopResultCard(
+                hit: topHit,
+                source: _sourceFor(topHit),
+                seed: paletteSeed,
+                highlighted: player.current?.track?.id == topHit.track.id,
+                onPlay: () => _play(topHit),
+              ),
+            ),
+          ),
+        if (hasResults) ...[
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(
+              OmniSpace.xxl,
+              OmniSpace.md,
+              OmniSpace.xxl,
+              OmniSpace.sm,
+            ),
             sliver: SliverToBoxAdapter(
               child: Row(
                 children: [
@@ -490,11 +761,16 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             ),
           ),
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+            padding: const EdgeInsets.fromLTRB(
+              OmniSpace.xl,
+              OmniSpace.xs,
+              OmniSpace.xl,
+              OmniSpace.xl,
+            ),
             sliver: SliverList.builder(
-              itemCount: _results.length,
+              itemCount: topHit != null ? _results.length - 1 : _results.length,
               itemBuilder: (context, index) {
-                final hit = _results[index];
+                final hit = _results[index + (topHit != null ? 1 : 0)];
                 final track = hit.track;
                 final subtitle = [
                   if (track.artists.isNotEmpty)
@@ -504,9 +780,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                   if (track.album != null && track.album!.isNotEmpty)
                     track.album!,
                 ].join(' · ');
-                final source = hit.isSubsonic
-                    ? 'OpenSubsonic'
-                    : _sourceLabel(track);
+                final source = _sourceFor(hit);
                 return MediaTile(
                   key: ValueKey('search-result-${track.id}'),
                   coverUrl: track.coverUrl,
@@ -540,34 +814,46 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 child: ConstrainedBox(
                   constraints: BoxConstraints(minHeight: remaining),
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+                    padding: const EdgeInsets.fromLTRB(
+                      OmniSpace.xxl,
+                      OmniSpace.xs,
+                      OmniSpace.xxl,
+                      OmniSpace.xxl,
+                    ),
                     child: Center(
                       child: ConstrainedBox(
-                        constraints: const BoxConstraints(maxWidth: 520),
+                        constraints: const BoxConstraints(maxWidth: 560),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            Container(
-                              width: 88,
-                              height: 88,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                gradient: LinearGradient(
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                  colors: [
-                                    scheme.primary.withValues(alpha: 0.85),
-                                    scheme.secondary.withValues(alpha: 0.50),
+                            Center(
+                              child: Container(
+                                width: 56,
+                                height: 56,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  gradient: OmniPalette.heroGradient(
+                                    paletteSeed,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: OmniPalette.vivid(paletteSeed)
+                                          .withValues(alpha: 0.30),
+                                      blurRadius: 20,
+                                      spreadRadius: -6,
+                                      offset: const Offset(0, 6),
+                                    ),
                                   ],
                                 ),
-                              ),
-                              child: const Icon(
-                                Icons.search_rounded,
-                                size: 40,
-                                color: Colors.white,
+                                child: const Icon(
+                                  Icons.search_rounded,
+                                  size: 26,
+                                  color: Colors.white,
+                                ),
                               ),
                             ),
-                            const SizedBox(height: 18),
+                            const SizedBox(height: OmniSpace.sm),
                             Text(
                               hasQuery
                                   ? 'По запросу «$_searchedFor» ничего не найдено'
@@ -576,27 +862,66 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                               style: TextStyle(
                                 fontSize: 20,
                                 fontWeight: FontWeight.w800,
-                                letterSpacing: -0.3,
+                                letterSpacing: -0.4,
                                 color: scheme.onSurface,
                               ),
                             ),
-                            const SizedBox(height: 8),
-                            ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 360),
-                              child: Text(
-                                hasQuery
-                                    ? 'Попробуйте изменить запрос или выберите один из вариантов.'
-                                    : 'Треки, исполнители и альбомы из каталога, YouTube Music и ваших источников — в одной выдаче.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: scheme.onSurfaceVariant,
-                                  fontSize: 13,
-                                  height: 1.4,
-                                ),
+                            const SizedBox(height: OmniSpace.xs),
+                            Text(
+                              hasQuery
+                                  ? 'Попробуйте изменить запрос или выберите один из вариантов.'
+                                  : 'Треки, исполнители и альбомы из каталога, YouTube Music и ваших источников — в одной выдаче.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: scheme.onSurfaceVariant,
+                                fontSize: 13,
+                                height: 1.4,
                               ),
                             ),
-                            const SizedBox(height: 18),
+                            const SizedBox(height: OmniSpace.md),
+                            if (!hasQuery) _recentWrap(recent),
+                            if (!hasQuery) ...[
+                              Text(
+                                'Популярные запросы',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                              const SizedBox(height: OmniSpace.sm),
+                            ],
                             _suggestionsWrap(),
+                            if (!hasQuery) ...[
+                              const SizedBox(height: OmniSpace.xl),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      'Жанры и настроения',
+                                      style: TextStyle(
+                                        fontSize: 17,
+                                        fontWeight: FontWeight.w800,
+                                        letterSpacing: -0.2,
+                                        color: scheme.onSurface,
+                                      ),
+                                    ),
+                                  ),
+                                  Text(
+                                    'Нажмите, чтобы искать',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: OmniSpace.sm),
+                              _GenresBrowse(
+                                onSelected: (label) => _runSuggestion(label),
+                              ),
+                            ],
                           ],
                         ),
                       ),
@@ -607,6 +932,371 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             },
           ),
       ],
+    );
+  }
+}
+
+class _TopResultCard extends StatelessWidget {
+  const _TopResultCard({
+    required this.hit,
+    required this.source,
+    required this.seed,
+    required this.highlighted,
+    required this.onPlay,
+  });
+
+  final _SearchHit hit;
+  final String source;
+  final Color seed;
+  final bool highlighted;
+  final VoidCallback onPlay;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final track = hit.track;
+    final artists = track.artists.isEmpty
+        ? 'Неизвестный исполнитель'
+        : track.artists.join(', ');
+    final fill = isDark ? const Color(0xFF0C111C) : scheme.surfaceContainerLow;
+    final vivid = OmniPalette.vivid(seed);
+    final secondary = OmniPalette.shift(seed, 42);
+    final radius = BorderRadius.circular(24);
+    final gradientColors = isDark
+        ? [
+            Color.lerp(fill, vivid, 0.55)!,
+            Color.lerp(fill, secondary, 0.24)!,
+            fill.withValues(alpha: 0.94),
+          ]
+        : [
+            Color.lerp(scheme.surfaceContainerLow, vivid, 0.24)!,
+            Color.lerp(scheme.surfaceContainerLow, secondary, 0.12)!,
+            scheme.surfaceContainerLow,
+          ];
+
+    final info = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: isDark ? 0.16 : 0.55),
+                borderRadius: OmniRadii.pillAll,
+                border: Border.all(
+                  color: Colors.white.withValues(alpha: isDark ? 0.20 : 0.5),
+                ),
+              ),
+              child: Text(
+                'Лучший результат',
+                style: TextStyle(
+                  fontSize: 10,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 0.4,
+                  color: isDark ? Colors.white : scheme.onSurface,
+                ),
+              ),
+            ),
+            const SizedBox(width: OmniSpace.xs),
+            Flexible(
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.08),
+                  borderRadius: OmniRadii.pillAll,
+                ),
+                child: Text(
+                  source,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.86)
+                        : scheme.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: OmniSpace.xs),
+        Text(
+          track.title,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 19,
+            fontWeight: FontWeight.w800,
+            height: 1.18,
+            letterSpacing: -0.3,
+            color: isDark ? Colors.white : scheme.onSurface,
+          ),
+        ),
+        const SizedBox(height: 2),
+        Text(
+          artists,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 12.5,
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.78)
+                : scheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+    );
+
+    final playButton = FilledButton.icon(
+      key: const ValueKey('search-top-play'),
+      onPressed: onPlay,
+      style: FilledButton.styleFrom(
+        shape: const StadiumBorder(),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      ),
+      icon: const Icon(Icons.play_arrow_rounded, size: 22),
+      label: const Text('Слушать'),
+    );
+
+    return ClipRRect(
+      borderRadius: radius,
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: Material(
+          key: ValueKey('search-result-${track.id}'),
+          color: Colors.transparent,
+          child: Ink(
+            decoration: BoxDecoration(
+              borderRadius: radius,
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: gradientColors,
+                stops: const [0.0, 0.55, 1.0],
+              ),
+              border: Border.all(
+                color: highlighted
+                    ? scheme.primary.withValues(alpha: 0.60)
+                    : Colors.white.withValues(alpha: isDark ? 0.10 : 0.35),
+              ),
+            ),
+            child: InkWell(
+              onTap: onPlay,
+              borderRadius: radius,
+              child: Stack(
+                children: [
+                  Positioned(
+                    right: -40,
+                    top: -60,
+                    child: IgnorePointer(
+                      child: Container(
+                        width: 180,
+                        height: 180,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: RadialGradient(
+                            colors: [
+                              vivid.withValues(alpha: isDark ? 0.42 : 0.24),
+                              Colors.transparent,
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(OmniSpace.lg),
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        if (constraints.maxWidth < 440) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Row(
+                                children: [
+                                  OmniArtwork(
+                                    url: track.coverUrl,
+                                    size: 76,
+                                    radius: 20,
+                                    fallbackIcon: Icons.music_note_rounded,
+                                  ),
+                                  const SizedBox(width: OmniSpace.md),
+                                  Expanded(child: info),
+                                ],
+                              ),
+                              const SizedBox(height: OmniSpace.md),
+                              SizedBox(
+                                width: double.infinity,
+                                child: playButton,
+                              ),
+                            ],
+                          );
+                        }
+                        return Row(
+                          children: [
+                            OmniArtwork(
+                              url: track.coverUrl,
+                              size: 88,
+                              radius: 20,
+                              fallbackIcon: Icons.music_note_rounded,
+                            ),
+                            const SizedBox(width: OmniSpace.lg),
+                            Expanded(child: info),
+                            const SizedBox(width: OmniSpace.md),
+                            playButton,
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GenresBrowse extends StatelessWidget {
+  const _GenresBrowse({required this.onSelected});
+
+  final ValueChanged<String> onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const spacing = OmniSpace.sm + 2;
+        final width = constraints.maxWidth;
+        final half = (width - spacing) / 2;
+        final odd = _genres.length.isOdd;
+        return Wrap(
+          spacing: spacing,
+          runSpacing: spacing,
+          children: [
+            for (var i = 0; i < _genres.length; i++)
+              SizedBox(
+                width: odd && i == _genres.length - 1 ? width : half,
+                height: 70,
+                child: _GenreCard(
+                  key: ValueKey('search-genre-${_genres[i].label}'),
+                  genre: _genres[i],
+                  onTap: () => onSelected(_genres[i].label),
+                ),
+              ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _GenreCard extends StatefulWidget {
+  const _GenreCard({super.key, required this.genre, required this.onTap});
+
+  final _GenreTile genre;
+  final VoidCallback onTap;
+
+  @override
+  State<_GenreCard> createState() => _GenreCardState();
+}
+
+class _GenreCardState extends State<_GenreCard> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final genre = widget.genre;
+    final radius = BorderRadius.circular(OmniRadii.xl);
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedScale(
+        scale: _hovered ? 1.02 : 1.0,
+        duration: OmniMotion.fast,
+        curve: OmniMotion.emphasized,
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: radius,
+          clipBehavior: Clip.antiAlias,
+          child: Ink(
+            decoration: BoxDecoration(
+              borderRadius: radius,
+              gradient: OmniPalette.heroGradient(genre.seed),
+            ),
+            child: InkWell(
+              onTap: widget.onTap,
+              borderRadius: radius,
+              child: Stack(
+                children: [
+                  Positioned(
+                    right: -6,
+                    bottom: -14,
+                    child: IgnorePointer(
+                      child: Icon(
+                        genre.icon,
+                        size: 82,
+                        color: Colors.white.withValues(alpha: 0.18),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    right: 12,
+                    top: 12,
+                    child: IgnorePointer(
+                      child: Container(
+                        width: 26,
+                        height: 26,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: Colors.white.withValues(alpha: 0.18),
+                        ),
+                        child: Icon(
+                          genre.icon,
+                          size: 14,
+                          color: Colors.white.withValues(alpha: 0.92),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      OmniSpace.md,
+                      0,
+                      OmniSpace.md,
+                      0,
+                    ),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        genre.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.2,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

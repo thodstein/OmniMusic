@@ -95,14 +95,27 @@ class WaveState {
 class WaveController extends Notifier<WaveState> {
   late CoreBridge _bridge;
 
+  static const _excludedArtistsKey = 'wave.exclude_artists';
+
+  /// Authoritative excluded-artist list. Stored on the notifier (not only in [state]) because
+  /// [build] re-runs whenever `appSettingsProvider` changes — e.g. right after every
+  /// [updateConfig] — and must keep the exclusions that `AppSettingsState` does not carry.
+  List<String> _excludedArtists = const [];
+  bool _excludedLoaded = false;
+
   @override
   WaveState build() {
     _bridge = ref.watch(coreBridgeProvider);
     final settings = ref.watch(appSettingsProvider);
-    return WaveState(config: _configFromSettings(settings));
+    return WaveState(
+      config: _configFromSettings(settings, excludeArtists: _excludedArtists),
+    );
   }
 
-  static rust.WaveConfig _configFromSettings(AppSettingsState s) {
+  static rust.WaveConfig _configFromSettings(
+    AppSettingsState s, {
+    List<String> excludeArtists = const [],
+  }) {
     final mood = rust.WaveMood.values.firstWhere(
       (m) => m.name == s.waveMood,
       orElse: () => rust.WaveMood.any,
@@ -115,13 +128,94 @@ class WaveController extends Notifier<WaveState> {
       mood: mood,
       discoveryRatio: s.waveDiscoveryRatio,
       vocalMode: vocal,
-      excludeArtists: const [],
+      excludeArtists: excludeArtists,
       historyWindowHours: s.waveHistoryHours,
     );
   }
 
+  static rust.WaveConfig _copyConfig(
+    rust.WaveConfig c, {
+    rust.WaveMood? mood,
+    double? discoveryRatio,
+    rust.VocalMode? vocalMode,
+    List<String>? excludeArtists,
+    int? historyWindowHours,
+  }) {
+    return rust.WaveConfig(
+      mood: mood ?? c.mood,
+      discoveryRatio: discoveryRatio ?? c.discoveryRatio,
+      vocalMode: vocalMode ?? c.vocalMode,
+      excludeArtists: excludeArtists ?? c.excludeArtists,
+      historyWindowHours: historyWindowHours ?? c.historyWindowHours,
+    );
+  }
+
+  static List<String> _dedupeArtists(Iterable<String> artists) {
+    final seen = <String>{};
+    final out = <String>[];
+    for (final raw in artists) {
+      final trimmed = raw.trim();
+      if (trimmed.isEmpty) continue;
+      if (seen.add(trimmed.toLowerCase())) out.add(trimmed);
+    }
+    return out;
+  }
+
+  Future<List<String>> _loadExcludedArtists() async {
+    try {
+      final raw = await ref
+          .read(appDatabaseProvider)
+          .getSetting(_excludedArtistsKey);
+      if (raw == null || raw.trim().isEmpty) return const [];
+      final decoded = jsonDecode(raw);
+      if (decoded is List) {
+        return _dedupeArtists(decoded.whereType<String>());
+      }
+    } catch (_) {
+      // Corrupt exclusion list falls back to the in-memory configuration.
+    }
+    return const [];
+  }
+
+  Future<void> _persistExcludedArtists(List<String> artists) async {
+    try {
+      await ref
+          .read(appDatabaseProvider)
+          .setSetting(_excludedArtistsKey, jsonEncode(artists));
+    } catch (_) {
+      // Best-effort persistence: the in-memory exclusions still apply.
+    }
+  }
+
+  /// Loads persisted artist exclusions once and merges them with the live config.
+  Future<void> _ensureExcludedLoaded() async {
+    if (_excludedLoaded) return;
+    _excludedLoaded = true;
+    final stored = await _loadExcludedArtists();
+    if (stored.isEmpty) return;
+    final merged = _dedupeArtists([..._excludedArtists, ...stored]);
+    if (_sameArtists(merged, _excludedArtists)) return;
+    _excludedArtists = merged;
+    state = state.copyWith(
+      config: _copyConfig(state.config, excludeArtists: merged),
+    );
+  }
+
+  static bool _sameArtists(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
   /// Applies the UI controls to the wave plan and persists them in app settings.
   void updateConfig(rust.WaveConfig config) {
+    final exclusionsChanged = !_sameArtists(
+      _excludedArtists,
+      config.excludeArtists,
+    );
+    if (exclusionsChanged) _excludedArtists = config.excludeArtists;
     state = state.copyWith(config: config, clearPlan: true);
     unawaited(
       ref
@@ -133,12 +227,37 @@ class WaveController extends Notifier<WaveState> {
             historyHours: config.historyWindowHours,
           ),
     );
+    if (exclusionsChanged) {
+      unawaited(_persistExcludedArtists(config.excludeArtists));
+    }
+  }
+
+  /// Adds an artist to [WaveConfig.excludeArtists] (case-insensitive, deduplicated).
+  void addExcludedArtist(String artist) {
+    final name = artist.trim();
+    if (name.isEmpty) return;
+    final next = _dedupeArtists([..._excludedArtists, name]);
+    if (_sameArtists(next, _excludedArtists)) return;
+    updateConfig(_copyConfig(state.config, excludeArtists: next));
+  }
+
+  /// Removes an artist from [WaveConfig.excludeArtists].
+  void removeExcludedArtist(String artist) {
+    final target = artist.trim().toLowerCase();
+    if (target.isEmpty) return;
+    final next = [
+      for (final entry in _excludedArtists)
+        if (entry.trim().toLowerCase() != target) entry,
+    ];
+    if (_sameArtists(next, _excludedArtists)) return;
+    updateConfig(_copyConfig(state.config, excludeArtists: next));
   }
 
   Future<void> refresh() async {
     final settings = ref.read(appSettingsProvider);
+    await _ensureExcludedLoaded();
     state = state.copyWith(
-      config: _configFromSettings(settings),
+      config: _configFromSettings(settings, excludeArtists: _excludedArtists),
       loading: true,
       error: null,
     );

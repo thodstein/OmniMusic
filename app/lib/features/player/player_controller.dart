@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,6 +18,9 @@ import '../trackers/tracker_controller.dart';
 import '../vpn/vpn_controller.dart';
 
 enum PlaybackKind { local, youtube, radio, catalog, subsonic, podcast }
+
+/// Repeat behaviour applied when the queue reaches its last entry.
+enum QueueRepeatMode { off, all, one }
 
 class PlayerQueueItem {
   const PlayerQueueItem({
@@ -200,6 +204,9 @@ class PlayerState {
     this.lyricsError,
     this.lyricsVisible = false,
     this.resolvedSourceId,
+    this.shuffleEnabled = false,
+    this.repeatMode = QueueRepeatMode.off,
+    this.currentFavorite = false,
   });
 
   final List<PlayerQueueItem> queue;
@@ -208,6 +215,12 @@ class PlayerState {
   final double volume;
   final bool loading;
   final String? error;
+
+  /// Shuffle playback mode: upcoming entries are drawn in randomised order.
+  final bool shuffleEnabled;
+
+  /// Queue wrap/replay behaviour at the end of the queue.
+  final QueueRepeatMode repeatMode;
 
   /// Source that actually produced the current stream (e.g. `youtube`, `preview`,
   /// `soundcloud`, `local`). Lets the UI show a «Превью 30 с» badge when the full track was
@@ -222,6 +235,9 @@ class PlayerState {
   final bool lyricsLoading;
   final String? lyricsError;
   final bool lyricsVisible;
+
+  /// Whether the current track is persisted in the local `favorites` table.
+  final bool currentFavorite;
 
   PlayerQueueItem? get current {
     if (currentIndex < 0 || currentIndex >= queue.length) return null;
@@ -252,6 +268,9 @@ class PlayerState {
     bool? lyricsVisible,
     String? resolvedSourceId,
     bool clearResolvedSource = false,
+    bool? shuffleEnabled,
+    QueueRepeatMode? repeatMode,
+    bool? currentFavorite,
   }) {
     return PlayerState(
       queue: queue ?? this.queue,
@@ -277,6 +296,9 @@ class PlayerState {
       resolvedSourceId: clearResolvedSource
           ? null
           : (resolvedSourceId ?? this.resolvedSourceId),
+      shuffleEnabled: shuffleEnabled ?? this.shuffleEnabled,
+      repeatMode: repeatMode ?? this.repeatMode,
+      currentFavorite: currentFavorite ?? this.currentFavorite,
     );
   }
 }
@@ -359,6 +381,10 @@ class PlayerController extends Notifier<PlayerState> {
   bool _resumeAfterInterruption = false;
   int _lastWidgetMs = 0;
   int _lyricsRequestId = 0;
+  final math.Random _shuffleRandom = math.Random();
+  List<PlayerQueueItem>? _preShuffleQueue;
+  int? _preShuffleIndex;
+  String? _favoriteItemId;
 
   @override
   PlayerState build() {
@@ -480,7 +506,20 @@ class PlayerController extends Notifier<PlayerState> {
       _clearSleep();
       return;
     }
-    if (state.queue.isNotEmpty && state.currentIndex + 1 < state.queue.length) {
+    final item = state.current;
+    if (item != null && state.repeatMode == QueueRepeatMode.one) {
+      await _engine.seek(Duration.zero);
+      await _engine.resume();
+      // Allow the next natural completion to advance the repeat loop again.
+      _lastCompletedGeneration = -1;
+      // Count the replay as a fresh play session for history/scrobble accounting.
+      _sessionStartGeneration = -1;
+      await _startPlaybackSession(item, _playGeneration);
+      return;
+    }
+    if (state.queue.isNotEmpty &&
+        (state.currentIndex + 1 < state.queue.length ||
+            state.repeatMode == QueueRepeatMode.all)) {
       await next();
     }
   }
@@ -496,9 +535,15 @@ class PlayerController extends Notifier<PlayerState> {
     if (items.isEmpty) return;
     await _finalizeSession(completed: false);
     _resumeAfterInterruption = false;
+    _clearShuffleRestore();
     final index = startIndex.clamp(0, items.length - 1);
+    final queue = List<PlayerQueueItem>.of(items);
+    if (state.shuffleEnabled && index + 1 < queue.length) {
+      final upcoming = queue.sublist(index + 1)..shuffle(_shuffleRandom);
+      queue.setRange(index + 1, queue.length, upcoming);
+    }
     state = state.copyWith(
-      queue: List.unmodifiable(items),
+      queue: List.unmodifiable(queue),
       currentIndex: index,
       clearError: true,
       ducked: false,
@@ -510,6 +555,13 @@ class PlayerController extends Notifier<PlayerState> {
   Future<void> _playCurrent({bool autoRetry = false}) async {
     final item = state.current;
     if (item == null) return;
+    if (_favoriteItemId != item.id) {
+      _favoriteItemId = item.id;
+      if (state.currentFavorite) {
+        state = state.copyWith(currentFavorite: false);
+      }
+    }
+    unawaited(_refreshFavoriteFor(item));
     if (!autoRetry) _autoRetriesUsed = 0;
     final generation = ++_playGeneration;
     _lastCompletedGeneration = -1;
@@ -523,17 +575,14 @@ class PlayerController extends Notifier<PlayerState> {
       if (generation != _playGeneration) return;
       request = await _maybeResume(item, request);
       if (generation != _playGeneration) return;
-      final cachedCover = await _cacheCover(request.coverUrl);
-      if (generation != _playGeneration) return;
       final proxyUrl = _proxyUrlForUri(request.uri);
-      if ((cachedCover != null && cachedCover != request.coverUrl) ||
-          proxyUrl != request.proxyUrl) {
+      if (proxyUrl != request.proxyUrl) {
         request = PlaybackRequest(
           uri: request.uri,
           title: request.title,
           artists: request.artists,
           album: request.album,
-          coverUrl: cachedCover ?? request.coverUrl,
+          coverUrl: request.coverUrl,
           sourceId: request.sourceId,
           bitrateKbps: request.bitrateKbps,
           codecLabel: request.codecLabel,
@@ -550,6 +599,36 @@ class PlayerController extends Notifier<PlayerState> {
         resolvedSourceId: request.sourceId,
       );
       _resumeAfterInterruption = false;
+      // Artwork caching on Android downloads the cover over HTTP; it must never delay the
+      // audio open (a slow/blocked image CDN used to freeze playback start for seconds).
+      final coverUrlForCache = request.coverUrl;
+      final coverRequest = request;
+      unawaited(
+        _cacheCover(coverUrlForCache).then((cachedCover) {
+          if (generation != _playGeneration) return;
+          if (cachedCover == null || cachedCover == coverUrlForCache) return;
+          unawaited(
+            _engine.updateArtwork(
+              PlaybackRequest(
+                uri: coverRequest.uri,
+                title: coverRequest.title,
+                artists: coverRequest.artists,
+                album: coverRequest.album,
+                coverUrl: cachedCover,
+                sourceId: coverRequest.sourceId,
+                bitrateKbps: coverRequest.bitrateKbps,
+                codecLabel: coverRequest.codecLabel,
+                duration: coverRequest.duration,
+                startPosition: coverRequest.startPosition,
+                endPosition: coverRequest.endPosition,
+                headers: coverRequest.headers,
+                skipRanges: coverRequest.skipRanges,
+                proxyUrl: coverRequest.proxyUrl,
+              ),
+            ),
+          );
+        }),
+      );
       await _engine.play(request);
       if (generation != _playGeneration) return;
       final snapshot = _engine.snapshot;
@@ -743,8 +822,11 @@ class PlayerController extends Notifier<PlayerState> {
 
   /// Caches artwork locally on Android and returns a content:// URI served by ArtworkProvider.
   Future<String?> _cacheCover(String? url) async {
-    if (url == null || url.isEmpty || !Platform.isAndroid) return url;
+    if (url == null || url.isEmpty) return url;
     if (url.startsWith('content://')) return url;
+    final needsCache = Platform.isAndroid;
+    final wantsPalette = ref.read(appSettingsProvider).paletteFromArtwork;
+    if (!needsCache && !wantsPalette) return url;
     int? coverProxyPort;
     if (url.startsWith('http://') || url.startsWith('https://')) {
       try {
@@ -805,10 +887,11 @@ class PlayerController extends Notifier<PlayerState> {
         }
       }
       if (bytes == null || bytes.isEmpty) return url;
-      if (ref.read(appSettingsProvider).paletteFromArtwork) {
+      if (wantsPalette) {
         final palette = ref.read(artworkPaletteProvider.notifier);
         unawaited(palette.setFromBytes(bytes));
       }
+      if (!needsCache) return url;
       final ext = bytes.length > 4 && bytes[0] == 0x89 ? 'png' : 'jpg';
       final id = '${url.hashCode.abs()}.$ext';
       final cached = await _platform.cacheArtwork(bytes: bytes, id: id);
@@ -1154,6 +1237,11 @@ class PlayerController extends Notifier<PlayerState> {
     await _finalizeSession(completed: false);
     final nextIndex = state.currentIndex + 1;
     if (nextIndex >= state.queue.length) {
+      if (state.repeatMode == QueueRepeatMode.all) {
+        state = state.copyWith(currentIndex: 0, clearError: true);
+        await _playCurrent();
+        return;
+      }
       await _engine.stop();
       return;
     }
@@ -1302,19 +1390,190 @@ class PlayerController extends Notifier<PlayerState> {
         ? 0
         : (state.currentIndex + 1).clamp(0, queue.length);
     queue.insert(insertAt, item);
+    _clearShuffleRestore();
     state = state.copyWith(queue: List.unmodifiable(queue));
   }
 
   /// Appends [item] to the end of the queue (Play Later).
   void addToQueue(PlayerQueueItem item) {
     final queue = List<PlayerQueueItem>.of(state.queue)..add(item);
+    _clearShuffleRestore();
     state = state.copyWith(queue: List.unmodifiable(queue));
   }
 
   void appendQueue(List<PlayerQueueItem> items) {
     if (items.isEmpty) return;
     final queue = List<PlayerQueueItem>.of(state.queue)..addAll(items);
+    _clearShuffleRestore();
     state = state.copyWith(queue: List.unmodifiable(queue));
+  }
+
+  // ---- Queue editing / playback order --------------------------------------------------------
+
+  void _clearShuffleRestore() {
+    _preShuffleQueue = null;
+    _preShuffleIndex = null;
+  }
+
+  /// Order-independent identity comparison of two queues (shuffle permutes the same entries).
+  static bool _sameQueueItems(
+    List<PlayerQueueItem> a,
+    List<PlayerQueueItem> b,
+  ) {
+    if (a.length != b.length) return false;
+    final used = List<bool>.filled(b.length, false);
+    for (final item in a) {
+      var found = false;
+      for (var i = 0; i < b.length; i++) {
+        if (!used[i] && identical(item, b[i])) {
+          used[i] = true;
+          found = true;
+          break;
+        }
+      }
+      if (!found) return false;
+    }
+    return true;
+  }
+
+  /// Reorders the queue: moves the entry at [oldIndex] to [newIndex] in the final order
+  /// (same semantics as `ReorderableListView.onReorderItem`). The playing entry stays selected.
+  bool reorderQueue(int oldIndex, int newIndex) {
+    final length = state.queue.length;
+    if (length < 2 || oldIndex < 0 || oldIndex >= length) return false;
+    final target = newIndex.clamp(0, length - 1);
+    if (target == oldIndex) return false;
+    final queue = List<PlayerQueueItem>.of(state.queue);
+    final moved = queue.removeAt(oldIndex);
+    queue.insert(target, moved);
+    var current = state.currentIndex;
+    if (current >= 0) {
+      if (current == oldIndex) {
+        current = target;
+      } else {
+        if (oldIndex < current) current -= 1;
+        if (target <= current) current += 1;
+      }
+    }
+    _clearShuffleRestore();
+    state = state.copyWith(
+      queue: List.unmodifiable(queue),
+      currentIndex: current,
+    );
+    return true;
+  }
+
+  /// Removes the queue entry at [index]. Removing the playing entry advances playback to the
+  /// entry that takes its place (or stops when the queue becomes empty).
+  Future<void> removeFromQueue(int index) async {
+    if (index < 0 || index >= state.queue.length) return;
+    final queue = List<PlayerQueueItem>.of(state.queue);
+    queue.removeAt(index);
+    _clearShuffleRestore();
+    if (index == state.currentIndex) {
+      if (queue.isEmpty) {
+        await stop();
+        return;
+      }
+      final nextIndex = index.clamp(0, queue.length - 1);
+      await _finalizeSession(completed: false);
+      state = state.copyWith(
+        queue: List.unmodifiable(queue),
+        currentIndex: nextIndex,
+        clearError: true,
+      );
+      await _playCurrent();
+      return;
+    }
+    final nextIndex = index < state.currentIndex
+        ? state.currentIndex - 1
+        : state.currentIndex;
+    state = state.copyWith(
+      queue: List.unmodifiable(queue),
+      currentIndex: nextIndex,
+    );
+  }
+
+  /// Randomises the queue order, keeping the playing entry selected at its current position.
+  void shuffleQueue() {
+    final queue = List<PlayerQueueItem>.of(state.queue);
+    if (queue.length < 2) return;
+    final current = state.currentIndex;
+    PlayerQueueItem? playing;
+    if (current >= 0 && current < queue.length) {
+      playing = queue.removeAt(current);
+    }
+    queue.shuffle(_shuffleRandom);
+    if (playing != null) {
+      queue.insert(current.clamp(0, queue.length), playing);
+    }
+    _clearShuffleRestore();
+    state = state.copyWith(queue: List.unmodifiable(queue));
+  }
+
+  /// Toggles shuffle playback. Enabling keeps the playing entry and the already played history
+  /// intact while randomising the upcoming entries. Disabling restores the original order when
+  /// the queue was not structurally edited in the meantime.
+  void toggleShuffle() {
+    if (state.shuffleEnabled) {
+      final snapshot = _preShuffleQueue;
+      final snapshotIndex = _preShuffleIndex;
+      _clearShuffleRestore();
+      if (snapshot != null &&
+          snapshot.isNotEmpty &&
+          _sameQueueItems(snapshot, state.queue)) {
+        var restoredIndex = snapshotIndex ?? state.currentIndex;
+        final current = state.current;
+        if (current != null) {
+          final found = snapshot.indexOf(current);
+          if (found >= 0) restoredIndex = found;
+        }
+        if (restoredIndex >= snapshot.length) {
+          restoredIndex = snapshot.length - 1;
+        }
+        if (restoredIndex < -1) restoredIndex = -1;
+        state = state.copyWith(
+          shuffleEnabled: false,
+          queue: List.unmodifiable(snapshot),
+          currentIndex: restoredIndex,
+        );
+        return;
+      }
+      state = state.copyWith(shuffleEnabled: false);
+      return;
+    }
+    final queue = List<PlayerQueueItem>.of(state.queue);
+    _preShuffleQueue = List.unmodifiable(queue);
+    _preShuffleIndex = state.currentIndex;
+    final current = state.currentIndex;
+    if (queue.length > 1) {
+      if (current >= 0 && current < queue.length - 1) {
+        final upcoming = queue.sublist(current + 1)..shuffle(_shuffleRandom);
+        queue.setRange(current + 1, queue.length, upcoming);
+      } else if (current < 0) {
+        queue.shuffle(_shuffleRandom);
+      }
+    }
+    state = state.copyWith(
+      shuffleEnabled: true,
+      queue: List.unmodifiable(queue),
+    );
+  }
+
+  /// Cycles the repeat mode: off → all → one → off.
+  void cycleRepeatMode() {
+    state = state.copyWith(
+      repeatMode: switch (state.repeatMode) {
+        QueueRepeatMode.off => QueueRepeatMode.all,
+        QueueRepeatMode.all => QueueRepeatMode.one,
+        QueueRepeatMode.one => QueueRepeatMode.off,
+      },
+    );
+  }
+
+  void setRepeatMode(QueueRepeatMode mode) {
+    if (state.repeatMode == mode) return;
+    state = state.copyWith(repeatMode: mode);
   }
 
   Future<void> jumpTo(int index) async {
@@ -1335,8 +1594,10 @@ class PlayerController extends Notifier<PlayerState> {
     _awaitingPlaybackStart = false;
     _currentLoaded = false;
     _errorHandledGeneration = -1;
+    _clearShuffleRestore();
     await _finalizeSession(completed: false);
     await _engine.stop();
+    _favoriteItemId = null;
     state = state.copyWith(
       queue: const [],
       currentIndex: -1,
@@ -1345,7 +1606,60 @@ class PlayerController extends Notifier<PlayerState> {
       clearLyrics: true,
       lyricsVisible: false,
       clearResolvedSource: true,
+      shuffleEnabled: false,
+      repeatMode: QueueRepeatMode.off,
+      currentFavorite: false,
     );
+  }
+
+  // ---- Persisted favorites (local SQLite) ---------------------------------------------------
+
+  /// Track id used by the `favorites` table, or null for streams without track metadata (radio).
+  static String? _favoriteKeyFor(PlayerQueueItem? item) {
+    if (item == null) return null;
+    final track = item.track;
+    if (track != null) return track.id;
+    if (item.kind == PlaybackKind.local) return item.id;
+    return null;
+  }
+
+  Future<void> _refreshFavoriteFor(PlayerQueueItem item) async {
+    final key = _favoriteKeyFor(item);
+    if (key == null) return;
+    try {
+      final favorite = await ref.read(appDatabaseProvider).isFavorite(key);
+      if (!ref.mounted) return;
+      if (state.current?.id != item.id || _favoriteItemId != item.id) return;
+      if (state.currentFavorite != favorite) {
+        state = state.copyWith(currentFavorite: favorite);
+      }
+    } catch (_) {
+      // Favorites persistence is best-effort when the database is unavailable.
+    }
+  }
+
+  /// Toggles the persisted favorite flag for the current track and reflects it in [PlayerState].
+  Future<bool> toggleFavorite() async {
+    final item = state.current;
+    final key = _favoriteKeyFor(item);
+    if (item == null || key == null) return state.currentFavorite;
+    try {
+      final db = ref.read(appDatabaseProvider);
+      final track = item.track;
+      if (track != null) {
+        // Catalog search results are not stored until played; persist the metadata first so
+        // the favorites foreign key always resolves.
+        await db.upsertTracks([track]);
+      }
+      final favorite = await db.toggleFavorite(key);
+      if (!ref.mounted) return favorite;
+      if (state.current?.id == item.id) {
+        state = state.copyWith(currentFavorite: favorite);
+      }
+      return favorite;
+    } catch (_) {
+      return state.currentFavorite;
+    }
   }
 
   // ---- Synced lyrics -------------------------------------------------------------------------
@@ -1786,10 +2100,15 @@ class PlayerController extends Notifier<PlayerState> {
     final db = ref.read(appDatabaseProvider);
     switch (action) {
       case 'omni.like':
-        if (item != null && item.track != null) {
-          await db.toggleFavorite(item.track!.id);
-        } else if (item != null && item.kind == PlaybackKind.local) {
-          await db.toggleFavorite(item.id);
+        if (item != null) {
+          final key = _favoriteKeyFor(item);
+          if (key != null) {
+            await db.upsertTracks([?item.track]);
+            final favorite = await db.toggleFavorite(key);
+            if (state.current?.id == item.id) {
+              state = state.copyWith(currentFavorite: favorite);
+            }
+          }
         }
         break;
       case 'omni.dislike':

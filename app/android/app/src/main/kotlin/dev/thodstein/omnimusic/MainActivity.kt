@@ -21,14 +21,20 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
-import io.flutter.embedding.android.FlutterActivity
+import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodChannel
 import org.json.JSONObject
 import java.io.File
 
-class MainActivity : FlutterActivity() {
+/**
+ * Extends [AudioServiceActivity] so the visible Flutter engine is the same engine used by
+ * `audio_service` (MediaBrowserService / MediaSession / media notification). Extending plain
+ * `FlutterActivity` makes audio_service spawn a second engine running `main()` and reject the
+ * UI engine with "Activity class declared in AndroidManifest.xml is wrong".
+ */
+class MainActivity : AudioServiceActivity() {
     private val channelName = "dev.thodstein.omnimusic/native"
     private var deepLinkSink: EventChannel.EventSink? = null
     private var proximitySink: EventChannel.EventSink? = null
@@ -37,6 +43,10 @@ class MainActivity : FlutterActivity() {
     private var lastAccel = FloatArray(3)
     private var sensorManager: SensorManager? = null
     private var volumeReceiver: BroadcastReceiver? = null
+
+    companion object {
+        private const val NOTIFICATION_PERMISSION_REQUEST = 4101
+    }
 
     private val proximityListener =
         object : SensorEventListener {
@@ -87,6 +97,20 @@ class MainActivity : FlutterActivity() {
                 // Native glue for the prebuilt sing-box sidecar: the Flutter layer passes this path
                 // to the Rust vpn_engine. The binary listens only on 127.0.0.1:<port> (no VpnService).
                 "nativeLibraryDir" -> result.success(applicationInfo.nativeLibraryDir)
+                "requestNotificationPermission" -> {
+                    if (Build.VERSION.SDK_INT >= 33 &&
+                        checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
+                        android.content.pm.PackageManager.PERMISSION_GRANTED
+                    ) {
+                        requestPermissions(
+                            arrayOf(android.Manifest.permission.POST_NOTIFICATIONS),
+                            NOTIFICATION_PERMISSION_REQUEST,
+                        )
+                        result.success(false)
+                    } else {
+                        result.success(true)
+                    }
+                }
                 "isGmsAvailable" -> {
                     val hasGms =
                         try {

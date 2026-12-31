@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/app_settings.dart';
 import '../../core/core_bridge.dart';
+import '../../core/omni_tokens.dart';
 import 'player_controller.dart';
 
 /// Live FFT spectrum visualizer. Spectrum is computed in Rust (`dsp::spectrum_bands`) from the
@@ -16,11 +17,13 @@ class AudioVisualizer extends ConsumerStatefulWidget {
     this.height = 72,
     this.bands = 32,
     this.forceFull = false,
+    this.margin = const EdgeInsets.only(top: OmniSpace.md),
   });
 
   final double height;
   final int bands;
   final bool forceFull;
+  final EdgeInsetsGeometry margin;
 
   @override
   ConsumerState<AudioVisualizer> createState() => _AudioVisualizerState();
@@ -105,12 +108,19 @@ class _AudioVisualizerState extends ConsumerState<AudioVisualizer> {
     return Container(
       key: const ValueKey('player-visualizer'),
       height: widget.height,
-      margin: const EdgeInsets.only(top: 12),
+      margin: widget.margin,
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
-        color: const Color(0xFF0B0F17),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.06)),
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Colors.black.withValues(alpha: 0.34),
+            const Color(0xFF0B0F17).withValues(alpha: 0.60),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(OmniRadii.lg),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.07)),
       ),
       child: CustomPaint(
         painter: _SpectrumPainter(
@@ -143,12 +153,12 @@ class _SpectrumPainter extends CustomPainter {
     final paint = Paint()..style = PaintingStyle.fill;
     for (var i = 0; i < bands.length; i++) {
       final value = bands[i].clamp(0.0, 1.0);
-      final barHeight = (value * size.height).clamp(2.0, size.height);
+      final barHeight = (value * size.height).clamp(2.5, size.height);
       paint.color = Color.lerp(color, accent, i / bands.length)!;
       final left = i * (barWidth + gap);
       final rect = RRect.fromRectAndRadius(
         Rect.fromLTWH(left, size.height - barHeight, barWidth, barHeight),
-        const Radius.circular(2),
+        const Radius.circular(3),
       );
       canvas.drawRRect(rect, paint);
     }

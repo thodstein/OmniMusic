@@ -1,19 +1,31 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/artwork_palette.dart';
 import '../../core/database/app_database_repo.dart';
+import '../../core/omni_tokens.dart';
 import '../../core/providers.dart';
 import '../../src/rust/api.dart' as rust;
 import '../../widgets/cover_card.dart';
 import '../../widgets/omni_artwork.dart';
+import '../../widgets/section_shelf.dart';
 import '../library/local_library_controller.dart';
 import '../player/player_controller.dart';
 import '../radio/radio_catalog.dart';
 import '../wave/wave_controller.dart';
 
+/// Poster cards on the home shelves (Yandex Music / Spotify 2026 scale).
+const double _shelfCardSize = 172;
+const double _shelfHeight = 236;
+
 class HomeWavePage extends ConsumerWidget {
   const HomeWavePage({super.key});
+
+  static const _maxContentWidth = 1200.0;
 
   Future<void> _pickAndScan(BuildContext context, WidgetRef ref) async {
     final picker = ref.read(directoryPickerProvider);
@@ -29,22 +41,28 @@ class HomeWavePage extends ConsumerWidget {
     return 'Доброй ночи';
   }
 
-  void _playLocal(WidgetRef ref, rust.CanonicalTrack track) {
-    ref
-        .read(playerControllerProvider.notifier)
-        .playItem(PlayerQueueItem.fromLocalTrack(track));
+  void _playLocal(WidgetRef ref, List<rust.CanonicalTrack> tracks, int index) {
+    if (index < 0 || index >= tracks.length) return;
+    ref.read(playerControllerProvider.notifier).playQueue([
+      for (final t in tracks) PlayerQueueItem.fromLocalTrack(t),
+    ], startIndex: index);
   }
 
-  void _playRadio(WidgetRef ref, RadioStationEntry station) {
-    final item = PlayerQueueItem.fromRadio(
-      id: station.id,
-      name: station.name,
-      streamUrl: station.streamUrl,
-      countryCode: station.countryCode,
-      codec: station.codec,
-      bitrateKbps: station.bitrateKbps,
+  void _playRadio(WidgetRef ref, List<RadioStationEntry> stations, int index) {
+    if (index < 0 || index >= stations.length) return;
+    unawaited(
+      ref.read(playerControllerProvider.notifier).playQueue([
+        for (final station in stations)
+          PlayerQueueItem.fromRadio(
+            id: station.id,
+            name: station.name,
+            streamUrl: station.streamUrl,
+            countryCode: station.countryCode,
+            codec: station.codec,
+            bitrateKbps: station.bitrateKbps,
+          ),
+      ], startIndex: index),
     );
-    ref.read(playerControllerProvider.notifier).playItem(item);
   }
 
   @override
@@ -53,12 +71,19 @@ class HomeWavePage extends ConsumerWidget {
     final player = ref.watch(playerControllerProvider);
     final wave = ref.watch(waveControllerProvider);
     final radio = ref.watch(radioCatalogProvider);
+    final seed = ref.watch(artworkPaletteProvider) ?? OmniPalette.brandViolet;
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final isDark = theme.brightness == Brightness.dark;
-    final recent = library.tracks.take(12).toList();
+    final recent = library.tracks.take(14).toList();
     final now = DateTime.now();
     final selectTab = ref.read(tabIndexProvider.notifier).select;
+    final wavePlan = wave.plan;
+    final waveTracks = wavePlan == null
+        ? const <rust.CanonicalTrack>[]
+        : wavePlan.tracks;
+
+    const horizontal = EdgeInsets.symmetric(horizontal: OmniSpace.xxl);
 
     return Stack(
       children: [
@@ -68,11 +93,17 @@ class HomeWavePage extends ConsumerWidget {
               decoration: BoxDecoration(
                 gradient: RadialGradient(
                   center: const Alignment(-0.7, -1.0),
-                  radius: 1.1,
+                  radius: 1.15,
                   colors: [
-                    scheme.primary.withValues(alpha: 0.16),
+                    OmniPalette.vivid(seed)
+                        .withValues(alpha: isDark ? 0.26 : 0.14),
+                    OmniPalette.shift(
+                      seed,
+                      40,
+                    ).withValues(alpha: isDark ? 0.12 : 0.06),
                     Colors.transparent,
                   ],
+                  stops: const [0.0, 0.45, 1.0],
                 ),
               ),
             ),
@@ -81,362 +112,675 @@ class HomeWavePage extends ConsumerWidget {
         CustomScrollView(
           key: const PageStorageKey('home-scroll'),
           slivers: [
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(24, 24, 20, 8),
-              sliver: SliverToBoxAdapter(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+            SliverToBoxAdapter(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: _maxContentWidth),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          OmniSpace.xxl,
+                          OmniSpace.xxl,
+                          OmniSpace.xxl,
+                          OmniSpace.md,
+                        ),
+                        child: Row(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _greeting(now.hour),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 30,
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: -0.6,
+                                      height: 1.1,
+                                      color: scheme.onSurface,
+                                    ),
+                                  ),
+                                  const SizedBox(height: OmniSpace.xs),
+                                  Text(
+                                    'Что послушаем?',
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: OmniSpace.md),
+                            _DateBadge(date: now),
+                          ],
+                        ),
+                      ),
+                      Padding(
+                        padding: horizontal,
+                        child: _WaveHero(
+                          seed: seed,
+                          wave: wave,
+                          onStart: () => ref
+                              .read(waveControllerProvider.notifier)
+                              .startWave(),
+                          onTune: () => context.push('/wave'),
+                        ),
+                      ),
+                      if (wave.error != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            OmniSpace.xxl,
+                            OmniSpace.sm,
+                            OmniSpace.xxl,
+                            0,
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(
+                                Icons.error_outline_rounded,
+                                size: 16,
+                                color: scheme.error,
+                              ),
+                              const SizedBox(width: OmniSpace.xs),
+                              Expanded(
+                                child: Text(
+                                  wave.error!,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    height: 1.3,
+                                    color: scheme.error,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (library.error != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            OmniSpace.xxl,
+                            OmniSpace.md,
+                            OmniSpace.xxl,
+                            0,
+                          ),
+                          child: _LibraryErrorBanner(
+                            text: library.error!,
+                            scheme: scheme,
+                          ),
+                        ),
+                      if (library.scanning)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            OmniSpace.xxl,
+                            OmniSpace.md,
+                            OmniSpace.xxl,
+                            0,
+                          ),
+                          child: Row(
+                            children: [
+                              SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: scheme.primary,
+                                ),
+                              ),
+                              const SizedBox(width: OmniSpace.sm),
+                              Text(
+                                'Сканирование медиатеки…',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          OmniSpace.xxl,
+                          OmniSpace.lg,
+                          OmniSpace.xxl,
+                          0,
+                        ),
+                        child: _QuickAccessPills(
+                          scanning: library.scanning,
+                          onScan: () => _pickAndScan(context, ref),
+                          onSearch: () => selectTab(1),
+                          onRadio: () => selectTab(3),
+                        ),
+                      ),
+                      if (player.current != null)
+                        OmniSectionHeader(
+                          title: 'Продолжить',
+                          actionLabel: 'Открыть плеер',
+                          onAction: () => context.push('/player'),
+                          padding: const EdgeInsets.fromLTRB(
+                            OmniSpace.xxl,
+                            OmniSpace.xl,
+                            OmniSpace.xl,
+                            OmniSpace.sm,
+                          ),
+                        ),
+                      if (player.current != null)
+                        Padding(
+                          padding: horizontal,
+                          child: _ContinueCard(
+                            player: player,
+                            controller: ref.read(
+                              playerControllerProvider.notifier,
+                            ),
+                            isDark: isDark,
+                            onOpen: () => context.push('/player'),
+                          ),
+                        ),
+                      if (library.tracks.isEmpty && !library.scanning)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(
+                            OmniSpace.xxl,
+                            OmniSpace.lg,
+                            OmniSpace.xxl,
+                            0,
+                          ),
+                          child: _OnboardingCard(
+                            isDark: isDark,
+                            onScan: () => _pickAndScan(context, ref),
+                            onSearch: () => selectTab(1),
+                            onRadio: () => selectTab(3),
+                          ),
+                        )
+                      else if (library.scanning && recent.isEmpty)
+                        const OmniShelfSkeleton(
+                          title: 'Недавние треки',
+                          itemCount: 4,
+                          cardSize: _shelfCardSize,
+                        )
+                      else if (recent.isNotEmpty)
+                        OmniSectionShelf(
+                          title: 'Недавние треки',
+                          actionLabel: 'Показать все',
+                          onAction: () => selectTab(2),
+                          height: _shelfHeight,
+                          itemCount: recent.length,
+                          itemBuilder: (context, index) {
+                            final track = recent[index];
+                            final artists = track.artists.isEmpty
+                                ? 'Неизвестный исполнитель'
+                                : track.artists.join(', ');
+                            return CoverCard(
+                              key: ValueKey('home-track-${track.id}'),
+                              size: _shelfCardSize,
+                              coverUrl: _trackCover(track),
+                              title: track.title,
+                              subtitle: artists,
+                              fallbackIcon: Icons.music_note_rounded,
+                              onTap: () => _playLocal(ref, recent, index),
+                              onPlay: () => _playLocal(ref, recent, index),
+                            );
+                          },
+                        ),
+                      if (waveTracks.isNotEmpty)
+                        OmniSectionShelf(
+                          title: 'Очередь волны',
+                          subtitle: '${waveTracks.length} треков в подборке',
+                          actionLabel: 'Настроить',
+                          onAction: () => context.push('/wave'),
+                          height: _shelfHeight,
+                          itemCount: waveTracks.length > 14
+                              ? 14
+                              : waveTracks.length,
+                          itemBuilder: (context, index) {
+                            final track = waveTracks[index];
+                            final artists = track.artists.isEmpty
+                                ? 'Неизвестный исполнитель'
+                                : track.artists.join(', ');
+                            return CoverCard(
+                              key: ValueKey('home-wave-track-${track.id}'),
+                              size: _shelfCardSize,
+                              coverUrl: _trackCover(track),
+                              title: track.title,
+                              subtitle: artists,
+                              fallbackIcon: Icons.waves_rounded,
+                              onTap: () => ref
+                                  .read(waveControllerProvider.notifier)
+                                  .playTracks(
+                                    waveTracks.sublist(index),
+                                    context: 'wave',
+                                  ),
+                              onPlay: () => ref
+                                  .read(waveControllerProvider.notifier)
+                                  .playTracks(
+                                    waveTracks.sublist(index),
+                                    context: 'wave',
+                                  ),
+                            );
+                          },
+                        ),
+                      const _FavoritesShelf(),
+                      const _PlaylistsShelf(),
+                      radio.when(
+                        loading: () => const OmniShelfSkeleton(
+                          title: 'Радио',
+                          itemCount: 4,
+                          cardSize: _shelfCardSize,
+                        ),
+                        error: (error, stackTrace) => const SizedBox.shrink(),
+                        data: (stations) {
+                          if (stations.isEmpty) {
+                            return const SizedBox.shrink();
+                          }
+                          final top = stations.take(10).toList();
+                          return OmniSectionShelf(
+                            title: 'Радио',
+                            subtitle: 'Станции РФ и мира',
+                            actionLabel: 'Показать все',
+                            onAction: () => selectTab(3),
+                            height: _shelfHeight,
+                            itemCount: top.length,
+                            itemBuilder: (context, index) {
+                              final station = top[index];
+                              final subtitle = [
+                                if (station.countryCode.isNotEmpty)
+                                  station.countryCode,
+                                if (station.tags.isNotEmpty) station.tags.first,
+                              ].join(' · ');
+                              return CoverCard(
+                                key: ValueKey('home-radio-${station.id}'),
+                                size: _shelfCardSize,
+                                coverUrl: station.faviconUrl,
+                                title: station.name,
+                                subtitle: subtitle,
+                                fallbackIcon: Icons.radio_rounded,
+                                badge: station.isRussian ? 'RU' : 'EU',
+                                onTap: () => _playRadio(ref, top, index),
+                                onPlay: () => _playRadio(ref, top, index),
+                              );
+                            },
+                          );
+                        },
+                      ),
+                      const SizedBox(height: OmniSpace.xxxl),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  static String? _trackCover(rust.CanonicalTrack track) {
+    final localCover = track.localCoverPath;
+    if (track.coverUrl != null && track.coverUrl!.isNotEmpty) {
+      return track.coverUrl;
+    }
+    if (localCover != null && localCover.isNotEmpty) {
+      return Uri.file(localCover).toString();
+    }
+    return null;
+  }
+}
+
+class _DateBadge extends StatelessWidget {
+  const _DateBadge({required this.date});
+
+  final DateTime date;
+
+  static const _months = [
+    'января',
+    'февраля',
+    'марта',
+    'апреля',
+    'мая',
+    'июня',
+    'июля',
+    'августа',
+    'сентября',
+    'октября',
+    'ноября',
+    'декабря',
+  ];
+
+  static const _weekdays = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
+
+  String get _label =>
+      '${date.day} ${_months[date.month - 1]}, ${_weekdays[date.weekday - 1]}';
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: OmniSpace.md,
+        vertical: OmniSpace.xs,
+      ),
+      decoration: BoxDecoration(
+        color: scheme.surfaceContainerHigh.withValues(alpha: 0.7),
+        borderRadius: BorderRadius.circular(OmniRadii.pill),
+        border: Border.all(
+          color: scheme.outlineVariant.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.calendar_today_rounded,
+            size: 13,
+            color: scheme.onSurfaceVariant,
+          ),
+          const SizedBox(width: OmniSpace.xs),
+          Text(
+            _label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Compact frosted action pills replacing the old boxed quick-action list.
+class _QuickAccessPills extends StatelessWidget {
+  const _QuickAccessPills({
+    required this.scanning,
+    required this.onScan,
+    required this.onSearch,
+    required this.onRadio,
+  });
+
+  final bool scanning;
+  final VoidCallback onScan;
+  final VoidCallback onSearch;
+  final VoidCallback onRadio;
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      clipBehavior: Clip.none,
+      child: Row(
+        children: [
+          _GlassPill(
+            key: const ValueKey('home-scan-button'),
+            icon: Icons.folder_open_rounded,
+            label: scanning ? 'Сканирование…' : 'Сканировать',
+            busy: scanning,
+            onTap: scanning ? null : onScan,
+          ),
+          const SizedBox(width: OmniSpace.sm),
+          _GlassPill(
+            key: const ValueKey('home-search-button'),
+            icon: Icons.search_rounded,
+            label: 'Найти музыку',
+            onTap: onSearch,
+          ),
+          const SizedBox(width: OmniSpace.sm),
+          _GlassPill(
+            key: const ValueKey('home-radio-button'),
+            icon: Icons.radio_rounded,
+            label: 'Радио онлайн',
+            onTap: onRadio,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _GlassPill extends StatefulWidget {
+  const _GlassPill({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.busy = false,
+  });
+
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+  final bool busy;
+
+  @override
+  State<_GlassPill> createState() => _GlassPillState();
+}
+
+class _GlassPillState extends State<_GlassPill> {
+  bool _hover = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final border = _hover && widget.onTap != null
+        ? scheme.primary.withValues(alpha: 0.55)
+        : (isDark
+              ? Colors.white.withValues(alpha: 0.10)
+              : scheme.outlineVariant.withValues(alpha: 0.55));
+    return MouseRegion(
+      cursor: widget.onTap != null
+          ? SystemMouseCursors.click
+          : MouseCursor.defer,
+      onEnter: (_) => setState(() => _hover = true),
+      onExit: (_) => setState(() => _hover = false),
+      child: AnimatedScale(
+        scale: _hover && widget.onTap != null ? 1.03 : 1.0,
+        duration: OmniMotion.fast,
+        curve: OmniMotion.emphasized,
+        child: OmniGlass(
+          borderRadius: BorderRadius.circular(OmniRadii.pill),
+          blurSigma: 14,
+          tintOpacity: isDark ? 0.58 : 0.66,
+          borderColor: border,
+          shadows: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.26 : 0.06),
+              blurRadius: 14,
+              offset: const Offset(0, 4),
+            ),
+          ],
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              customBorder: const StadiumBorder(),
+              onTap: widget.onTap,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: OmniSpace.lg,
+                  vertical: 10,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
+                    if (widget.busy)
+                      SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: scheme.primary,
+                        ),
+                      )
+                    else
+                      Icon(widget.icon, size: 18, color: scheme.primary),
+                    const SizedBox(width: OmniSpace.sm),
                     Text(
-                      _greeting(now.hour),
+                      widget.label,
                       style: TextStyle(
-                        fontSize: 28,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.5,
-                        height: 1.15,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.1,
                         color: scheme.onSurface,
                       ),
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      'Что послушаем?',
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        color: scheme.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 14),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        FilledButton.tonalIcon(
-                          key: const ValueKey('home-scan-button'),
-                          onPressed: library.scanning
-                              ? null
-                              : () => _pickAndScan(context, ref),
-                          style: FilledButton.styleFrom(
-                            shape: const StadiumBorder(),
-                          ),
-                          icon: library.scanning
-                              ? const SizedBox(
-                                  width: 16,
-                                  height: 16,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
-                              : const Icon(Icons.folder_open_rounded, size: 18),
-                          label: Text(
-                            library.scanning
-                                ? 'Сканирование…'
-                                : 'Сканировать папку',
-                          ),
-                        ),
-                        OutlinedButton.icon(
-                          key: const ValueKey('home-search-button'),
-                          onPressed: () => selectTab(1),
-                          style: OutlinedButton.styleFrom(
-                            shape: const StadiumBorder(),
-                          ),
-                          icon: const Icon(Icons.search_rounded, size: 18),
-                          label: const Text('Найти музыку'),
-                        ),
-                      ],
                     ),
                   ],
                 ),
               ),
             ),
-            SliverPadding(
-              padding: const EdgeInsets.fromLTRB(20, 6, 20, 4),
-              sliver: SliverToBoxAdapter(
-                child: _WaveHero(
-                  wave: wave,
-                  onStart: () =>
-                      ref.read(waveControllerProvider.notifier).startWave(),
-                  onTune: () => context.push('/wave'),
-                ),
-              ),
-            ),
-            if (wave.error != null)
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(24, 8, 24, 0),
-                sliver: SliverToBoxAdapter(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Icon(
-                        Icons.error_outline_rounded,
-                        size: 16,
-                        color: scheme.error,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          wave.error!,
-                          style: TextStyle(
-                            fontSize: 12,
-                            height: 1.3,
-                            color: scheme.error,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            if (library.error != null)
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 10, 20, 0),
-                sliver: SliverToBoxAdapter(
-                  child: _LibraryErrorBanner(
-                    text: library.error!,
-                    scheme: scheme,
-                  ),
-                ),
-              ),
-            if (library.scanning)
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),
-                sliver: SliverToBoxAdapter(
-                  child: Row(
-                    children: [
-                      SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: scheme.primary,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'Сканирование медиатеки…',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: scheme.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            if (player.current != null) ...[
-              SliverToBoxAdapter(
-                child: ShelfHeader(
-                  title: 'Продолжить',
-                  actionLabel: 'Открыть плеер',
-                  onAction: () => context.push('/player'),
-                ),
-              ),
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
-                sliver: SliverToBoxAdapter(
-                  child: _ContinueCard(
-                    player: player,
-                    controller: ref.read(playerControllerProvider.notifier),
-                    isDark: isDark,
-                    onOpen: () => context.push('/player'),
-                  ),
-                ),
-              ),
-            ],
-            if (library.tracks.isEmpty && !library.scanning)
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
-                sliver: SliverToBoxAdapter(
-                  child: _OnboardingCard(
-                    isDark: isDark,
-                    onScan: () => _pickAndScan(context, ref),
-                    onSearch: () => selectTab(1),
-                    onRadio: () => selectTab(3),
-                  ),
-                ),
-              )
-            else if (recent.isNotEmpty)
-              _Shelf(
-                title: 'Недавние треки',
-                actionLabel: 'Все',
-                onAction: () => selectTab(2),
-                height: 214,
-                itemCount: recent.length,
-                itemBuilder: (context, index) {
-                  final track = recent[index];
-                  final artists = track.artists.isEmpty
-                      ? 'Неизвестный исполнитель'
-                      : track.artists.join(', ');
-                  return CoverCard(
-                    key: ValueKey('home-track-${track.id}'),
-                    size: 150,
-                    coverUrl: track.coverUrl,
-                    title: track.title,
-                    subtitle: artists,
-                    fallbackIcon: Icons.music_note_rounded,
-                    onTap: () => _playLocal(ref, track),
-                    onPlay: () => _playLocal(ref, track),
-                  );
-                },
-              ),
-            const _PlaylistsShelf(),
-            radio.maybeWhen(
-              data: (stations) {
-                if (stations.isEmpty) {
-                  return const SliverToBoxAdapter(child: SizedBox.shrink());
-                }
-                final top = stations.take(10).toList();
-                return _Shelf(
-                  title: 'Радио',
-                  actionLabel: 'Все',
-                  onAction: () => selectTab(3),
-                  height: 214,
-                  itemCount: top.length,
-                  itemBuilder: (context, index) {
-                    final station = top[index];
-                    final subtitle = [
-                      if (station.countryCode.isNotEmpty) station.countryCode,
-                      if (station.tags.isNotEmpty) station.tags.first,
-                    ].join(' · ');
-                    return CoverCard(
-                      key: ValueKey('home-radio-${station.id}'),
-                      size: 140,
-                      coverUrl: station.faviconUrl,
-                      title: station.name,
-                      subtitle: subtitle,
-                      fallbackIcon: Icons.radio_rounded,
-                      badge: station.isRussian ? 'RU' : 'EU',
-                      onTap: () => _playRadio(ref, station),
-                      onPlay: () => _playRadio(ref, station),
-                    );
-                  },
-                );
-              },
-              orElse: () => const SliverToBoxAdapter(child: SizedBox.shrink()),
-            ),
-            const SliverToBoxAdapter(child: SizedBox(height: 24)),
-          ],
+          ),
         ),
-      ],
+      ),
     );
   }
 }
 
 class _WaveHero extends StatelessWidget {
   const _WaveHero({
+    required this.seed,
     required this.wave,
     required this.onStart,
     required this.onTune,
   });
 
+  final Color seed;
   final WaveState wave;
   final VoidCallback onStart;
   final VoidCallback onTune;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final planCount = wave.plan?.tracks.length ?? 0;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
-      height: 170,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(26),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            scheme.primary.withValues(alpha: 0.72),
-            const Color(0xFF1D2B4D),
-            scheme.secondary.withValues(alpha: 0.40),
-          ],
-        ),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
+        borderRadius: BorderRadius.circular(OmniRadii.xxl),
+        gradient: OmniPalette.heroGradient(seed),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.12)),
+        boxShadow: OmniShadows.floating(seed, dark: isDark),
       ),
       child: Stack(
         children: [
           Positioned(
-            right: -26,
-            top: -34,
+            right: -36,
+            top: -46,
             child: IgnorePointer(
               child: Container(
-                width: 150,
-                height: 150,
+                width: 170,
+                height: 170,
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  color: Colors.white.withValues(alpha: 0.06),
+                  color: OmniPalette.shift(seed, 150).withValues(alpha: 0.32),
                 ),
               ),
             ),
           ),
           Positioned(
-            right: 10,
-            bottom: -12,
+            right: 8,
+            top: 24,
+            bottom: 68,
+            width: 150,
             child: IgnorePointer(
-              child: Container(
-                width: 84,
-                height: 84,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: Colors.white.withValues(alpha: 0.04),
+              child: Align(
+                alignment: Alignment.centerRight,
+                child: _HomeWaveBars(
+                  color: Colors.white.withValues(alpha: 0.78),
+                  active: wave.busy,
+                  height: 72,
+                  width: 150,
+                  bars: 17,
                 ),
-              ),
-            ),
-          ),
-          Positioned(
-            right: 14,
-            top: 28,
-            child: IgnorePointer(
-              child: Icon(
-                Icons.waves_rounded,
-                size: 110,
-                color: Colors.white.withValues(alpha: 0.12),
               ),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.all(OmniSpace.xl),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(
                   children: [
                     Container(
-                      width: 36,
-                      height: 36,
+                      width: 40,
+                      height: 40,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: Colors.white.withValues(alpha: 0.14),
+                        color: Colors.white.withValues(alpha: 0.18),
                       ),
                       child: const Icon(
                         Icons.waves_rounded,
-                        size: 20,
+                        size: 22,
                         color: Colors.white,
                       ),
                     ),
-                    const SizedBox(width: 10),
-                    const Text(
-                      'Моя волна',
-                      style: TextStyle(
-                        fontSize: 22,
-                        fontWeight: FontWeight.w800,
-                        letterSpacing: -0.3,
-                        color: Colors.white,
+                    const SizedBox(width: OmniSpace.sm),
+                    const Expanded(
+                      child: Text(
+                        'Моя волна',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 27,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: -0.5,
+                          height: 1.1,
+                          color: Colors.white,
+                        ),
                       ),
                     ),
+                    if (planCount > 0) ...[
+                      const SizedBox(width: OmniSpace.sm),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: OmniSpace.sm,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.20),
+                          borderRadius: BorderRadius.circular(OmniRadii.pill),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.18),
+                          ),
+                        ),
+                        child: Text(
+                          '$planCount треков',
+                          maxLines: 1,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  'Персональный поток из вашей музыки и каталога',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    height: 1.3,
-                    color: Colors.white.withValues(alpha: 0.75),
+                const SizedBox(height: OmniSpace.xs),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 460),
+                  child: Text(
+                    'Персональный поток из вашей музыки и каталога — '
+                    'подстроится под настроение и историю прослушиваний',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      height: 1.35,
+                      color: Colors.white.withValues(alpha: 0.84),
+                    ),
                   ),
                 ),
-                const Spacer(),
-                Row(
+                const SizedBox(height: OmniSpace.md),
+                Wrap(
+                  spacing: OmniSpace.sm,
+                  runSpacing: OmniSpace.sm,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     FilledButton.icon(
                       key: const ValueKey('home-open-wave'),
@@ -449,7 +793,9 @@ class _WaveHero extends StatelessWidget {
                         ),
                         disabledForegroundColor: const Color(0xFF14141F),
                         shape: const StadiumBorder(),
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: OmniSpace.xl,
+                        ),
                       ),
                       icon: wave.busy
                           ? const SizedBox(
@@ -460,18 +806,30 @@ class _WaveHero extends StatelessWidget {
                                 color: Color(0xFF14141F),
                               ),
                             )
-                          : const Icon(Icons.play_arrow_rounded, size: 20),
+                          : const Icon(Icons.play_arrow_rounded, size: 22),
                       label: Text(
                         wave.busy ? 'Собираем волну…' : 'Слушать волну',
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    TextButton(
-                      onPressed: onTune,
-                      style: TextButton.styleFrom(
-                        foregroundColor: Colors.white.withValues(alpha: 0.72),
+                    OutlinedButton.icon(
+                      key: const ValueKey('home-tune-wave'),
+                      onPressed: wave.busy ? null : onTune,
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.white,
+                        disabledForegroundColor: Colors.white.withValues(
+                          alpha: 0.5,
+                        ),
+                        backgroundColor: Colors.white.withValues(alpha: 0.12),
+                        side: BorderSide(
+                          color: Colors.white.withValues(alpha: 0.36),
+                        ),
+                        shape: const StadiumBorder(),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: OmniSpace.lg,
+                        ),
                       ),
-                      child: const Text('Настроить'),
+                      icon: const Icon(Icons.tune_rounded, size: 18),
+                      label: const Text('Настроить'),
                     ),
                   ],
                 ),
@@ -493,6 +851,148 @@ class _WaveHero extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Animated hero equalizer: a finite entrance run that loops only while the wave is
+/// being generated and settles to a static waveform otherwise. Honours reduced motion.
+class _HomeWaveBars extends StatefulWidget {
+  const _HomeWaveBars({
+    required this.color,
+    required this.active,
+    this.height = 64,
+    this.width,
+    this.bars = 17,
+  });
+
+  final Color color;
+  final bool active;
+  final double height;
+  final double? width;
+  final int bars;
+
+  @override
+  State<_HomeWaveBars> createState() => _HomeWaveBarsState();
+}
+
+class _HomeWaveBarsState extends State<_HomeWaveBars>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  );
+  bool _reduceMotion = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.forward();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduce = MediaQuery.maybeOf(context)?.disableAnimations ?? false;
+    if (reduce != _reduceMotion) {
+      _reduceMotion = reduce;
+      _applyMotion();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _HomeWaveBars oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.active != widget.active) _applyMotion();
+  }
+
+  void _applyMotion() {
+    if (_reduceMotion) {
+      _controller.stop();
+      _controller.value = 1;
+      return;
+    }
+    if (widget.active) {
+      if (!_controller.isAnimating) _controller.repeat();
+    } else if (_controller.isAnimating) {
+      _controller.stop();
+      _controller.value = 1;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: widget.height,
+      width: widget.width,
+      child: AnimatedBuilder(
+        animation: _controller,
+        builder: (context, _) => CustomPaint(
+          painter: _HomeWaveBarsPainter(
+            progress: _controller.value,
+            color: widget.color,
+            bars: widget.bars,
+          ),
+          child: const SizedBox.expand(),
+        ),
+      ),
+    );
+  }
+}
+
+class _HomeWaveBarsPainter extends CustomPainter {
+  const _HomeWaveBarsPainter({
+    required this.progress,
+    required this.color,
+    required this.bars,
+  });
+
+  final double progress;
+  final Color color;
+  final int bars;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 0 || size.height <= 0 || bars <= 0) return;
+    final gap = size.width * 0.02 / bars;
+    final barWidth = (size.width - gap * (bars - 1)) / bars;
+    final radius = Radius.circular(barWidth / 2);
+    final grow = Curves.easeOutCubic.transform(progress.clamp(0.0, 1.0));
+    final phase = progress * math.pi * 4;
+    final paint = Paint()..style = PaintingStyle.fill;
+    for (var i = 0; i < bars; i++) {
+      final xNorm = bars == 1 ? 0.5 : i / (bars - 1);
+      final wave = math.sin(phase + i * 0.9) * 0.5 + 0.5;
+      final envelope = math.sin(xNorm * math.pi);
+      final factor = (0.28 + 0.72 * wave) * (0.45 + 0.55 * envelope);
+      final height = (size.height * factor * (0.35 + 0.65 * grow)).clamp(
+        barWidth,
+        size.height,
+      );
+      final left = i * (barWidth + gap);
+      final top = (size.height - height) / 2;
+      paint.color = color.withValues(
+        alpha: (color.a * (0.35 + 0.65 * factor)).clamp(0.0, 1.0),
+      );
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromLTWH(left, top, barWidth, height),
+          radius,
+        ),
+        paint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _HomeWaveBarsPainter oldDelegate) =>
+      oldDelegate.progress != progress ||
+      oldDelegate.color != color ||
+      oldDelegate.bars != bars;
 }
 
 class _ContinueCard extends StatelessWidget {
@@ -527,23 +1027,23 @@ class _ContinueCard extends StatelessWidget {
     return Material(
       color: cardColor,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(OmniRadii.xl),
         side: BorderSide(color: borderColor),
       ),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: onOpen,
         child: Padding(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(OmniSpace.md),
           child: Row(
             children: [
               OmniArtwork(
                 url: current.coverUrl,
                 size: 64,
-                radius: 14,
+                radius: OmniRadii.md,
                 fallbackIcon: Icons.album_rounded,
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: OmniSpace.md),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -571,7 +1071,7 @@ class _ContinueCard extends StatelessWidget {
                         color: scheme.onSurfaceVariant,
                       ),
                     ),
-                    const SizedBox(height: 8),
+                    const SizedBox(height: OmniSpace.sm),
                     ClipRRect(
                       borderRadius: BorderRadius.circular(2),
                       child: LinearProgressIndicator(
@@ -585,7 +1085,7 @@ class _ContinueCard extends StatelessWidget {
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: OmniSpace.sm),
               IconButton.filled(
                 key: const ValueKey('home-continue-toggle'),
                 tooltip: audio.playing ? 'Пауза' : 'Играть',
@@ -627,10 +1127,10 @@ class _OnboardingCard extends StatelessWidget {
         ? Colors.white.withValues(alpha: 0.06)
         : scheme.outlineVariant.withValues(alpha: 0.35);
     return Container(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.all(OmniSpace.xl),
       decoration: BoxDecoration(
         color: cardColor,
-        borderRadius: BorderRadius.circular(22),
+        borderRadius: BorderRadius.circular(OmniRadii.xxl),
         border: Border.all(color: borderColor),
       ),
       child: Column(
@@ -639,12 +1139,13 @@ class _OnboardingCard extends StatelessWidget {
           Text(
             'Начните слушать',
             style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w700,
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+              letterSpacing: -0.3,
               color: scheme.onSurface,
             ),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: OmniSpace.xxs),
           Text(
             'Добавьте свою музыку или откройте онлайн-каталог — всё в одном приложении',
             style: TextStyle(
@@ -653,10 +1154,10 @@ class _OnboardingCard extends StatelessWidget {
               color: scheme.onSurfaceVariant,
             ),
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: OmniSpace.lg),
           Wrap(
-            spacing: 10,
-            runSpacing: 10,
+            spacing: OmniSpace.md,
+            runSpacing: OmniSpace.md,
             children: [
               _OnboardTile(
                 key: const ValueKey('home-empty-scan'),
@@ -720,14 +1221,14 @@ class _OnboardTile extends StatelessWidget {
       child: Material(
         color: tileColor,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: BorderRadius.circular(OmniRadii.lg),
           side: BorderSide(color: borderColor),
         ),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(OmniSpace.md),
             child: Row(
               children: [
                 Container(
@@ -739,7 +1240,7 @@ class _OnboardTile extends StatelessWidget {
                   ),
                   child: Icon(icon, size: 20, color: scheme.primary),
                 ),
-                const SizedBox(width: 10),
+                const SizedBox(width: OmniSpace.sm),
                 Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -786,10 +1287,10 @@ class _LibraryErrorBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(OmniSpace.md),
       decoration: BoxDecoration(
         color: scheme.errorContainer,
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(OmniRadii.lg),
         border: Border.all(color: scheme.error.withValues(alpha: 0.35)),
       ),
       child: Row(
@@ -800,7 +1301,7 @@ class _LibraryErrorBanner extends StatelessWidget {
             size: 18,
             color: scheme.onErrorContainer,
           ),
-          const SizedBox(width: 8),
+          const SizedBox(width: OmniSpace.sm),
           Expanded(
             child: Text(
               text,
@@ -817,50 +1318,78 @@ class _LibraryErrorBanner extends StatelessWidget {
   }
 }
 
-class _Shelf extends StatelessWidget {
-  const _Shelf({
-    required this.title,
-    required this.actionLabel,
-    required this.onAction,
-    required this.height,
-    required this.itemCount,
-    required this.itemBuilder,
-  });
+/// Real favourites shelf backed by the `favorites` table; hidden while empty.
+class _FavoritesShelf extends ConsumerStatefulWidget {
+  const _FavoritesShelf();
 
-  final String title;
-  final String actionLabel;
-  final VoidCallback onAction;
-  final double height;
-  final int itemCount;
-  final IndexedWidgetBuilder itemBuilder;
+  @override
+  ConsumerState<_FavoritesShelf> createState() => _FavoritesShelfState();
+}
+
+class _FavoritesShelfState extends ConsumerState<_FavoritesShelf> {
+  late Future<List<rust.CanonicalTrack>> _favorites;
+
+  @override
+  void initState() {
+    super.initState();
+    _favorites = _load();
+  }
+
+  Future<List<rust.CanonicalTrack>> _load() async {
+    final db = ref.read(appDatabaseProvider);
+    final ids = await db.favoriteTrackIds();
+    if (ids.isEmpty) return const [];
+    return db.tracksByIds(ids);
+  }
+
+  void _play(List<rust.CanonicalTrack> tracks, int index) {
+    if (index < 0 || index >= tracks.length) return;
+    ref.read(playerControllerProvider.notifier).playQueue([
+      for (final t in tracks)
+        PlayerQueueItem.fromCatalogTrack(t, context: 'favorites'),
+    ], startIndex: index);
+  }
 
   @override
   Widget build(BuildContext context) {
-    return SliverToBoxAdapter(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ShelfHeader(
-            title: title,
-            actionLabel: actionLabel,
-            onAction: onAction,
-          ),
-          SizedBox(
-            height: height,
-            child: ListView.builder(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 20),
-              itemCount: itemCount,
-              itemBuilder: (context, index) => Padding(
-                padding: EdgeInsets.only(
-                  right: index == itemCount - 1 ? 0 : 14,
-                ),
-                child: itemBuilder(context, index),
-              ),
-            ),
-          ),
-        ],
-      ),
+    return FutureBuilder<List<rust.CanonicalTrack>>(
+      future: _favorites,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) return const SizedBox.shrink();
+        if (!snapshot.hasData) {
+          return const OmniShelfSkeleton(
+            title: 'Избранное',
+            itemCount: 4,
+            cardSize: _shelfCardSize,
+          );
+        }
+        final tracks = snapshot.data!;
+        if (tracks.isEmpty) return const SizedBox.shrink();
+        return OmniSectionShelf(
+          title: 'Избранное',
+          subtitle: '${tracks.length} треков',
+          actionLabel: 'Показать все',
+          onAction: () => ref.read(tabIndexProvider.notifier).select(2),
+          height: _shelfHeight,
+          itemCount: tracks.length,
+          itemBuilder: (context, index) {
+            final track = tracks[index];
+            final artists = track.artists.isEmpty
+                ? 'Неизвестный исполнитель'
+                : track.artists.join(', ');
+            return CoverCard(
+              key: ValueKey('home-favorite-${track.id}'),
+              size: _shelfCardSize,
+              coverUrl: HomeWavePage._trackCover(track),
+              title: track.title,
+              subtitle: artists,
+              fallbackIcon: Icons.favorite_rounded,
+              onTap: () => _play(tracks, index),
+              onPlay: () => _play(tracks, index),
+            );
+          },
+        );
+      },
     );
   }
 }
@@ -886,21 +1415,31 @@ class _PlaylistsShelfState extends ConsumerState<_PlaylistsShelf> {
     return FutureBuilder<List<DbPlaylist>>(
       future: _playlists,
       builder: (context, snapshot) {
-        final items = snapshot.data;
-        if (items == null || items.isEmpty) {
-          return const SliverToBoxAdapter(child: SizedBox.shrink());
+        if (snapshot.hasError) {
+          return const SizedBox.shrink();
         }
-        return _Shelf(
+        if (!snapshot.hasData) {
+          return const OmniShelfSkeleton(
+            title: 'Плейлисты',
+            itemCount: 4,
+            cardSize: _shelfCardSize,
+          );
+        }
+        final items = snapshot.data!;
+        if (items.isEmpty) {
+          return const SizedBox.shrink();
+        }
+        return OmniSectionShelf(
           title: 'Плейлисты',
-          actionLabel: 'Все',
+          actionLabel: 'Показать все',
           onAction: () => context.push('/playlists'),
-          height: 214,
+          height: _shelfHeight,
           itemCount: items.length,
           itemBuilder: (context, index) {
             final playlist = items[index];
             return CoverCard(
               key: ValueKey('home-playlist-${playlist.id}'),
-              size: 150,
+              size: _shelfCardSize,
               title: playlist.name,
               subtitle: playlist.isSmart ? 'Smart-плейлист' : 'Плейлист',
               fallbackIcon: Icons.queue_music_rounded,
