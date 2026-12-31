@@ -799,3 +799,28 @@ load+saveAcoustidUserKey/acoustidLookup`, кнопка `settings-tracker-wizard`
   YouTube/SoundCloud из РФ недоступен с PC (проверка только фикстурами/mock-серверами); локальная
   сборка native `assembleDebug` не запускалась из-за нехватки места на C: (CI job `native-android`
   проверяет её).
+
+### 15.4. Релиз 0.7.0
+
+- **Git:** коммит `e8857e6cebc5a947b64b12da0af423f2563cd389` в `main`, подписанный тег `v0.7.0`
+  (`Good "git" signature for thodstein@omnimusic with ED25519 key
+SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`), запушен в `origin`.
+- **CI:** run `52976935661` на `e8857e6` — **success**: `check-all`, `native-android`, `bench`.
+- **Release workflow:** run `52977146348` по тегу `v0.7.0` — **success**
+  (verify → android-arm64 + windows-x64 → publish-release).
+  GitHub Release https://github.com/thodstein/OmniMusic/releases/tag/v0.7.0
+  (`latest.json` 53 460 байт, анонимно отдаёт `tag=v0.7.0`, `version=0.7.0`):
+  - `omnimusic-0.7.0-android-arm64-v8a.apk` — 47 670 831 байт (45.5 MiB),
+    SHA-256 `bacae3e0784ea403dc2e83ae7596768f894dd0039005eb600e8f0682781eae42`;
+  - `omnimusic-0.7.0-windows-x64.zip` — 69 030 673 байт (65.8 MiB),
+    SHA-256 `edb233bc7c0bfe530b666ce86579b334cca32e6c61aaa7327bfa399cf1ce4020`;
+  - `SHA256SUMS` = `latest.json` = фактические хеши анонимно скачанных файлов;
+  - скачанный APK: `versionCode='2011' versionName='0.7.0'`, `minSdkVersion:'26'`,
+    `targetSdkVersion:'36'`; в `AndroidManifest` присутствуют `REQUEST_INSTALL_PACKAGES`,
+    `androidx.core.content.FileProvider` с authority `dev.thodstein.omnimusic.updates`,
+    ресурс `xml/update_paths`;
+  - `apksigner verify --verbose --print-certs --min-sdk-version 23`: `v1=true`, `v2=true`,
+    `v3=true`; сертификат `CN=OmniMusic` SHA-256
+    `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5` (тот же ключ);
+  - `cargo xtask apk-size-check`: APK 45.5 MiB (139 записей, `arm64-v8a`, libs OK), Windows ZIP
+    65.8 MiB (42 записи, `omnimusic.exe=true sing-box.exe=true`) — `apk-size-check: OK`.

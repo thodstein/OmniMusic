@@ -109,6 +109,10 @@ Metrolist, Namida, SimpMusic, OuterTune, MusicPod):
 - **Гигиена:** `audit:empty-catch` в `check-all` (пустые `catch` в `app/lib` запрещены — 6 мест
   заменены на комментарий + `debugPrint`); убран мёртвый `binary_in_path`.
 - **Версии:** Flutter `0.7.0+11`, native 11/0.7.0, Rust workspace `0.7.0`, `kBackupAppVersion=0.7.0`.
+- **Проверки/релиз:** `check-all` **20/20 PASS** (Rust 295, Flutter 104), `bench` 10/10 метрик,
+  коммит `e8857e6`, подписанный тег `v0.7.0`; CI run `52976935661` (`check-all`, `native-android`,
+  `bench`) и Release run `52977146348` — **success**; APK `47 670 831` байт (SHA-256 `bacae3e0…ae42`),
+  ZIP `69 030 673` байт (SHA-256 `edb233bc…4020`); детали — `docs/VERIFICATION.md` §15.
 - **Честные ограничения 0.7.0:** ACME не вкомпилирован (нужен внешний прокси/Caddy); mDNS-анонс
   `_omnimusic._tcp.local` и отзыв устройств из §4.6 не добавлены (UDP discovery сохранён);
   `Pinned`-клиент sync использует собственный reqwest-клиент (не через in-app SOCKS); P2-хвосты
