@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/core_bridge.dart';
 import '../../core/database/app_database_repo.dart';
 import '../../core/omni_tokens.dart';
+import '../../core/providers.dart';
 import '../../src/rust/api.dart' as rust;
 import 'downloads_controller.dart';
 
@@ -141,6 +142,99 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
 
   int get _quotaMb => int.tryParse(_quotaController.text.trim()) ?? 4096;
 
+  void _showSnack(String message) {
+    ScaffoldMessenger.maybeOf(context)
+        ?.showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _openAlbumPicker() async {
+    List<String> albums;
+    try {
+      albums = await ref.read(appDatabaseProvider).libraryAlbums();
+    } catch (error) {
+      if (mounted) _showSnack('Не удалось загрузить альбомы: $error');
+      return;
+    }
+    if (!mounted) return;
+    if (albums.isEmpty) {
+      _showSnack('В медиатеке нет альбомов для загрузки');
+      return;
+    }
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (_) => _QueuePickerDialog(
+        title: 'Скачать альбом',
+        emptyLabel: 'Альбомы не найдены',
+        options: [for (final album in albums) _PickerOption(album, album)],
+      ),
+    );
+    if (selected == null || !mounted) return;
+    final count = await ref
+        .read(downloadsControllerProvider.notifier)
+        .enqueueAlbum(selected);
+    if (!mounted) return;
+    _showSnack(
+      count > 0
+          ? 'Альбом «$selected»: в очередь добавлено $count'
+          : 'Альбом «$selected»: новых треков нет',
+    );
+  }
+
+  Future<void> _openPlaylistPicker() async {
+    List<DbPlaylist> playlists;
+    try {
+      playlists = await ref.read(appDatabaseProvider).playlists();
+    } catch (error) {
+      if (mounted) _showSnack('Не удалось загрузить плейлисты: $error');
+      return;
+    }
+    if (!mounted) return;
+    if (playlists.isEmpty) {
+      _showSnack('Плейлистов пока нет');
+      return;
+    }
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (_) => _QueuePickerDialog(
+        title: 'Скачать плейлист',
+        emptyLabel: 'Плейлисты не найдены',
+        options: [
+          for (final playlist in playlists)
+            _PickerOption(playlist.id, playlist.name),
+        ],
+      ),
+    );
+    if (selected == null || !mounted) return;
+    String? name;
+    for (final playlist in playlists) {
+      if (playlist.id == selected) {
+        name = playlist.name;
+        break;
+      }
+    }
+    final count = await ref
+        .read(downloadsControllerProvider.notifier)
+        .enqueuePlaylist(selected);
+    if (!mounted) return;
+    _showSnack(
+      count > 0
+          ? 'Плейлист «${name ?? selected}»: в очередь добавлено $count'
+          : 'Плейлист «${name ?? selected}»: новых треков нет',
+    );
+  }
+
+  Future<void> _enqueueFavorites() async {
+    final count = await ref
+        .read(downloadsControllerProvider.notifier)
+        .enqueueFavorites();
+    if (!mounted) return;
+    _showSnack(
+      count > 0
+          ? 'Избранное: в очередь добавлено $count'
+          : 'Избранное: новых треков нет',
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = ref.watch(downloadsControllerProvider);
@@ -149,10 +243,17 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final storage = state.storage;
     final audit = state.audit;
-    final active = [
-      for (final item in state.items)
-        if (item.status != 'done') item,
-    ];
+    final queue = state.queue;
+    final activeCount = queue
+        .where((item) => item.status == 'downloading')
+        .length;
+    final pendingCount = queue.where((item) => item.status == 'pending').length;
+    final pausedCount = queue.where((item) => item.status == 'paused').length;
+    final doneCount = queue.where((item) => item.status == 'done').length;
+    final failedCount = queue.where((item) => item.status == 'failed').length;
+    final cancelledCount = queue
+        .where((item) => item.status == 'cancelled')
+        .length;
     final done = [
       for (final item in state.items)
         if (item.status == 'done') item,
@@ -258,48 +359,245 @@ class _DownloadsPageState extends ConsumerState<DownloadsPage> {
                     ],
                     const SizedBox(height: OmniSpace.lg),
                     _GlassCard(
+                      key: const ValueKey('download-queue-card'),
                       icon: Icons.cloud_download_rounded,
                       title: 'Очередь загрузок',
                       subtitle: 'Форматы: auto / original / opus / mp3 / flac. Загрузки сохраняются в папку downloads и индексируются в медиатеке.',
-                      child: state.items.isEmpty
-                          ? const _EmptyState(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            'Папка загрузок: ${controller.downloadDirectory}',
+                            key: const ValueKey('download-queue-folder'),
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                          ),
+                          if (state.lastQueueError != null) ...[
+                            const SizedBox(height: OmniSpace.sm),
+                            _Banner(
+                              text: state.lastQueueError!,
+                              color: scheme.error,
+                              icon: Icons.error_outline_rounded,
+                            ),
+                          ],
+                          const SizedBox(height: OmniSpace.md),
+                          Wrap(
+                            spacing: OmniSpace.xs,
+                            runSpacing: OmniSpace.xs,
+                            children: [
+                              KeyedSubtree(
+                                key: const ValueKey(
+                                  'download-queue-count-active',
+                                ),
+                                child: _HeroStatChip(
+                                  icon: Icons.autorenew_rounded,
+                                  label: 'Активные: $activeCount',
+                                ),
+                              ),
+                              KeyedSubtree(
+                                key: const ValueKey(
+                                  'download-queue-count-pending',
+                                ),
+                                child: _HeroStatChip(
+                                  icon: Icons.schedule_rounded,
+                                  label: 'Ожидают: $pendingCount',
+                                ),
+                              ),
+                              KeyedSubtree(
+                                key: const ValueKey(
+                                  'download-queue-count-paused',
+                                ),
+                                child: _HeroStatChip(
+                                  icon: Icons.pause_circle_outline_rounded,
+                                  label: 'На паузе: $pausedCount',
+                                ),
+                              ),
+                              KeyedSubtree(
+                                key: const ValueKey(
+                                  'download-queue-count-done',
+                                ),
+                                child: _HeroStatChip(
+                                  icon: Icons.task_alt_rounded,
+                                  label: 'Готово: $doneCount',
+                                ),
+                              ),
+                              KeyedSubtree(
+                                key: const ValueKey(
+                                  'download-queue-count-failed',
+                                ),
+                                child: _HeroStatChip(
+                                  icon: Icons.report_problem_rounded,
+                                  label: 'Ошибки: $failedCount',
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: OmniSpace.md),
+                          Wrap(
+                            spacing: OmniSpace.sm,
+                            runSpacing: OmniSpace.xs,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              _GroupLabel(
+                                icon: Icons.speed_rounded,
+                                label: 'Параллельно',
+                              ),
+                              for (final value in const [1, 2, 3])
+                                ChoiceChip(
+                                  key: ValueKey(
+                                    'download-queue-concurrency-$value',
+                                  ),
+                                  label: Text('$value'),
+                                  selected: state.concurrency == value,
+                                  onSelected: state.queueBusy
+                                      ? null
+                                      : (_) => controller.setConcurrency(value),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: OmniSpace.md),
+                          Wrap(
+                            spacing: OmniSpace.sm,
+                            runSpacing: OmniSpace.sm,
+                            children: [
+                              _GhostButton(
+                                key: ValueKey(
+                                  state.paused
+                                      ? 'download-queue-resume'
+                                      : 'download-queue-pause',
+                                ),
+                                onPressed: state.queueBusy
+                                    ? null
+                                    : () => state.paused
+                                          ? controller.resumeQueue()
+                                          : controller.pauseQueue(),
+                                icon: state.paused
+                                    ? Icons.play_arrow_rounded
+                                    : Icons.pause_rounded,
+                                label: state.paused ? 'Продолжить' : 'Пауза',
+                              ),
+                              _GhostButton(
+                                key: const ValueKey(
+                                  'download-queue-retry-failed',
+                                ),
+                                onPressed: failedCount == 0 || state.queueBusy
+                                    ? null
+                                    : () => controller.retryFailed(),
+                                icon: Icons.replay_rounded,
+                                label: 'Повторить ошибки',
+                              ),
+                              _GhostButton(
+                                key: const ValueKey(
+                                  'download-queue-clear-completed',
+                                ),
+                                onPressed:
+                                    doneCount + cancelledCount == 0 ||
+                                        state.queueBusy
+                                    ? null
+                                    : () => controller.clearCompleted(),
+                                icon: Icons.cleaning_services_rounded,
+                                label: 'Очистить завершённые',
+                              ),
+                              _GhostButton(
+                                key: const ValueKey(
+                                  'download-queue-cancel-all',
+                                ),
+                                onPressed:
+                                    activeCount + pendingCount + pausedCount ==
+                                        0
+                                    ? null
+                                    : () => controller.cancelAll(),
+                                icon: Icons.cancel_outlined,
+                                label: 'Отменить все',
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: OmniSpace.md),
+                          Wrap(
+                            spacing: OmniSpace.sm,
+                            runSpacing: OmniSpace.sm,
+                            children: [
+                              _PrimaryButton(
+                                key: const ValueKey(
+                                  'download-queue-enqueue-album',
+                                ),
+                                onPressed: state.queueBusy
+                                    ? null
+                                    : () => _openAlbumPicker(),
+                                icon: Icons.album_rounded,
+                                label: 'Скачать альбом',
+                              ),
+                              _GhostButton(
+                                key: const ValueKey(
+                                  'download-queue-enqueue-playlist',
+                                ),
+                                onPressed: state.queueBusy
+                                    ? null
+                                    : () => _openPlaylistPicker(),
+                                icon: Icons.queue_music_rounded,
+                                label: 'Скачать плейлист',
+                              ),
+                              _GhostButton(
+                                key: const ValueKey(
+                                  'download-queue-enqueue-favorites',
+                                ),
+                                onPressed: state.queueBusy
+                                    ? null
+                                    : () => _enqueueFavorites(),
+                                icon: Icons.favorite_rounded,
+                                label: 'Скачать избранное',
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: OmniSpace.lg),
+                          if (queue.isEmpty)
+                            const _EmptyState(
                               icon: Icons.cloud_download_outlined,
-                              title: 'Загрузок пока нет',
-                              message: 'Загрузок пока нет. Нажмите иконку загрузки у результата поиска.',
+                              title: 'Очередь пуста',
+                              message: 'Добавьте треки из поиска или через кнопки «Скачать альбом», «Скачать плейлист», «Скачать избранное».',
                             )
-                          : Column(
+                          else
+                            Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                if (active.isNotEmpty) ...[
-                                  _GroupLabel(
-                                    icon: Icons.autorenew_rounded,
-                                    label: 'Активные · ${active.length}',
+                                for (final item in queue)
+                                  _QueueItemRow(
+                                    item: item,
+                                    onPause:
+                                        (item.status == 'pending' ||
+                                                item.status == 'downloading') &&
+                                            !state.queueBusy
+                                        ? () => controller.pauseItem(item.id)
+                                        : null,
+                                    onResume:
+                                        item.status == 'paused' &&
+                                            !state.queueBusy
+                                        ? () => controller.resumeItem(item.id)
+                                        : null,
+                                    onCancel:
+                                        (item.status == 'pending' ||
+                                                item.status == 'downloading' ||
+                                                item.status == 'paused') &&
+                                            !state.queueBusy
+                                        ? () => controller.cancelItem(item.id)
+                                        : null,
+                                    onRetry:
+                                        (item.status == 'failed' ||
+                                                item.status == 'cancelled') &&
+                                            !state.queueBusy
+                                        ? () => controller.retryItem(item.id)
+                                        : null,
+                                    onDelete: !state.queueBusy
+                                        ? () =>
+                                              controller.removeDownload(item.id)
+                                        : null,
                                   ),
-                                  const SizedBox(height: OmniSpace.sm),
-                                  for (final item in active)
-                                    _DownloadRow(
-                                      item: item,
-                                      onDelete: () =>
-                                          controller.removeDownload(item.id),
-                                    ),
-                                ],
-                                if (active.isNotEmpty && done.isNotEmpty)
-                                  const SizedBox(height: OmniSpace.sm),
-                                if (done.isNotEmpty) ...[
-                                  _GroupLabel(
-                                    icon: Icons.task_alt_rounded,
-                                    label: 'Готовые · ${done.length}',
-                                  ),
-                                  const SizedBox(height: OmniSpace.sm),
-                                  for (final item in done)
-                                    _DownloadRow(
-                                      item: item,
-                                      onDelete: () =>
-                                          controller.removeDownload(item.id),
-                                    ),
-                                ],
                               ],
                             ),
+                        ],
+                      ),
                     ),
                     const SizedBox(height: OmniSpace.lg),
                     _GlassCard(
@@ -892,6 +1190,7 @@ class _HeroStatChip extends StatelessWidget {
 
 class _GlassCard extends StatelessWidget {
   const _GlassCard({
+    super.key,
     required this.icon,
     required this.title,
     this.subtitle,
@@ -1131,11 +1430,22 @@ class _GroupLabel extends StatelessWidget {
   }
 }
 
-class _DownloadRow extends StatelessWidget {
-  const _DownloadRow({required this.item, required this.onDelete});
+class _QueueItemRow extends StatelessWidget {
+  const _QueueItemRow({
+    required this.item,
+    required this.onPause,
+    required this.onResume,
+    required this.onCancel,
+    required this.onRetry,
+    required this.onDelete,
+  });
 
   final DbDownload item;
-  final VoidCallback onDelete;
+  final VoidCallback? onPause;
+  final VoidCallback? onResume;
+  final VoidCallback? onCancel;
+  final VoidCallback? onRetry;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -1143,24 +1453,36 @@ class _DownloadRow extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final artists = _artistsOf(item);
     final seed = _artworkSeed('${item.title}|${item.sourceId ?? ''}');
-    final done = item.status == 'done';
-    final failed = item.status == 'failed';
-    final statusColor = done
-        ? _successColor(context)
-        : failed
-        ? scheme.error
-        : scheme.primary;
-    final statusLabel = done
-        ? 'Готово'
-        : failed
-        ? 'Ошибка'
-        : item.status == 'pending'
-        ? 'В очереди'
-        : item.status;
-    final ratio = item.totalBytes > 0
+    final status = item.status;
+    final statusColor = switch (status) {
+      'done' => _successColor(context),
+      'failed' => scheme.error,
+      'paused' => _warningColor(context),
+      'cancelled' => scheme.onSurfaceVariant,
+      _ => scheme.primary,
+    };
+    final statusLabel = switch (status) {
+      'done' => 'Готово',
+      'failed' => 'Ошибка',
+      'pending' => 'Ожидает',
+      'downloading' => 'Загрузка',
+      'paused' => 'Пауза',
+      'cancelled' => 'Отменено',
+      _ => status,
+    };
+    final hasTotal = item.totalBytes > 0;
+    final ratio = hasTotal
         ? (item.progressBytes / item.totalBytes).clamp(0.0, 1.0)
         : 0.0;
+    final showProgress =
+        status == 'pending' || status == 'downloading' || status == 'paused';
+    final canCancel =
+        status == 'pending' || status == 'downloading' || status == 'paused';
+    final canRetry = status == 'failed' || status == 'cancelled';
+    final canDelete =
+        status == 'done' || status == 'failed' || status == 'cancelled';
     return Container(
+      key: ValueKey('download-queue-item-${item.id}'),
       margin: const EdgeInsets.only(bottom: OmniSpace.sm),
       padding: const EdgeInsets.all(OmniSpace.md),
       decoration: BoxDecoration(
@@ -1211,24 +1533,36 @@ class _DownloadRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  '${artists.isEmpty ? 'Неизвестный исполнитель' : artists.join(', ')} · ${item.format} · ${item.quality}'
-                  '${item.error == null ? '' : ' · ${item.error}'}',
+                  '${artists.isEmpty ? 'Неизвестный исполнитель' : artists.join(', ')} · ${item.format} · ${item.quality}',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     fontSize: 11.5,
                     height: 1.35,
-                    color: item.error == null
-                        ? scheme.onSurfaceVariant
-                        : scheme.error,
+                    color: scheme.onSurfaceVariant,
                   ),
                 ),
-                if (!done) ...[
+                if (item.error != null && item.error!.trim().isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    item.error!,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      height: 1.35,
+                      color: scheme.error,
+                    ),
+                  ),
+                ],
+                if (showProgress) ...[
                   const SizedBox(height: OmniSpace.sm),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(OmniRadii.pill),
                     child: LinearProgressIndicator(
-                      value: ratio,
+                      value: hasTotal
+                          ? ratio
+                          : (status == 'downloading' ? null : 0.0),
                       minHeight: 6,
                       backgroundColor: isDark
                           ? Colors.white.withValues(alpha: 0.08)
@@ -1236,7 +1570,7 @@ class _DownloadRow extends StatelessWidget {
                       color: statusColor,
                     ),
                   ),
-                  if (item.totalBytes > 0) ...[
+                  if (hasTotal) ...[
                     const SizedBox(height: 4),
                     Text(
                       '${formatBytes(BigInt.from(item.progressBytes))} / ${formatBytes(BigInt.from(item.totalBytes))}',
@@ -1251,34 +1585,187 @@ class _DownloadRow extends StatelessWidget {
             ),
           ),
           const SizedBox(width: OmniSpace.sm),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-            decoration: BoxDecoration(
-              color: statusColor.withValues(alpha: 0.16),
-              borderRadius: OmniRadii.pillAll,
-            ),
-            child: Text(
-              statusLabel,
-              style: TextStyle(
-                fontSize: 11,
-                fontWeight: FontWeight.w700,
-                color: statusColor,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.16),
+                  borderRadius: OmniRadii.pillAll,
+                ),
+                child: Text(
+                  statusLabel,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: statusColor,
+                  ),
+                ),
               ),
-            ),
-          ),
-          IconButton(
-            key: ValueKey('downloads-delete-${item.id}'),
-            tooltip: 'Удалить запись',
-            visualDensity: VisualDensity.compact,
-            onPressed: onDelete,
-            icon: Icon(
-              Icons.delete_outline_rounded,
-              size: 20,
-              color: scheme.onSurfaceVariant,
-            ),
+              const SizedBox(height: 4),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (status == 'pending' || status == 'downloading')
+                    IconButton(
+                      key: ValueKey('download-queue-pause-${item.id}'),
+                      tooltip: status == 'downloading'
+                          ? 'Пауза после завершения текущего трека'
+                          : 'Пауза',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: onPause,
+                      icon: Icon(
+                        Icons.pause_rounded,
+                        size: 20,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  if (status == 'paused')
+                    IconButton(
+                      key: ValueKey('download-queue-resume-${item.id}'),
+                      tooltip: 'Продолжить',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: onResume,
+                      icon: Icon(
+                        Icons.play_arrow_rounded,
+                        size: 20,
+                        color: scheme.primary,
+                      ),
+                    ),
+                  if (canCancel)
+                    IconButton(
+                      key: ValueKey('download-queue-cancel-${item.id}'),
+                      tooltip: status == 'downloading'
+                          ? 'Отменить (результат будет проигнорирован)'
+                          : 'Отменить',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: onCancel,
+                      icon: Icon(
+                        Icons.close_rounded,
+                        size: 20,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  if (canRetry)
+                    IconButton(
+                      key: ValueKey('download-queue-retry-${item.id}'),
+                      tooltip: 'Повторить',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: onRetry,
+                      icon: Icon(
+                        Icons.replay_rounded,
+                        size: 20,
+                        color: scheme.primary,
+                      ),
+                    ),
+                  if (canDelete)
+                    IconButton(
+                      key: ValueKey('downloads-delete-${item.id}'),
+                      tooltip: 'Удалить запись',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: onDelete,
+                      icon: Icon(
+                        Icons.delete_outline_rounded,
+                        size: 20,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                ],
+              ),
+            ],
           ),
         ],
       ),
+    );
+  }
+}
+
+class _PickerOption {
+  const _PickerOption(this.value, this.label);
+
+  final String value;
+  final String label;
+}
+
+class _QueuePickerDialog extends StatefulWidget {
+  const _QueuePickerDialog({
+    required this.title,
+    required this.options,
+    required this.emptyLabel,
+  });
+
+  final String title;
+  final List<_PickerOption> options;
+  final String emptyLabel;
+
+  @override
+  State<_QueuePickerDialog> createState() => _QueuePickerDialogState();
+}
+
+class _QueuePickerDialogState extends State<_QueuePickerDialog> {
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final query = _query.trim().toLowerCase();
+    final filtered = [
+      for (final option in widget.options)
+        if (query.isEmpty || option.label.toLowerCase().contains(query)) option,
+    ];
+    return AlertDialog(
+      title: Text(widget.title),
+      content: SizedBox(
+        width: 360,
+        height: 360,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            TextField(
+              key: const ValueKey('download-queue-picker-search'),
+              onChanged: (value) => setState(() => _query = value),
+              decoration: const InputDecoration(
+                isDense: true,
+                prefixIcon: Icon(Icons.search_rounded),
+                hintText: 'Поиск',
+              ),
+            ),
+            const SizedBox(height: OmniSpace.sm),
+            Expanded(
+              child: filtered.isEmpty
+                  ? Center(
+                      child: Text(
+                        widget.emptyLabel,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      itemCount: filtered.length,
+                      itemBuilder: (context, index) {
+                        final option = filtered[index];
+                        return ListTile(
+                          dense: true,
+                          title: Text(
+                            option.label,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                          onTap: () => Navigator.of(context).pop(option.value),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Отмена'),
+        ),
+      ],
     );
   }
 }

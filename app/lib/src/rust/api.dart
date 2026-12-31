@@ -7,9 +7,9 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `base_for`, `build_cascade_scoped`, `crash_log_dir`, `current_config`, `endpoint_base`, `endpoints_lock`, `endpoints`, `ensure_vpn_engine`, `extra_str`, `lan_client_for`, `lan_server_slot`, `lastfm_base_url`, `lastfm_client`, `listenbrainz_base_url`, `looks_like_playable_prefix`, `network_client`, `recording_engines`, `router`, `sanitize_diagnostics_text`, `sync_tls_config`, `timed_probe`, `vpn_settings`, `vpn_slot`, `ytm_base_url`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AutoEqPreset`, `DownloadStatus`, `EqPreset`, `HttpStreamValidator`, `IcyStreamMetadata`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `validate`
+// These functions are ignored because they are not marked as `pub`: `base_for`, `build_cascade_scoped`, `cast_http_client`, `cast_media_slot`, `clear`, `crash_log_dir`, `current_config`, `discord_slot`, `endpoint_base`, `endpoints_lock`, `endpoints`, `ensure_vpn_engine`, `extra_str`, `file_modified_ms`, `get`, `insert`, `lan_client_for`, `lan_server_slot`, `lastfm_base_url`, `lastfm_client`, `listenbrainz_base_url`, `looks_like_playable_prefix`, `mpd_slot`, `network_client`, `new`, `new`, `plugin_manager`, `plugin_slot`, `push`, `recording_engines`, `router`, `sanitize_diagnostics_text`, `snapshot`, `spectrum_cache`, `sync_tls_config`, `timed_probe`, `track_index_by_id`, `vpn_settings`, `vpn_slot`, `with_state`, `ytm_base_url`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AutoEqPreset`, `CoreMpdBackend`, `DownloadStatus`, `EqPreset`, `HttpStreamValidator`, `IcyStreamMetadata`, `MpdRuntime`, `SpectrumPcmCache`, `SpectrumPcmEntry`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `add`, `clear`, `move_pos`, `next`, `pause`, `play_id`, `play_index`, `previous`, `remove_id`, `remove`, `scan`, `seek_id`, `seek`, `set_flags`, `set_volume`, `shuffle`, `state`, `stop`, `swap`, `validate`
 
 /// Returns the Rust core version string shown on the diagnostics screen.
 String coreVersion() => RustLib.instance.api.crateApiCoreVersion();
@@ -413,6 +413,22 @@ Future<VpnStatus> vpnStart({
 /// Stops the in-app proxy and wipes its temporary config.
 Future<VpnStatus> vpnStop() => RustLib.instance.api.crateApiVpnStop();
 
+/// Read-only Clash API diagnostics (sing-box loopback controller): version, traffic totals,
+/// active connections and proxy groups. Fails clearly when the proxy is not running.
+Future<String> vpnClashSnapshot() =>
+    RustLib.instance.api.crateApiVpnClashSnapshot();
+
+/// Read-only Clash API delay test for a proxy group (`GET /proxies/<name>/delay`).
+Future<String> vpnClashProxyDelay({
+  required String proxyName,
+  required String testUrl,
+  required BigInt timeoutMs,
+}) => RustLib.instance.api.crateApiVpnClashProxyDelay(
+  proxyName: proxyName,
+  testUrl: testUrl,
+  timeoutMs: timeoutMs,
+);
+
 /// Current proxy status. Safe to call before initialization.
 VpnStatus vpnStatus() => RustLib.instance.api.crateApiVpnStatus();
 
@@ -573,6 +589,55 @@ Future<List<CanonicalTrack>> lyricsSearch({
 
 List<LyricsLine> lyricsParseLrc({required String text}) =>
     RustLib.instance.api.crateApiLyricsParseLrc(text: text);
+
+/// Parses TTML / YRC / LRC / plain lyrics into rich word-level lines (JSON).
+String lyricsParseRich({required String text}) =>
+    RustLib.instance.api.crateApiLyricsParseRich(text: text);
+
+/// Looks for a word-level lyrics sidecar next to a local audio file (`.ttml`, `.yrc` then
+/// `.lrc`) and returns rich lines JSON, or `None` when no sidecar exists.
+String? lyricsLoadSidecar({required String audioPath}) =>
+    RustLib.instance.api.crateApiLyricsLoadSidecar(audioPath: audioPath);
+
+/// Shifts rich line/word timestamps by `offset_ms` (positive delays, negative advances).
+String lyricsApplyOffset({
+  required String richJson,
+  required PlatformInt64 offsetMs,
+}) => RustLib.instance.api.crateApiLyricsApplyOffset(
+  richJson: richJson,
+  offsetMs: offsetMs,
+);
+
+/// Returns the active line index for `position_ms` in rich lyrics JSON, or `-1` when none.
+int lyricsActiveLine({required String richJson, required BigInt positionMs}) =>
+    RustLib.instance.api.crateApiLyricsActiveLine(
+      richJson: richJson,
+      positionMs: positionMs,
+    );
+
+/// Romanizes Cyrillic, Japanese kana and Chinese text for the romanized lyrics view.
+String lyricsRomanize({required String text}) =>
+    RustLib.instance.api.crateApiLyricsRomanize(text: text);
+
+/// Opt-in AI translation of lyrics lines through an OpenAI-compatible chat completions endpoint
+/// (cloud or local model). Keeps line breaks one-to-one so synced lines stay aligned.
+Future<String> lyricsTranslateAi({
+  required String text,
+  required String targetLang,
+  required String endpointUrl,
+  required String apiKey,
+  required String model,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiLyricsTranslateAi(
+  text: text,
+  targetLang: targetLang,
+  endpointUrl: endpointUrl,
+  apiKey: apiKey,
+  model: model,
+  mode: mode,
+  socksPort: socksPort,
+);
 
 WavePlan waveGenerate({
   required WaveConfig config,
@@ -1336,7 +1401,11 @@ String? ffmpegPath() => RustLib.instance.api.crateApiFfmpegPath();
 Future<TrackFeatures> analyzeTrackFile({required String path}) =>
     RustLib.instance.api.crateApiAnalyzeTrackFile(path: path);
 
-/// Decodes audio (cached per path) and returns a normalized log-band spectrum at `position_ms`.
+/// Clears the visualizer PCM cache (called on memory pressure from the UI layer).
+void spectrumClearCache() => RustLib.instance.api.crateApiSpectrumClearCache();
+
+/// Decodes audio (cached in a 3-track LRU per path) and returns a normalized log-band spectrum at
+/// `position_ms`. Decoding happens outside the cache lock; samples are capped to 180 seconds.
 Future<Float32List> spectrumFrame({
   required String path,
   required BigInt positionMs,
@@ -1407,6 +1476,163 @@ Future<String> acoustidLookupJson({
   mode: mode,
   socksPort: socksPort,
 );
+
+/// Configures the plugin manager rooted at `data_dir` with trusted ed25519 publisher keys
+/// (`[{"id":"publisher","public_key_hex":"..."}]`) and host networking for `omni.fetch`.
+void pluginsConfigure({
+  required String dataDir,
+  required String trustedKeysJson,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiPluginsConfigure(
+  dataDir: dataDir,
+  trustedKeysJson: trustedKeysJson,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Lists installed plugins (JSON array of `InstalledPlugin`).
+String pluginsList() => RustLib.instance.api.crateApiPluginsList();
+
+/// Installs a signed plugin directory (manifest signature is verified against trusted keys).
+String pluginsInstallDir({required String path}) =>
+    RustLib.instance.api.crateApiPluginsInstallDir(path: path);
+
+/// Installs or updates a plugin from a signed repository index (SHA-256 + ed25519 verified).
+Future<String> pluginsInstallRepository({
+  required String indexUrl,
+  required String pluginId,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiPluginsInstallRepository(
+  indexUrl: indexUrl,
+  pluginId: pluginId,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Enables or disables an installed plugin and returns the updated `InstalledPlugin` JSON.
+String pluginsSetEnabled({required String id, required bool enabled}) =>
+    RustLib.instance.api.crateApiPluginsSetEnabled(id: id, enabled: enabled);
+
+/// Removes an installed plugin.
+void pluginsRemove({required String id}) =>
+    RustLib.instance.api.crateApiPluginsRemove(id: id);
+
+/// Executes a plugin operation (`source.search`, `source.resolve`, `lyrics.fetch`,
+/// `chart.fetch`, `import.parse`) in the sandboxed runtime and returns validated JSON.
+Future<String> pluginsCall({
+  required String id,
+  required String operation,
+  required String argsJson,
+}) => RustLib.instance.api.crateApiPluginsCall(
+  id: id,
+  operation: operation,
+  argsJson: argsJson,
+);
+
+/// Discovers DLNA MediaRenderer / DIAL devices on the local network via SSDP (JSON array).
+Future<String> castDiscover({required BigInt timeoutMs}) =>
+    RustLib.instance.api.crateApiCastDiscover(timeoutMs: timeoutMs);
+
+/// Fetches and parses a UPnP device description XML (`friendlyName`, services, control URLs).
+Future<String> castDeviceInfo({required String locationUrl}) =>
+    RustLib.instance.api.crateApiCastDeviceInfo(locationUrl: locationUrl);
+
+/// Starts the local LAN media server used to feed audio to DLNA renderers. Returns JSON
+/// `{port, token, base_url}`.
+Future<String> castMediaServerStart({required int port}) =>
+    RustLib.instance.api.crateApiCastMediaServerStart(port: port);
+
+/// Registers a local file on the cast media server and returns its LAN URL.
+Future<String> castMediaServerAddFile({
+  required String name,
+  required String path,
+}) =>
+    RustLib.instance.api.crateApiCastMediaServerAddFile(name: name, path: path);
+
+/// Registers a remote http(s) stream URL on the cast media server (proxied with Range) and
+/// returns its LAN URL.
+Future<String> castMediaServerAddProxy({
+  required String name,
+  required String url,
+}) =>
+    RustLib.instance.api.crateApiCastMediaServerAddProxy(name: name, url: url);
+
+Future<bool> castMediaServerStop() =>
+    RustLib.instance.api.crateApiCastMediaServerStop();
+
+/// Calls a DLNA AVTransport action on a renderer described by `location_url`.
+/// `action`: `transport_info`, `play`, `pause`, `stop`, `seek` (`seconds`), `volume` (`set`),
+/// `set_uri` (`uri`, optional `metadata`). Returns JSON result (`ok` or `TransportInfo`).
+Future<String> castControl({
+  required String locationUrl,
+  required String action,
+  required String argsJson,
+}) => RustLib.instance.api.crateApiCastControl(
+  locationUrl: locationUrl,
+  action: action,
+  argsJson: argsJson,
+);
+
+/// True when a local Discord IPC endpoint is currently reachable.
+bool discordAvailable() => RustLib.instance.api.crateApiDiscordAvailable();
+
+/// Opt-in enable/disable for Discord Rich Presence. Creates the IPC client for `client_id`
+/// (Application ID) and connects/disconnects the background worker.
+Future<void> discordConfigure({
+  required String clientId,
+  required bool enabled,
+}) => RustLib.instance.api.crateApiDiscordConfigure(
+  clientId: clientId,
+  enabled: enabled,
+);
+
+/// Updates the Rich Presence from current playback metadata (title/artist/album/position) and
+/// `art_url` (https only). No-op when Discord RPC is not configured.
+Future<void> discordUpdatePlayback({
+  required String title,
+  required String artist,
+  required String album,
+  required BigInt positionMs,
+  required BigInt durationMs,
+  String? artUrl,
+  required bool paused,
+}) => RustLib.instance.api.crateApiDiscordUpdatePlayback(
+  title: title,
+  artist: artist,
+  album: album,
+  positionMs: positionMs,
+  durationMs: durationMs,
+  artUrl: artUrl,
+  paused: paused,
+);
+
+/// Clears the activity while keeping the connection state (e.g. when playback stops).
+Future<void> discordClearActivity() =>
+    RustLib.instance.api.crateApiDiscordClearActivity();
+
+/// Disables Discord RPC and shuts the background worker down.
+Future<void> discordShutdown() =>
+    RustLib.instance.api.crateApiDiscordShutdown();
+
+/// Starts the MPD server on loopback (`127.0.0.1:<port>`, port 0 = random). Returns JSON
+/// `{port}` with the bound port.
+Future<String> mpdStart({required int port}) =>
+    RustLib.instance.api.crateApiMpdStart(port: port);
+
+/// Stops the MPD server (if running) and returns true when a server was stopped.
+bool mpdStop() => RustLib.instance.api.crateApiMpdStop();
+
+/// Returns JSON `{running, port}` for the MPD diagnostics/settings UI.
+String mpdStatusJson() => RustLib.instance.api.crateApiMpdStatusJson();
+
+/// Updates the state exposed to MPD clients (`MpdState` JSON). Errors on invalid JSON.
+Future<void> mpdUpdateState({required String stateJson}) =>
+    RustLib.instance.api.crateApiMpdUpdateState(stateJson: stateJson);
+
+/// Drains commands issued by MPD clients (JSON array) for the Flutter player controller.
+String mpdPollCommands() => RustLib.instance.api.crateApiMpdPollCommands();
 
 class ArtistRelease {
   final String artist;
@@ -2018,6 +2244,8 @@ class DspConfig {
   final String? outputDeviceId;
   final bool bitPerfect;
   final bool usbDacDirect;
+  final double? spatialWidth;
+  final double? reverbMix;
 
   const DspConfig({
     required this.replayGainEnabled,
@@ -2043,6 +2271,8 @@ class DspConfig {
     this.outputDeviceId,
     required this.bitPerfect,
     required this.usbDacDirect,
+    this.spatialWidth,
+    this.reverbMix,
   });
 
   @override
@@ -2069,7 +2299,9 @@ class DspConfig {
       abLoop.hashCode ^
       outputDeviceId.hashCode ^
       bitPerfect.hashCode ^
-      usbDacDirect.hashCode;
+      usbDacDirect.hashCode ^
+      spatialWidth.hashCode ^
+      reverbMix.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -2098,7 +2330,9 @@ class DspConfig {
           abLoop == other.abLoop &&
           outputDeviceId == other.outputDeviceId &&
           bitPerfect == other.bitPerfect &&
-          usbDacDirect == other.usbDacDirect;
+          usbDacDirect == other.usbDacDirect &&
+          spatialWidth == other.spatialWidth &&
+          reverbMix == other.reverbMix;
 }
 
 class DuplicateGroup {

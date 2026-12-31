@@ -7,6 +7,15 @@ import 'database/app_database_repo.dart';
 import 'providers.dart';
 import 'public_keys.dart';
 
+/// Step of the manual lyrics offset control (half a second).
+const int kLyricsOffsetStepMs = 500;
+
+/// Lower bound of the persisted lyrics offset (advance by 30 s).
+const int kLyricsOffsetMinMs = -30000;
+
+/// Upper bound of the persisted lyrics offset (delay by 30 s).
+const int kLyricsOffsetMaxMs = 30000;
+
 /// User-facing runtime switches introduced by Sprint 5/6 (persisted in the `settings` table).
 class AppSettingsState {
   const AppSettingsState({
@@ -37,6 +46,15 @@ class AppSettingsState {
     this.waveHistoryHours = 72,
     this.incognito = false,
     this.smartAutoplay = true,
+    this.canvasArt = false,
+    this.compactDesktop = false,
+    this.onboardingDone = false,
+    this.customThemePreset = '',
+    this.lyricsOffsetMs = 0,
+    this.lyricsRomanized = false,
+    this.closeToTray = false,
+    this.globalMediaKeys = false,
+    this.hudClickThrough = false,
   });
 
   final bool ecoMode;
@@ -91,6 +109,33 @@ class AppSettingsState {
   /// Smart Autoplay: continue a finished non-radio queue with a generated wave.
   final bool smartAutoplay;
 
+  /// Generative animated «Canvas-арт» backdrop driven by the artwork palette.
+  final bool canvasArt;
+
+  /// Dense desktop layout: narrower sidebar, tighter top bar and rows.
+  final bool compactDesktop;
+
+  /// First-launch onboarding tour has been seen (or skipped).
+  final bool onboardingDone;
+
+  /// Imported custom theme preset JSON (`ThemePreset`); empty means the built-in theme.
+  final String customThemePreset;
+
+  /// Global lyrics timing offset in milliseconds: positive values delay the lyrics.
+  final int lyricsOffsetMs;
+
+  /// Show the romanized (transliterated) line under the original lyrics line.
+  final bool lyricsRomanized;
+
+  /// Windows desktop: closing the main window hides it into the system tray.
+  final bool closeToTray;
+
+  /// Windows desktop: register global media-key hotkeys while in the background.
+  final bool globalMediaKeys;
+
+  /// Windows desktop: Mini-HUD lets mouse clicks pass through to windows below.
+  final bool hudClickThrough;
+
   bool get lowPower => ecoMode || travelMode;
 
   AppSettingsState copyWith({
@@ -121,6 +166,15 @@ class AppSettingsState {
     int? waveHistoryHours,
     bool? incognito,
     bool? smartAutoplay,
+    bool? canvasArt,
+    bool? compactDesktop,
+    bool? onboardingDone,
+    String? customThemePreset,
+    int? lyricsOffsetMs,
+    bool? lyricsRomanized,
+    bool? closeToTray,
+    bool? globalMediaKeys,
+    bool? hudClickThrough,
   }) => AppSettingsState(
     ecoMode: ecoMode ?? this.ecoMode,
     travelMode: travelMode ?? this.travelMode,
@@ -149,6 +203,15 @@ class AppSettingsState {
     waveHistoryHours: waveHistoryHours ?? this.waveHistoryHours,
     incognito: incognito ?? this.incognito,
     smartAutoplay: smartAutoplay ?? this.smartAutoplay,
+    canvasArt: canvasArt ?? this.canvasArt,
+    compactDesktop: compactDesktop ?? this.compactDesktop,
+    onboardingDone: onboardingDone ?? this.onboardingDone,
+    customThemePreset: customThemePreset ?? this.customThemePreset,
+    lyricsOffsetMs: lyricsOffsetMs ?? this.lyricsOffsetMs,
+    lyricsRomanized: lyricsRomanized ?? this.lyricsRomanized,
+    closeToTray: closeToTray ?? this.closeToTray,
+    globalMediaKeys: globalMediaKeys ?? this.globalMediaKeys,
+    hudClickThrough: hudClickThrough ?? this.hudClickThrough,
   );
 
   Map<String, dynamic> toJson() => {
@@ -179,6 +242,15 @@ class AppSettingsState {
     'waveHistoryHours': waveHistoryHours,
     'incognito': incognito,
     'smartAutoplay': smartAutoplay,
+    'canvasArt': canvasArt,
+    'compactDesktop': compactDesktop,
+    'onboardingDone': onboardingDone,
+    'customThemePreset': customThemePreset,
+    'lyricsOffsetMs': lyricsOffsetMs,
+    'lyricsRomanized': lyricsRomanized,
+    'closeToTray': closeToTray,
+    'globalMediaKeys': globalMediaKeys,
+    'hudClickThrough': hudClickThrough,
   };
 
   static AppSettingsState fromJson(Map<String, dynamic> json) =>
@@ -217,6 +289,18 @@ class AppSettingsState {
             .clamp(12, 168),
         incognito: json['incognito'] == true,
         smartAutoplay: json['smartAutoplay'] != false,
+        canvasArt: json['canvasArt'] == true,
+        compactDesktop: json['compactDesktop'] == true,
+        onboardingDone: json['onboardingDone'] == true,
+        customThemePreset: (json['customThemePreset'] as String?) ?? '',
+        lyricsOffsetMs: ((json['lyricsOffsetMs'] as num?)?.toInt() ?? 0).clamp(
+          kLyricsOffsetMinMs,
+          kLyricsOffsetMaxMs,
+        ),
+        lyricsRomanized: json['lyricsRomanized'] == true,
+        closeToTray: json['closeToTray'] == true,
+        globalMediaKeys: json['globalMediaKeys'] == true,
+        hudClickThrough: json['hudClickThrough'] == true,
       );
 }
 
@@ -353,6 +437,45 @@ class AppSettingsController extends Notifier<AppSettingsState> {
 
   Future<void> setSmartAutoplay(bool enabled) =>
       update(state.copyWith(smartAutoplay: enabled));
+
+  Future<void> setCanvasArt(bool enabled) =>
+      update(state.copyWith(canvasArt: enabled));
+
+  Future<void> setCompactDesktop(bool enabled) =>
+      update(state.copyWith(compactDesktop: enabled));
+
+  Future<void> setOnboardingDone(bool done) =>
+      update(state.copyWith(onboardingDone: done));
+
+  /// Stores the already validated custom theme preset JSON (`''` resets to the built-in theme).
+  Future<void> setCustomThemePreset(String presetJson) =>
+      update(state.copyWith(customThemePreset: presetJson.trim()));
+
+  Future<void> clearCustomThemePreset() =>
+      update(state.copyWith(customThemePreset: ''));
+
+  /// Persists the global lyrics timing offset in milliseconds (positive delays the lyrics).
+  Future<void> setLyricsOffsetMs(int offsetMs) => update(
+    state.copyWith(
+      lyricsOffsetMs: offsetMs.clamp(kLyricsOffsetMinMs, kLyricsOffsetMaxMs),
+    ),
+  );
+
+  /// Persists whether the romanized lyrics line is shown under the original line.
+  Future<void> setLyricsRomanized(bool enabled) =>
+      update(state.copyWith(lyricsRomanized: enabled));
+
+  /// Persists whether closing the Windows main window hides it into the tray.
+  Future<void> setCloseToTray(bool enabled) =>
+      update(state.copyWith(closeToTray: enabled));
+
+  /// Persists whether global media-key hotkeys are registered on Windows.
+  Future<void> setGlobalMediaKeys(bool enabled) =>
+      update(state.copyWith(globalMediaKeys: enabled));
+
+  /// Persists whether the Windows Mini-HUD ignores mouse clicks.
+  Future<void> setHudClickThrough(bool enabled) =>
+      update(state.copyWith(hudClickThrough: enabled));
 }
 
 final appSettingsProvider =

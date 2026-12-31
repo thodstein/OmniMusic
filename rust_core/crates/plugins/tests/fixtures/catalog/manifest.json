@@ -1,0 +1,11 @@
+{
+  "id": "fixture-catalog",
+  "name": "Fixture Catalog",
+  "version": "1.0.0",
+  "api_version": 1,
+  "entry": "catalog.js",
+  "capabilities": ["source.search", "source.resolve", "lyrics.fetch", "chart.fetch", "import.parse"],
+  "description": "Test fixture plugin covering every plugin operation",
+  "homepage": "https://example.org/fixture-catalog",
+  "allowed_hosts": ["127.0.0.1", "api.example.com"]
+}

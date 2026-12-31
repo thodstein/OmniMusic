@@ -1,6 +1,7 @@
 package dev.thodstein.omnimusic.native
 
 import android.app.PendingIntent
+import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
@@ -39,14 +40,20 @@ import dev.thodstein.omnimusic.nativeclient.R
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -80,6 +87,7 @@ class PlaybackService : MediaLibraryService() {
 
     private var equalizer: Equalizer? = null
     private var loudnessEnhancer: LoudnessEnhancer? = null
+    private var fadeJob: Job? = null
 
     private val searchCache = ConcurrentHashMap<String, List<MediaItem>>()
 
@@ -92,6 +100,7 @@ class PlaybackService : MediaLibraryService() {
         LibraryStore.init(this)
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
         instance = this
+        publishPlayingState(false)
         scrobbleTracker = NativeScrobbleTracker(this, core, scope)
 
         // Register libsingbox.so with the Rust VPN engine off the main thread.
@@ -157,7 +166,11 @@ class PlaybackService : MediaLibraryService() {
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     scrobbleTracker.onIsPlayingChanged(isPlaying)
-                    if (!isPlaying) persistCurrentState()
+                    publishPlayingState(isPlaying)
+                    if (!isPlaying) {
+                        cancelFadeIn(restoreVolume = true)
+                        persistCurrentState()
+                    }
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
@@ -184,6 +197,9 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         scope.cancel()
+        fadeJob?.cancel()
+        fadeJob = null
+        publishPlayingState(false)
         if (::player.isInitialized) {
             persistCurrentState()
         }
@@ -196,6 +212,294 @@ class PlaybackService : MediaLibraryService() {
             player.release()
         }
         super.onDestroy()
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // External control: alarms (AlarmReceiver) and Quick Settings tile
+    // ---------------------------------------------------------------------------------------------
+
+    override fun onStartCommand(
+        intent: Intent?,
+        flags: Int,
+        startId: Int,
+    ): Int {
+        val result = super.onStartCommand(intent, flags, startId)
+        when (intent?.action) {
+            ACTION_PLAY_ALARM -> {
+                // While audio is already playing Media3 owns the foreground notification; only
+                // promote when the service is not playing so startForegroundService() callers
+                // (AlarmReceiver) never hit the five-second foreground deadline.
+                val promoted = !isPlaying
+                if (promoted) promoteAlarmForeground(intent)
+                handleAlarmIntent(intent, promoted)
+            }
+            ACTION_TOGGLE_PLAYBACK -> handleTogglePlaybackIntent()
+            else -> Unit
+        }
+        return result
+    }
+
+    private fun promoteAlarmForeground(intent: Intent) {
+        val alarmId = intent.getStringExtra(AlarmScheduler.EXTRA_ALARM_ID).orEmpty()
+        val label =
+            intent.getStringExtra(AlarmScheduler.EXTRA_ALARM_LABEL)?.trim()?.takeIf { it.isNotEmpty() }
+                ?: getString(R.string.alarm_default_label)
+        NativeNotifications.startAlarmForeground(
+            this,
+            alarmId,
+            label,
+            intent.getStringExtra(AlarmScheduler.EXTRA_SOURCE_TYPE).orEmpty(),
+            intent.getStringExtra(AlarmScheduler.EXTRA_SOURCE_REF),
+            intent.getIntExtra(AlarmScheduler.EXTRA_FADE_SECONDS, 0).coerceIn(0, MAX_FADE_SECONDS),
+        )
+    }
+
+    private fun handleAlarmIntent(
+        intent: Intent,
+        promoted: Boolean,
+    ) {
+        val sourceType =
+            intent.getStringExtra(AlarmScheduler.EXTRA_SOURCE_TYPE)?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "wave"
+        val sourceRef = intent.getStringExtra(AlarmScheduler.EXTRA_SOURCE_REF)?.trim()?.takeIf { it.isNotEmpty() }
+        val label = intent.getStringExtra(AlarmScheduler.EXTRA_ALARM_LABEL)?.trim().orEmpty()
+        val fadeSeconds =
+            intent.getIntExtra(AlarmScheduler.EXTRA_FADE_SECONDS, 0).coerceIn(0, MAX_FADE_SECONDS)
+        scope.launch {
+            val items =
+                try {
+                    resolveAlarmItems(sourceType, sourceRef, label)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            if (items.isEmpty()) {
+                val display = label.ifEmpty { getString(R.string.alarm_default_label) }
+                reportPlaybackFailure(getString(R.string.alarm_playback_failed, display))
+                if (promoted) {
+                    // Keep the alarm notification visible (posted by AlarmReceiver) but stop
+                    // pretending the service is foreground when nothing could be played.
+                    runCatching { stopForeground(Service.STOP_FOREGROUND_DETACH) }
+                    if (onPlayerThread { player.mediaItemCount == 0 }) stopSelf()
+                }
+                return@launch
+            }
+            onPlayerThread {
+                fadeJob?.cancel()
+                fadeJob = null
+                player.setMediaItems(items)
+                player.volume = if (fadeSeconds > 0) 0f else 1f
+                player.prepare()
+                player.play()
+                if (fadeSeconds > 0) startFadeIn(fadeSeconds)
+            }
+        }
+    }
+
+    private fun handleTogglePlaybackIntent() {
+        val playingBefore = isPlaying
+        if (!playingBefore) {
+            // The QS tile starts the service with startForegroundService(): post a transient
+            // foreground notification immediately; Media3 replaces it once playback starts.
+            NativeNotifications.startPlaybackForeground(this)
+        }
+        scope.launch {
+            val handled = togglePlayback()
+            if (!handled && !isPlaying && !playingBefore) {
+                runCatching { stopForeground(Service.STOP_FOREGROUND_REMOVE) }
+                if (onPlayerThread { player.mediaItemCount == 0 }) stopSelf()
+            }
+        }
+    }
+
+    /** Pauses playing audio or starts/resumes playback; returns false when nothing can play. */
+    private suspend fun togglePlayback(): Boolean {
+        if (onPlayerThread { player.isPlaying }) {
+            onPlayerThread { player.pause() }
+            return true
+        }
+        if (onPlayerThread { player.mediaItemCount > 0 }) {
+            onPlayerThread {
+                if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) {
+                    player.prepare()
+                }
+                player.play()
+            }
+            return true
+        }
+        val resumption =
+            runCatching { buildResumption(isForPlayback = true) }.getOrNull() ?: return false
+        onPlayerThread {
+            player.setMediaItems(resumption.mediaItems, resumption.startIndex, resumption.startPositionMs)
+            player.prepare()
+            player.play()
+        }
+        return true
+    }
+
+    private suspend fun resolveAlarmItems(
+        sourceType: String,
+        sourceRef: String?,
+        label: String,
+    ): List<MediaItem> {
+        // An explicit http(s) URL wins over the source type (direct radio/stream alarms).
+        if (!sourceRef.isNullOrBlank() && PlaybackRequestBuilder.isRemoteHttpUri(sourceRef)) {
+            return listOfNotNull(resolveAlarmStreamItem(sourceRef, label))
+        }
+        return when (sourceType) {
+            "radio" -> resolveAlarmRadio(sourceRef)
+            "track" -> resolveAlarmTrack(sourceRef)
+            "playlist" ->
+                resolveAlarmPlaylist(sourceRef) ?: waveQueue(MediaIds.WAVE_QUICK)
+            else -> waveQueue(MediaIds.WAVE_QUICK)
+        }
+    }
+
+    private suspend fun resolveAlarmStreamItem(
+        url: String,
+        label: String,
+    ): MediaItem? {
+        val title = label.ifBlank { getString(R.string.alarm_default_label) }
+        val item =
+            MediaItem
+                .Builder()
+                .setMediaId(ALARM_STREAM_MEDIA_ID)
+                .setUri(Uri.parse(url))
+                .setMediaMetadata(
+                    MediaMetadata
+                        .Builder()
+                        .setTitle(title)
+                        .setIsBrowsable(false)
+                        .setIsPlayable(true)
+                        .setMediaType(MediaMetadata.MEDIA_TYPE_RADIO_STATION)
+                        .build(),
+                ).build()
+        return resolveToPlayable(item)
+    }
+
+    private suspend fun resolveAlarmRadio(sourceRef: String?): List<MediaItem> {
+        val ref = sourceRef?.trim().orEmpty()
+        if (ref.isEmpty()) return emptyList()
+        val station =
+            radioStations().firstOrNull { it.id == ref || it.name.equals(ref, ignoreCase = true) }
+                ?: return emptyList()
+        return listOfNotNull(resolveToPlayable(station.toMediaItem()))
+    }
+
+    private suspend fun resolveAlarmTrack(sourceRef: String?): List<MediaItem> {
+        val ref = sourceRef?.trim().orEmpty()
+        if (ref.isEmpty()) return emptyList()
+        val trackId = MediaIds.localTrackId(ref) ?: ref
+        val local = LibraryStore.localTrack(trackId)
+        if (local != null && !local.localPath.isNullOrBlank()) {
+            val item = local.toLocalMediaItem(CoverArtProvider.cachedCoverUri(this, local.id))
+            return listOfNotNull(resolveToPlayable(item) ?: item)
+        }
+        val path = LocalUriPolicy.localPathFromFileUri(ref) ?: ref
+        val file = File(path)
+        if (!file.isFile) return emptyList()
+        val item =
+            MediaItem
+                .Builder()
+                .setMediaId("local:alarm-${file.name}")
+                .setUri(Uri.fromFile(file))
+                .setMediaMetadata(
+                    MediaMetadata
+                        .Builder()
+                        .setTitle(file.nameWithoutExtension)
+                        .setAlbumTitle(file.parentFile?.name)
+                        .setIsBrowsable(false)
+                        .setIsPlayable(true)
+                        .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+                        .build(),
+                ).build()
+        return listOf(item)
+    }
+
+    private suspend fun resolveAlarmPlaylist(sourceRef: String?): List<MediaItem>? {
+        val ref = sourceRef?.trim().orEmpty()
+        if (ref.isEmpty()) return null
+        val db = runCatching { OmniDatabase.get(applicationContext) }.getOrNull() ?: return null
+        val playlist =
+            runCatching { db.listPlaylists() }
+                .getOrDefault(emptyList())
+                .firstOrNull { it.id == ref || it.name.equals(ref, ignoreCase = true) }
+                ?: return null
+        val rows = runCatching { db.playlistTracks(playlist.id) }.getOrDefault(emptyList())
+        if (rows.isEmpty()) return null
+        val items = rows.mapNotNull { row -> playlistRowToMediaItem(row) }
+        return resolveQueue(items).takeIf { it.isNotEmpty() }
+    }
+
+    private fun playlistRowToMediaItem(row: PlaylistTrackRecord): MediaItem? {
+        if (row.title.isBlank() && row.localPath.isNullOrBlank() && row.youtubeId.isNullOrBlank()) return null
+        val youtubeId = row.youtubeId?.trim().orEmpty()
+        val extras =
+            Bundle().apply {
+                youtubeId.takeIf { it.isNotEmpty() }?.let { putString(EXTRA_YOUTUBE_ID, it) }
+            }
+        val metadata =
+            MediaMetadata
+                .Builder()
+                .setTitle(row.title)
+                .setArtist(row.artists.joinToString(", ").takeIf { it.isNotBlank() })
+                .setAlbumTitle(row.album?.takeIf { it.isNotBlank() })
+                .setDurationMs(row.durationMs.takeIf { it > 0L })
+                .setIsBrowsable(false)
+                .setIsPlayable(true)
+                .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
+                .setExtras(extras)
+                .build()
+        val path = row.localPath?.trim().orEmpty()
+        return when {
+            path.isNotEmpty() ->
+                MediaItem
+                    .Builder()
+                    .setMediaId(MediaIds.localTrack(row.id))
+                    .setUri(Uri.fromFile(File(path)))
+                    .setMediaMetadata(metadata)
+                    .build()
+            youtubeId.isNotEmpty() ->
+                MediaItem
+                    .Builder()
+                    .setMediaId(MediaIds.ytmTrack(youtubeId))
+                    .setMediaMetadata(metadata)
+                    .build()
+            else ->
+                MediaItem
+                    .Builder()
+                    .setMediaId(MediaIds.catalogTrack(row.id))
+                    .setMediaMetadata(metadata)
+                    .build()
+        }
+    }
+
+    /** Ramps the player volume from 0 to 1 over [seconds] on the main thread. */
+    private fun startFadeIn(seconds: Int) {
+        val totalMs = seconds.coerceIn(1, MAX_FADE_SECONDS) * 1_000L
+        fadeJob?.cancel()
+        fadeJob =
+            scope.launch(Dispatchers.Main.immediate) {
+                val steps = FADE_STEPS
+                val stepDelayMs = (totalMs / steps).coerceAtLeast(50L)
+                for (step in 1..steps) {
+                    if (player.playbackState == Player.STATE_IDLE || player.playbackState == Player.STATE_ENDED) {
+                        break
+                    }
+                    player.volume = (step.toFloat() / steps.toFloat()).coerceIn(0f, 1f)
+                    delay(stepDelayMs)
+                }
+                runCatching { player.volume = 1f }
+            }
+    }
+
+    private fun cancelFadeIn(restoreVolume: Boolean) {
+        fadeJob?.cancel()
+        fadeJob = null
+        if (restoreVolume && ::player.isInitialized) {
+            runCatching { player.volume = 1f }
+        }
     }
 
     private fun releaseEqualizer() {
@@ -1404,6 +1708,18 @@ class PlaybackService : MediaLibraryService() {
         @Volatile
         private var instance: PlaybackService? = null
 
+        private val playingState = MutableStateFlow(false)
+
+        /** Current playback state shared with the Quick Settings tile (main-process only). */
+        val isPlayingFlow: StateFlow<Boolean> = playingState.asStateFlow()
+
+        val isPlaying: Boolean
+            get() = playingState.value
+
+        private fun publishPlayingState(playing: Boolean) {
+            playingState.value = playing
+        }
+
         fun requestTrackerFlush() {
             instance?.flushTrackers()
         }
@@ -1430,6 +1746,12 @@ class PlaybackService : MediaLibraryService() {
         const val ACTION_REWIND_15 = "dev.thodstein.omnimusic.native.action.REWIND_15"
         const val ACTION_FORWARD_30 = "dev.thodstein.omnimusic.native.action.FORWARD_30"
         const val ACTION_SMART_REPLACE = "dev.thodstein.omnimusic.native.action.SMART_REPLACE"
+        const val ACTION_PLAY_ALARM = "dev.thodstein.omnimusic.native.action.PLAY_ALARM"
+        const val ACTION_TOGGLE_PLAYBACK = "dev.thodstein.omnimusic.native.action.TOGGLE_PLAYBACK"
+
+        private const val ALARM_STREAM_MEDIA_ID = "alarm:stream"
+        private const val MAX_FADE_SECONDS = 300
+        private const val FADE_STEPS = 20
 
         private const val USER_AGENT =
             "OmniMusic/0.1 (Android native; +https://github.com/thodstein/OmniMusic)"

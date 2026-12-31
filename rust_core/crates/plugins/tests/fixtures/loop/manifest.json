@@ -1,0 +1,9 @@
+{
+  "id": "fixture-loop",
+  "name": "Fixture Infinite Loop",
+  "version": "1.0.0",
+  "api_version": 1,
+  "entry": "loop.js",
+  "capabilities": ["source.search"],
+  "allowed_hosts": []
+}

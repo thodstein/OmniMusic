@@ -9,6 +9,7 @@ async-trait.workspace = true
 core_models = { path = "../core_models" }
 network = { path = "../network" }
 percent-encoding.workspace = true
+pinyin = "0.10"
 plugin_traits = { path = "../plugin_traits" }
 serde.workspace = true
 serde_json.workspace = true

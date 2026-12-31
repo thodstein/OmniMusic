@@ -364,6 +364,63 @@ class HomeWavePage extends ConsumerWidget {
                             );
                           },
                         ),
+                      _DbTrackShelf(
+                        title: 'В этот день',
+                        subtitle:
+                            '${now.day} ${_DateBadge._months[now.month - 1]} · прошлые годы',
+                        keyPrefix: 'home-on-this-day-',
+                        fallbackIcon: Icons.history_toggle_off_rounded,
+                        context: 'on_this_day',
+                        loader: (ref) async {
+                          final db = ref.read(appDatabaseProvider);
+                          final today = DateTime.now();
+                          return db.onThisDayTracks(
+                            month: today.month,
+                            day: today.day,
+                            currentYear: today.year,
+                          );
+                        },
+                      ),
+                      _DbTrackShelf(
+                        title: 'На репите',
+                        subtitle: 'Самые частые треки за последние 7 дней',
+                        keyPrefix: 'home-replay-',
+                        fallbackIcon: Icons.repeat_rounded,
+                        context: 'replay',
+                        loader: (ref) async {
+                          final db = ref.read(appDatabaseProvider);
+                          final since = DateTime.now()
+                              .subtract(const Duration(days: 7))
+                              .millisecondsSinceEpoch;
+                          final top = await db.topTracksSince(since);
+                          if (top.isEmpty) return const [];
+                          final tracks = await db.tracksByIds([
+                            for (final entry in top) entry.trackId,
+                          ]);
+                          final byId = {
+                            for (final track in tracks) track.id: track,
+                          };
+                          return [
+                            for (final entry in top)
+                              if (byId[entry.trackId] != null)
+                                byId[entry.trackId]!,
+                          ];
+                        },
+                      ),
+                      _DbTrackShelf(
+                        title: 'Забытые',
+                        subtitle: 'Треки, которые не звучали больше 90 дней',
+                        keyPrefix: 'home-forgotten-',
+                        fallbackIcon: Icons.hourglass_bottom_rounded,
+                        context: 'forgotten',
+                        loader: (ref) async {
+                          final db = ref.read(appDatabaseProvider);
+                          final since = DateTime.now()
+                              .subtract(const Duration(days: 90))
+                              .millisecondsSinceEpoch;
+                          return db.forgottenTracks(playedSinceMs: since);
+                        },
+                      ),
                       const _FavoritesShelf(),
                       const _PlaylistsShelf(),
                       radio.when(
@@ -1314,6 +1371,81 @@ class _LibraryErrorBanner extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// DB-backed horizontal shelf (On This Day / На репите / Забытые); hidden while empty.
+class _DbTrackShelf extends ConsumerStatefulWidget {
+  const _DbTrackShelf({
+    required this.title,
+    required this.subtitle,
+    required this.keyPrefix,
+    required this.fallbackIcon,
+    required this.context,
+    required this.loader,
+  });
+
+  final String title;
+  final String subtitle;
+  final String keyPrefix;
+  final IconData fallbackIcon;
+  final String context;
+  final Future<List<rust.CanonicalTrack>> Function(WidgetRef ref) loader;
+
+  @override
+  ConsumerState<_DbTrackShelf> createState() => _DbTrackShelfState();
+}
+
+class _DbTrackShelfState extends ConsumerState<_DbTrackShelf> {
+  late Future<List<rust.CanonicalTrack>> _tracks;
+
+  @override
+  void initState() {
+    super.initState();
+    _tracks = widget.loader(ref);
+  }
+
+  void _play(List<rust.CanonicalTrack> tracks, int index) {
+    if (index < 0 || index >= tracks.length) return;
+    ref.read(playerControllerProvider.notifier).playQueue([
+      for (final t in tracks)
+        PlayerQueueItem.fromCatalogTrack(t, context: widget.context),
+    ], startIndex: index);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FutureBuilder<List<rust.CanonicalTrack>>(
+      future: _tracks,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) return const SizedBox.shrink();
+        if (!snapshot.hasData) return const SizedBox.shrink();
+        final tracks = snapshot.data!;
+        if (tracks.isEmpty) return const SizedBox.shrink();
+        return OmniSectionShelf(
+          title: widget.title,
+          subtitle: widget.subtitle,
+          height: _shelfHeight,
+          itemCount: tracks.length,
+          itemBuilder: (context, index) {
+            final track = tracks[index];
+            final artists = track.artists.isEmpty
+                ? 'Неизвестный исполнитель'
+                : track.artists.join(', ');
+            return CoverCard(
+              key: ValueKey('${widget.keyPrefix}${track.id}'),
+              size: _shelfCardSize,
+              coverUrl: HomeWavePage._trackCover(track),
+              title: track.title,
+              subtitle: artists,
+              fallbackIcon: widget.fallbackIcon,
+              onTap: () => _play(tracks, index),
+              onPlay: () => _play(tracks, index),
+            );
+          },
+        );
+      },
     );
   }
 }

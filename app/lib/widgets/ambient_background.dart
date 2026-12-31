@@ -4,8 +4,10 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/app_settings.dart';
 import '../core/artwork_palette.dart';
 import '../core/omni_tokens.dart';
+import 'canvas_art_background.dart';
 
 /// Full-bleed blurred artwork backdrop used on the Now Playing screen to give the app the
 /// "album colour spills into the room" feel of top-tier music players (Yandex Music / Spotify).
@@ -102,6 +104,9 @@ class AmbientArtworkBackground extends ConsumerWidget {
     // track and stay on the theme seed instead.
     final palette = ref.watch(artworkPaletteProvider);
     final seed = (hasArtwork ? palette : null) ?? scheme.primary;
+    final canvasArt = ref.watch(
+      appSettingsProvider.select((settings) => settings.canvasArt),
+    );
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final media = MediaQuery.of(context);
     final cacheWidth = (media.size.width * media.devicePixelRatio / 4)
@@ -114,54 +119,60 @@ class AmbientArtworkBackground extends ConsumerWidget {
       children: [
         // AMOLED-safe base: pure black.
         const IgnorePointer(child: ColoredBox(color: Color(0xFF000000))),
-        // Vibrant aurora wash derived from the artwork palette (brand gradient fallback).
-        Positioned.fill(
-          child: IgnorePointer(
-            child: _animatedSeed(
-              context,
-              seed: seed,
-              builder: (color) {
-                final aurora = OmniPalette.aurora(color);
-                return Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: OmniGradients.ambientFallback(
-                          aurora[0],
-                          aurora[1],
+        // Base wash derived from the artwork palette: either the optional generative
+        // «Canvas-арт» backdrop or the classic aurora gradient wash (default).
+        if (canvasArt)
+          Positioned.fill(
+            child: IgnorePointer(child: CanvasArtBackground(seed: seed)),
+          )
+        else
+          Positioned.fill(
+            child: IgnorePointer(
+              child: _animatedSeed(
+                context,
+                seed: seed,
+                builder: (color) {
+                  final aurora = OmniPalette.aurora(color);
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: OmniGradients.ambientFallback(
+                            aurora[0],
+                            aurora[1],
+                          ),
                         ),
                       ),
-                    ),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          stops: const [0.0, 0.48, 1.0],
-                          colors: [
-                            aurora[0].withValues(alpha: 0.46),
-                            aurora[1].withValues(alpha: 0.26),
-                            aurora[2].withValues(alpha: 0.22),
-                          ],
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            stops: const [0.0, 0.48, 1.0],
+                            colors: [
+                              aurora[0].withValues(alpha: 0.46),
+                              aurora[1].withValues(alpha: 0.26),
+                              aurora[2].withValues(alpha: 0.22),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: RadialGradient(
-                          center: const Alignment(-0.35, -0.55),
-                          radius: 0.95,
-                          colors: OmniPalette.glow(color),
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: RadialGradient(
+                            center: const Alignment(-0.35, -0.55),
+                            radius: 0.95,
+                            colors: OmniPalette.glow(color),
+                          ),
                         ),
                       ),
-                    ),
-                  ],
-                );
-              },
+                    ],
+                  );
+                },
+              ),
             ),
           ),
-        ),
         if (hasArtwork)
           Positioned.fill(
             child: IgnorePointer(

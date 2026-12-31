@@ -303,6 +303,8 @@ pub struct _DspConfig {
     pub output_device_id: Option<String>,
     pub bit_perfect: bool,
     pub usb_dac_direct: bool,
+    pub spatial_width: Option<f32>,
+    pub reverb_mix: Option<f32>,
 }
 
 #[flutter_rust_bridge::frb(mirror(DownloadStatus))]
@@ -1393,6 +1395,29 @@ pub async fn vpn_stop() -> Result<VpnStatus, String> {
     engine.stop().await.map_err(|e| e.to_string())
 }
 
+/// Read-only Clash API diagnostics (sing-box loopback controller): version, traffic totals,
+/// active connections and proxy groups. Fails clearly when the proxy is not running.
+pub async fn vpn_clash_snapshot() -> Result<String, String> {
+    let engine = ensure_vpn_engine(None)?;
+    engine
+        .clash_snapshot_json()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Read-only Clash API delay test for a proxy group (`GET /proxies/<name>/delay`).
+pub async fn vpn_clash_proxy_delay(
+    proxy_name: String,
+    test_url: String,
+    timeout_ms: u64,
+) -> Result<String, String> {
+    let engine = ensure_vpn_engine(None)?;
+    engine
+        .clash_proxy_delay_json(&proxy_name, &test_url, timeout_ms)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 /// Current proxy status. Safe to call before initialization.
 #[flutter_rust_bridge::frb(sync)]
 pub fn vpn_status() -> VpnStatus {
@@ -1868,6 +1893,136 @@ pub async fn lyrics_search(
 #[flutter_rust_bridge::frb(sync)]
 pub fn lyrics_parse_lrc(text: String) -> Vec<LyricsLine> {
     lyrics_core::parse_lrc(&text)
+}
+
+/// Parses TTML / YRC / LRC / plain lyrics into rich word-level lines (JSON).
+#[flutter_rust_bridge::frb(sync)]
+pub fn lyrics_parse_rich(text: String) -> Result<String, String> {
+    serde_json::to_string(&lyrics_core::parse_rich_lyrics(&text))
+        .map_err(|e| format!("lyrics rich JSON: {e}"))
+}
+
+/// Looks for a word-level lyrics sidecar next to a local audio file (`.ttml`, `.yrc` then
+/// `.lrc`) and returns rich lines JSON, or `None` when no sidecar exists.
+#[flutter_rust_bridge::frb(sync)]
+pub fn lyrics_load_sidecar(audio_path: String) -> Result<Option<String>, String> {
+    let path = Path::new(&audio_path);
+    if audio_path.trim().is_empty() {
+        return Ok(None);
+    }
+    for ext in ["ttml", "yrc", "lrc"] {
+        let candidate = path.with_extension(ext);
+        if candidate.is_file() {
+            let text = std::fs::read_to_string(&candidate)
+                .map_err(|e| format!("read lyrics sidecar {}: {e}", candidate.display()))?;
+            let rich = lyrics_core::parse_rich_lyrics(&text);
+            let json =
+                serde_json::to_string(&rich).map_err(|e| format!("lyrics sidecar JSON: {e}"))?;
+            return Ok(Some(json));
+        }
+    }
+    Ok(None)
+}
+
+/// Shifts rich line/word timestamps by `offset_ms` (positive delays, negative advances).
+#[flutter_rust_bridge::frb(sync)]
+pub fn lyrics_apply_offset(rich_json: String, offset_ms: i64) -> Result<String, String> {
+    let rich: lyrics_core::LyricsRich =
+        serde_json::from_str(&rich_json).map_err(|e| format!("invalid rich lyrics JSON: {e}"))?;
+    let shifted = lyrics_core::apply_lyrics_offset(&rich.lines, offset_ms);
+    serde_json::to_string(&shifted).map_err(|e| format!("lyrics offset JSON: {e}"))
+}
+
+/// Returns the active line index for `position_ms` in rich lyrics JSON, or `-1` when none.
+#[flutter_rust_bridge::frb(sync)]
+pub fn lyrics_active_line(rich_json: String, position_ms: u64) -> i32 {
+    serde_json::from_str::<Vec<lyrics_core::LyricsRichLine>>(&rich_json)
+        .ok()
+        .and_then(|lines| lyrics_core::active_line_at(&lines, position_ms))
+        .map(|idx| idx as i32)
+        .unwrap_or(-1)
+}
+
+/// Romanizes Cyrillic, Japanese kana and Chinese text for the romanized lyrics view.
+#[flutter_rust_bridge::frb(sync)]
+pub fn lyrics_romanize(text: String) -> String {
+    lyrics_core::romanize_text(&text)
+}
+
+/// Opt-in AI translation of lyrics lines through an OpenAI-compatible chat completions endpoint
+/// (cloud or local model). Keeps line breaks one-to-one so synced lines stay aligned.
+pub async fn lyrics_translate_ai(
+    text: String,
+    target_lang: String,
+    endpoint_url: String,
+    api_key: String,
+    model: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    let endpoint = endpoint_url.trim().to_string();
+    let parsed =
+        reqwest::Url::parse(&endpoint).map_err(|e| format!("invalid AI endpoint URL: {e}"))?;
+    let scheme = parsed.scheme().to_ascii_lowercase();
+    let is_loopback = parsed
+        .host_str()
+        .map(|h| matches!(h, "localhost" | "127.0.0.1" | "::1"))
+        .unwrap_or(false);
+    if scheme != "https" && !(scheme == "http" && is_loopback) {
+        return Err(
+            "AI endpoint must use https:// (http:// is allowed only for loopback local models)"
+                .into(),
+        );
+    }
+    let lang = target_lang.trim().to_string();
+    if lang.is_empty() || lang.len() > 16 {
+        return Err("target language is invalid".into());
+    }
+    let model = if model.trim().is_empty() {
+        "gpt-4o-mini".to_string()
+    } else {
+        model.trim().to_string()
+    };
+    // Keep each source line as its own line; ask for a strict one-to-one translation.
+    let source = trimmed.chars().take(12_000).collect::<String>();
+    let body = serde_json::json!({
+        "model": model,
+        "temperature": 0.2,
+        "messages": [
+            {
+                "role": "system",
+                "content": format!(
+                    "You translate song lyrics to language code '{}'. Translate every line separately, keep the exact same number of lines and line breaks, do not add notes, explanations or romanization. Output only the translated lyrics.",
+                    lang
+                )
+            },
+            { "role": "user", "content": source }
+        ]
+    });
+    let client = network_client(mode, socks_port)?;
+    let mut headers = HashMap::new();
+    headers.insert("Content-Type".to_string(), "application/json".to_string());
+    if !api_key.trim().is_empty() {
+        headers.insert(
+            "Authorization".to_string(),
+            format!("Bearer {}", api_key.trim()),
+        );
+    }
+    let response = client
+        .post_json_headers(&endpoint, &body, &headers)
+        .await
+        .map_err(|e| format!("AI translation request failed: {e}"))?;
+    let content = response
+        .pointer("/choices/0/message/content")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .ok_or_else(|| "AI translation response has no choices[0].message.content".to_string())?;
+    Ok(content.to_string())
 }
 
 // ---- My Wave / Wrapped / Smart Playlists ---------------------------------------------------
@@ -3100,7 +3255,8 @@ pub async fn lan_server_start_authenticated(
     } else {
         std::net::Ipv4Addr::LOCALHOST.into()
     };
-    let mut config = sync_core::LanServerConfig::with_pairing(bind_ip, port, pairing)?;
+    let mut config =
+        sync_core::LanServerConfig::with_pairing(bind_ip, port, pairing)?.with_mdns(bind_lan);
     if use_tls {
         let identity = sync_core::LanTlsIdentity::generate(&[])?;
         config = config.with_tls(identity);
@@ -3305,39 +3461,114 @@ pub fn analyze_track_file(path: String) -> Result<TrackFeatures, String> {
     Ok(wave_core::analyze_samples(&samples, rate))
 }
 
-/// Decodes audio (cached per path) and returns a normalized log-band spectrum at `position_ms`.
+/// Small bounded LRU of decoded mono PCM for the visualizer (2–3 tracks). The mutex is only held
+/// for lookups/inserts, never during decoding, so a track switch does not stall the UI or a
+/// concurrent `spectrum_frame` call for the previous track.
+struct SpectrumPcmEntry {
+    path: String,
+    modified_ms: Option<u128>,
+    samples: Arc<Vec<f32>>,
+    rate: u32,
+}
+
+struct SpectrumPcmCache {
+    entries: Vec<SpectrumPcmEntry>,
+    capacity: usize,
+}
+
+impl SpectrumPcmCache {
+    const CAPACITY: usize = 3;
+
+    fn new() -> Self {
+        Self {
+            entries: Vec::with_capacity(Self::CAPACITY),
+            capacity: Self::CAPACITY,
+        }
+    }
+
+    fn get(&mut self, path: &str, modified_ms: Option<u128>) -> Option<(Arc<Vec<f32>>, u32)> {
+        let index = self
+            .entries
+            .iter()
+            .position(|entry| entry.path == path && entry.modified_ms == modified_ms)?;
+        let entry = self.entries.remove(index);
+        let result = (entry.samples.clone(), entry.rate);
+        self.entries.insert(0, entry);
+        Some(result)
+    }
+
+    fn insert(&mut self, entry: SpectrumPcmEntry) {
+        if let Some(index) = self.entries.iter().position(|item| item.path == entry.path) {
+            self.entries.remove(index);
+        }
+        self.entries.insert(0, entry);
+        self.entries.truncate(self.capacity);
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+    }
+}
+
+fn spectrum_cache() -> &'static Mutex<SpectrumPcmCache> {
+    static CACHE: OnceLock<Mutex<SpectrumPcmCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(SpectrumPcmCache::new()))
+}
+
+/// Clears the visualizer PCM cache (called on memory pressure from the UI layer).
+#[flutter_rust_bridge::frb(sync)]
+pub fn spectrum_clear_cache() {
+    let mut cache = spectrum_cache().lock().unwrap_or_else(|e| e.into_inner());
+    cache.clear();
+}
+
+fn file_modified_ms(path: &Path) -> Option<u128> {
+    std::fs::metadata(path)
+        .ok()
+        .and_then(|meta| meta.modified().ok())
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|duration| duration.as_millis())
+}
+
+/// Decodes audio (cached in a 3-track LRU per path) and returns a normalized log-band spectrum at
+/// `position_ms`. Decoding happens outside the cache lock; samples are capped to 180 seconds.
 pub fn spectrum_frame(
     path: String,
     position_ms: u64,
     window_ms: u32,
     bands: u32,
 ) -> Result<Vec<f32>, String> {
-    struct CachedPcm {
-        path: String,
-        samples: Vec<f32>,
-        rate: u32,
+    if !Path::new(&path).is_file() {
+        return Err(format!("audio file not found: {path}"));
     }
-    static CACHE: OnceLock<Mutex<Option<CachedPcm>>> = OnceLock::new();
-    let cache = CACHE.get_or_init(|| Mutex::new(None));
-    let mut guard = cache.lock().unwrap_or_else(|e| e.into_inner());
-    let need_decode = guard.as_ref().map(|c| c.path != path).unwrap_or(true);
-    if need_decode {
-        let (samples, rate) =
-            downloader_core::decode_audio_mono(Path::new(&path), Some(22_050 * 180))?;
-        *guard = Some(CachedPcm {
-            path: path.clone(),
-            samples,
-            rate,
-        });
-    }
-    let cached = guard.as_ref().expect("PCM cache populated");
-    let rate = cached.rate.max(1);
+    let modified_ms = file_modified_ms(Path::new(&path));
+    let cached = {
+        let mut cache = spectrum_cache().lock().unwrap_or_else(|e| e.into_inner());
+        cache.get(&path, modified_ms)
+    };
+    let (samples, rate) = match cached {
+        Some(hit) => hit,
+        None => {
+            let (decoded, rate) =
+                downloader_core::decode_audio_mono(Path::new(&path), Some(22_050 * 180))?;
+            let samples = Arc::new(decoded);
+            let mut cache = spectrum_cache().lock().unwrap_or_else(|e| e.into_inner());
+            cache.insert(SpectrumPcmEntry {
+                path: path.clone(),
+                modified_ms,
+                samples: samples.clone(),
+                rate,
+            });
+            (samples, rate)
+        }
+    };
+    let rate = rate.max(1);
     let window = ((window_ms.clamp(10, 5000) as u64) * rate as u64 / 1000).max(64) as usize;
     let start_ms = position_ms.min(3_600_000);
-    let start = ((start_ms.saturating_mul(rate as u64) / 1000) as usize).min(cached.samples.len());
-    let end = (start + window).min(cached.samples.len());
+    let start = ((start_ms.saturating_mul(rate as u64) / 1000) as usize).min(samples.len());
+    let end = (start + window).min(samples.len());
     let mut slice = if start < end {
-        cached.samples[start..end].to_vec()
+        samples[start..end].to_vec()
     } else {
         vec![0.0; window.min(2048)]
     };
@@ -3439,6 +3670,748 @@ pub async fn acoustid_lookup_json(
         socks_port,
     )
     .await
+}
+
+// ---- Sandboxed JS plugins -----------------------------------------------------------------
+
+static PLUGIN_MANAGER: OnceLock<Mutex<Option<Arc<plugins::PluginManager>>>> = OnceLock::new();
+
+fn plugin_slot() -> &'static Mutex<Option<Arc<plugins::PluginManager>>> {
+    PLUGIN_MANAGER.get_or_init(|| Mutex::new(None))
+}
+
+fn plugin_manager() -> Result<Arc<plugins::PluginManager>, String> {
+    let slot = plugin_slot().lock().unwrap_or_else(|e| e.into_inner());
+    slot.clone()
+        .ok_or_else(|| "plugins are not configured (call plugins_configure first)".to_string())
+}
+
+/// Configures the plugin manager rooted at `data_dir` with trusted ed25519 publisher keys
+/// (`[{"id":"publisher","public_key_hex":"..."}]`) and host networking for `omni.fetch`.
+#[flutter_rust_bridge::frb(sync)]
+pub fn plugins_configure(
+    data_dir: String,
+    trusted_keys_json: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<(), String> {
+    let raw: Value = serde_json::from_str(trusted_keys_json.trim())
+        .map_err(|e| format!("invalid trusted keys JSON: {e}"))?;
+    let items = raw
+        .as_array()
+        .ok_or_else(|| "trusted keys must be a JSON array".to_string())?;
+    let mut keys = Vec::new();
+    for item in items {
+        let id = item
+            .get("id")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|id| !id.is_empty())
+            .ok_or_else(|| "trusted key entry requires non-empty `id`".to_string())?;
+        let public_key_hex = item
+            .get("public_key_hex")
+            .or_else(|| item.get("public_key"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+            .ok_or_else(|| format!("trusted key `{id}` requires `public_key_hex`"))?;
+        let key = plugins::TrustedKey::new(id, public_key_hex);
+        key.verifying_key()
+            .map_err(|e| format!("trusted key `{id}`: {e}"))?;
+        keys.push(key);
+    }
+    let network = network_client(mode, socks_port)?;
+    let manager = Arc::new(plugins::PluginManager::with_network_and_proxy(
+        PathBuf::from(data_dir),
+        keys,
+        network,
+        socks_port,
+    ));
+    *plugin_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(manager);
+    Ok(())
+}
+
+/// Lists installed plugins (JSON array of `InstalledPlugin`).
+#[flutter_rust_bridge::frb(sync)]
+pub fn plugins_list() -> Result<String, String> {
+    let manager = plugin_manager()?;
+    let list = manager.list().map_err(|e| e.to_string())?;
+    serde_json::to_string(&list).map_err(|e| e.to_string())
+}
+
+/// Installs a signed plugin directory (manifest signature is verified against trusted keys).
+#[flutter_rust_bridge::frb(sync)]
+pub fn plugins_install_dir(path: String) -> Result<String, String> {
+    let manager = plugin_manager()?;
+    let installed = manager
+        .install_from_dir(Path::new(&path), None)
+        .map_err(|e| e.to_string())?;
+    serde_json::to_string(&installed).map_err(|e| e.to_string())
+}
+
+/// Installs or updates a plugin from a signed repository index (SHA-256 + ed25519 verified).
+pub async fn plugins_install_repository(
+    index_url: String,
+    plugin_id: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    let manager = plugin_manager()?;
+    let network = network_client(mode, socks_port)?;
+    manager.set_network_and_proxy(network.clone(), socks_port);
+    let installed = manager
+        .install_from_repository(index_url.trim(), plugin_id.trim(), &network)
+        .await
+        .map_err(|e| e.to_string())?;
+    serde_json::to_string(&installed).map_err(|e| e.to_string())
+}
+
+/// Enables or disables an installed plugin and returns the updated `InstalledPlugin` JSON.
+#[flutter_rust_bridge::frb(sync)]
+pub fn plugins_set_enabled(id: String, enabled: bool) -> Result<String, String> {
+    let manager = plugin_manager()?;
+    let installed = manager
+        .set_enabled(id.trim(), enabled)
+        .map_err(|e| e.to_string())?;
+    serde_json::to_string(&installed).map_err(|e| e.to_string())
+}
+
+/// Removes an installed plugin.
+#[flutter_rust_bridge::frb(sync)]
+pub fn plugins_remove(id: String) -> Result<(), String> {
+    plugin_manager()?
+        .remove(id.trim())
+        .map_err(|e| e.to_string())
+}
+
+/// Executes a plugin operation (`source.search`, `source.resolve`, `lyrics.fetch`,
+/// `chart.fetch`, `import.parse`) in the sandboxed runtime and returns validated JSON.
+pub async fn plugins_call(
+    id: String,
+    operation: String,
+    args_json: String,
+) -> Result<String, String> {
+    let manager = plugin_manager()?;
+    tokio::task::spawn_blocking(move || {
+        manager.call_operation(id.trim(), operation.trim(), &args_json)
+    })
+    .await
+    .map_err(|e| format!("plugin task failed: {e}"))?
+}
+
+// ---- Cast / DLNA -------------------------------------------------------------------------
+
+static CAST_MEDIA_SERVER: OnceLock<Mutex<Option<cast::LocalMediaServer>>> = OnceLock::new();
+
+fn cast_media_slot() -> &'static Mutex<Option<cast::LocalMediaServer>> {
+    CAST_MEDIA_SERVER.get_or_init(|| Mutex::new(None))
+}
+
+fn cast_http_client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(12))
+        .connect_timeout(std::time::Duration::from_secs(5))
+        .build()
+        .map_err(|e| format!("cast HTTP client: {e}"))
+}
+
+/// Discovers DLNA MediaRenderer / DIAL devices on the local network via SSDP (JSON array).
+pub async fn cast_discover(timeout_ms: u64) -> String {
+    let timeout = std::time::Duration::from_millis(timeout_ms.clamp(200, 10_000));
+    let devices = cast::discover_devices(timeout).await;
+    serde_json::to_string(&devices).unwrap_or_else(|_| "[]".to_string())
+}
+
+/// Fetches and parses a UPnP device description XML (`friendlyName`, services, control URLs).
+pub async fn cast_device_info(location_url: String) -> Result<String, String> {
+    let client = cast_http_client()?;
+    let description = cast::fetch_device_description(&client, location_url.trim())
+        .await
+        .map_err(|e| e.to_string())?;
+    serde_json::to_string(&description).map_err(|e| e.to_string())
+}
+
+/// Starts the local LAN media server used to feed audio to DLNA renderers. Returns JSON
+/// `{port, token, base_url}`.
+pub async fn cast_media_server_start(port: u16) -> Result<String, String> {
+    let old = {
+        let mut slot = cast_media_slot().lock().unwrap_or_else(|e| e.into_inner());
+        slot.take()
+    };
+    if let Some(old) = old {
+        let _ = old.stop().await;
+    }
+    let server = cast::LocalMediaServer::new(port)
+        .start()
+        .await
+        .map_err(|e| e.to_string())?;
+    let info = serde_json::json!({
+        "port": server.port(),
+        "token": server.token(),
+        "base_url": server.base_url(),
+    });
+    *cast_media_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(server);
+    Ok(info.to_string())
+}
+
+/// Registers a local file on the cast media server and returns its LAN URL.
+pub async fn cast_media_server_add_file(name: String, path: String) -> Result<String, String> {
+    let path_buf = PathBuf::from(&path);
+    if !path_buf.is_file() {
+        return Err(format!("cast file not found: {path}"));
+    }
+    let slot = cast_media_slot().lock().unwrap_or_else(|e| e.into_inner());
+    let server = slot
+        .as_ref()
+        .ok_or_else(|| "cast media server is not running".to_string())?;
+    server
+        .add_file(&name, &path_buf)
+        .map_err(|e| e.to_string())?;
+    Ok(server.base_url_for(&name))
+}
+
+/// Registers a remote http(s) stream URL on the cast media server (proxied with Range) and
+/// returns its LAN URL.
+pub async fn cast_media_server_add_proxy(name: String, url: String) -> Result<String, String> {
+    let slot = cast_media_slot().lock().unwrap_or_else(|e| e.into_inner());
+    let server = slot
+        .as_ref()
+        .ok_or_else(|| "cast media server is not running".to_string())?;
+    server
+        .add_proxy(&name, url.trim())
+        .map_err(|e| e.to_string())?;
+    Ok(server.base_url_for(&name))
+}
+
+pub async fn cast_media_server_stop() -> bool {
+    let server = {
+        let mut slot = cast_media_slot().lock().unwrap_or_else(|e| e.into_inner());
+        slot.take()
+    };
+    match server {
+        Some(server) => {
+            let _ = server.stop().await;
+            true
+        }
+        None => false,
+    }
+}
+
+/// Calls a DLNA AVTransport action on a renderer described by `location_url`.
+/// `action`: `transport_info`, `play`, `pause`, `stop`, `seek` (`seconds`), `volume` (`set`),
+/// `set_uri` (`uri`, optional `metadata`). Returns JSON result (`ok` or `TransportInfo`).
+pub async fn cast_control(
+    location_url: String,
+    action: String,
+    args_json: String,
+) -> Result<String, String> {
+    let args: Value = if args_json.trim().is_empty() {
+        Value::Null
+    } else {
+        serde_json::from_str(&args_json).map_err(|e| format!("invalid cast args JSON: {e}"))?
+    };
+    let client = cast_http_client()?;
+    let renderer = cast::DlnaRenderer::connect(location_url.trim(), client)
+        .await
+        .map_err(|e| e.to_string())?;
+    match action.trim().to_ascii_lowercase().as_str() {
+        "transport_info" | "transportinfo" | "status" => {
+            let info = renderer
+                .get_transport_info()
+                .await
+                .map_err(|e| e.to_string())?;
+            serde_json::to_string(&info).map_err(|e| e.to_string())
+        }
+        "play" => {
+            let speed = args.get("speed").and_then(Value::as_str).unwrap_or("1");
+            renderer.play(speed).await.map_err(|e| e.to_string())?;
+            Ok("{\"ok\":true}".into())
+        }
+        "pause" => {
+            renderer.pause().await.map_err(|e| e.to_string())?;
+            Ok("{\"ok\":true}".into())
+        }
+        "stop" => {
+            renderer.stop().await.map_err(|e| e.to_string())?;
+            Ok("{\"ok\":true}".into())
+        }
+        "seek" => {
+            let seconds = args
+                .get("seconds")
+                .and_then(Value::as_u64)
+                .ok_or_else(|| "cast seek requires numeric `seconds`".to_string())?;
+            renderer
+                .seek_abs_time(seconds)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok("{\"ok\":true}".into())
+        }
+        "volume" => {
+            let info = renderer.get_transport_info().await.ok();
+            let _ = info;
+            if let Some(volume) = args.get("set").and_then(Value::as_u64) {
+                renderer
+                    .set_volume(volume as u8)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok("{\"ok\":true}".into())
+            } else {
+                let volume = renderer.get_volume().await.map_err(|e| e.to_string())?;
+                Ok(serde_json::json!({"volume": volume}).to_string())
+            }
+        }
+        "set_uri" | "seturi" => {
+            let uri = args
+                .get("uri")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|uri| !uri.is_empty())
+                .ok_or_else(|| "cast set_uri requires `uri`".to_string())?;
+            let metadata = args.get("metadata").and_then(Value::as_str);
+            renderer
+                .set_av_transport_uri(uri, metadata)
+                .await
+                .map_err(|e| e.to_string())?;
+            Ok("{\"ok\":true}".into())
+        }
+        other => Err(format!("unsupported cast action: {other}")),
+    }
+}
+
+// ---- Discord Rich Presence (opt-in) ------------------------------------------------------
+
+static DISCORD_CLIENT: OnceLock<tokio::sync::Mutex<Option<Arc<discord_rpc::DiscordRpcClient>>>> =
+    OnceLock::new();
+
+fn discord_slot() -> &'static tokio::sync::Mutex<Option<Arc<discord_rpc::DiscordRpcClient>>> {
+    DISCORD_CLIENT.get_or_init(|| tokio::sync::Mutex::new(None))
+}
+
+/// True when a local Discord IPC endpoint is currently reachable.
+#[flutter_rust_bridge::frb(sync)]
+pub fn discord_available() -> bool {
+    discord_rpc::probe_discord_ipc()
+}
+
+/// Opt-in enable/disable for Discord Rich Presence. Creates the IPC client for `client_id`
+/// (Application ID) and connects/disconnects the background worker.
+pub async fn discord_configure(client_id: String, enabled: bool) -> Result<(), String> {
+    let id = client_id.trim().to_string();
+    if id.is_empty() {
+        return Err("Discord application id is empty".into());
+    }
+    let mut slot = discord_slot().lock().await;
+    if let Some(existing) = slot.as_ref() {
+        existing.set_enabled(enabled).await;
+        return Ok(());
+    }
+    if !enabled {
+        return Ok(());
+    }
+    let client = Arc::new(discord_rpc::DiscordRpcClient::new(id));
+    client.set_enabled(true).await;
+    *slot = Some(client);
+    Ok(())
+}
+
+/// Updates the Rich Presence from current playback metadata (title/artist/album/position) and
+/// `art_url` (https only). No-op when Discord RPC is not configured.
+pub async fn discord_update_playback(
+    title: String,
+    artist: String,
+    album: String,
+    position_ms: u64,
+    duration_ms: u64,
+    art_url: Option<String>,
+    paused: bool,
+) -> Result<(), String> {
+    let slot = discord_slot().lock().await;
+    let Some(client) = slot.as_ref() else {
+        return Ok(());
+    };
+    let activity = discord_rpc::activity_from_playback(
+        &title,
+        &artist,
+        &album,
+        position_ms,
+        duration_ms,
+        art_url.as_deref(),
+        paused,
+    );
+    client.update_activity(Some(activity)).await;
+    Ok(())
+}
+
+/// Clears the activity while keeping the connection state (e.g. when playback stops).
+pub async fn discord_clear_activity() -> Result<(), String> {
+    let slot = discord_slot().lock().await;
+    if let Some(client) = slot.as_ref() {
+        client.update_activity(None).await;
+    }
+    Ok(())
+}
+
+/// Disables Discord RPC and shuts the background worker down.
+pub async fn discord_shutdown() -> Result<(), String> {
+    let client = {
+        let mut slot = discord_slot().lock().await;
+        slot.take()
+    };
+    if let Some(client) = client {
+        client.set_enabled(false).await;
+        client.shutdown().await;
+    }
+    Ok(())
+}
+
+// ---- MPD output server -------------------------------------------------------------------
+
+struct CoreMpdBackend {
+    state: Mutex<mpd::MpdState>,
+    commands: Mutex<Vec<Value>>,
+}
+
+impl CoreMpdBackend {
+    fn new(initial: mpd::MpdState) -> Self {
+        Self {
+            state: Mutex::new(initial),
+            commands: Mutex::new(Vec::new()),
+        }
+    }
+
+    fn with_state<R>(&self, f: impl FnOnce(&mut mpd::MpdState) -> R) -> R {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        f(&mut state)
+    }
+
+    fn push(&self, value: Value) {
+        let mut queue = self.commands.lock().unwrap_or_else(|e| e.into_inner());
+        if queue.len() < 512 {
+            queue.push(value);
+        }
+    }
+
+    fn snapshot(&self) -> mpd::MpdState {
+        self.state.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    fn track_index_by_id(state: &mpd::MpdState, id: u64) -> Option<usize> {
+        state.queue.iter().position(|track| track.id == id)
+    }
+}
+
+#[async_trait::async_trait]
+impl mpd::MpdBackend for CoreMpdBackend {
+    async fn state(&self) -> mpd::MpdState {
+        self.snapshot()
+    }
+
+    async fn play_index(&self, index: Option<usize>) -> mpd::MpdResult<()> {
+        self.with_state(|state| -> mpd::MpdResult<()> {
+            if let Some(requested) = index {
+                if requested >= state.queue.len() {
+                    return Err(mpd::MpdError::NoSuchSong(format!("{requested}")));
+                }
+            }
+            let target = match index {
+                Some(index) => Some(index),
+                None => state.current_index.or(if state.queue.is_empty() {
+                    None
+                } else {
+                    Some(0)
+                }),
+            };
+            state.current_index = target;
+            state.state = if target.is_some() {
+                mpd::PlaybackState::Play
+            } else {
+                mpd::PlaybackState::Stop
+            };
+            if target.is_some() {
+                state.elapsed_s = 0.0;
+            }
+            Ok(())
+        })?;
+        self.push(serde_json::json!({"cmd": "play", "index": index}));
+        Ok(())
+    }
+
+    async fn play_id(&self, id: u64) -> mpd::MpdResult<()> {
+        let index = self
+            .with_state(|state| Self::track_index_by_id(state, id))
+            .ok_or_else(|| mpd::MpdError::NoSuchSong(format!("id {id}")))?;
+        self.play_index(Some(index)).await?;
+        self.push(serde_json::json!({"cmd": "play_id", "id": id}));
+        Ok(())
+    }
+
+    async fn pause(&self, pause: Option<bool>) -> mpd::MpdResult<()> {
+        self.with_state(|state| {
+            let should_pause = pause.unwrap_or(matches!(state.state, mpd::PlaybackState::Play));
+            state.state = if should_pause {
+                mpd::PlaybackState::Pause
+            } else {
+                mpd::PlaybackState::Play
+            };
+        });
+        self.push(serde_json::json!({"cmd": "pause", "value": pause}));
+        Ok(())
+    }
+
+    async fn stop(&self) -> mpd::MpdResult<()> {
+        self.with_state(|state| {
+            state.state = mpd::PlaybackState::Stop;
+            state.elapsed_s = 0.0;
+        });
+        self.push(serde_json::json!({"cmd": "stop"}));
+        Ok(())
+    }
+
+    async fn next(&self) -> mpd::MpdResult<()> {
+        self.push(serde_json::json!({"cmd": "next"}));
+        Ok(())
+    }
+
+    async fn previous(&self) -> mpd::MpdResult<()> {
+        self.push(serde_json::json!({"cmd": "previous"}));
+        Ok(())
+    }
+
+    async fn seek(&self, index: usize, seconds: f64) -> mpd::MpdResult<()> {
+        self.with_state(|state| {
+            if index >= state.queue.len() {
+                return Err(mpd::MpdError::NoSuchSong(format!("{index}")));
+            }
+            state.current_index = Some(index);
+            state.elapsed_s = seconds.max(0.0);
+            if matches!(state.state, mpd::PlaybackState::Stop) {
+                state.state = mpd::PlaybackState::Play;
+            }
+            Ok(())
+        })?;
+        self.push(serde_json::json!({"cmd": "seek", "index": index, "seconds": seconds}));
+        Ok(())
+    }
+
+    async fn seek_id(&self, id: u64, seconds: f64) -> mpd::MpdResult<()> {
+        let index = self
+            .with_state(|state| Self::track_index_by_id(state, id))
+            .ok_or_else(|| mpd::MpdError::NoSuchSong(format!("id {id}")))?;
+        self.seek(index, seconds).await
+    }
+
+    async fn set_volume(&self, volume: u8) -> mpd::MpdResult<()> {
+        let volume = volume.min(100);
+        self.with_state(|state| state.volume = volume);
+        self.push(serde_json::json!({"cmd": "volume", "value": volume}));
+        Ok(())
+    }
+
+    async fn set_flags(
+        &self,
+        repeat: bool,
+        random: bool,
+        single: bool,
+        consume: bool,
+    ) -> mpd::MpdResult<()> {
+        self.with_state(|state| {
+            state.repeat = repeat;
+            state.random = random;
+            state.single = single;
+            state.consume = consume;
+        });
+        self.push(serde_json::json!({
+            "cmd": "flags",
+            "repeat": repeat,
+            "random": random,
+            "single": single,
+            "consume": consume
+        }));
+        Ok(())
+    }
+
+    async fn shuffle(&self) -> mpd::MpdResult<()> {
+        self.push(serde_json::json!({"cmd": "shuffle"}));
+        Ok(())
+    }
+
+    async fn remove(&self, pos: usize) -> mpd::MpdResult<()> {
+        self.with_state(|state| {
+            if pos < state.queue.len() {
+                state.queue.remove(pos);
+                if let Some(current) = state.current_index {
+                    if current == pos {
+                        state.current_index = if state.queue.is_empty() {
+                            None
+                        } else {
+                            Some(current.min(state.queue.len() - 1))
+                        };
+                    } else if current > pos {
+                        state.current_index = Some(current - 1);
+                    }
+                }
+            }
+        });
+        self.push(serde_json::json!({"cmd": "delete", "index": pos}));
+        Ok(())
+    }
+
+    async fn remove_id(&self, id: u64) -> mpd::MpdResult<()> {
+        let index = self
+            .with_state(|state| Self::track_index_by_id(state, id))
+            .ok_or_else(|| mpd::MpdError::NoSuchSong(format!("id {id}")))?;
+        self.remove(index).await?;
+        self.push(serde_json::json!({"cmd": "delete_id", "id": id}));
+        Ok(())
+    }
+
+    async fn move_pos(&self, from: usize, to: usize) -> mpd::MpdResult<()> {
+        self.with_state(|state| {
+            if from < state.queue.len() {
+                let item = state.queue.remove(from);
+                let dest = to.min(state.queue.len());
+                state.queue.insert(dest, item);
+            }
+        });
+        self.push(serde_json::json!({"cmd": "move", "from": from, "to": to}));
+        Ok(())
+    }
+
+    async fn swap(&self, a: usize, b: usize) -> mpd::MpdResult<()> {
+        self.with_state(|state| {
+            if a < state.queue.len() && b < state.queue.len() {
+                state.queue.swap(a, b);
+            }
+        });
+        self.push(serde_json::json!({"cmd": "swap", "a": a, "b": b}));
+        Ok(())
+    }
+
+    async fn add(&self, uri: &str) -> mpd::MpdResult<Option<mpd::MpdTrack>> {
+        self.push(serde_json::json!({"cmd": "add", "uri": uri}));
+        Ok(None)
+    }
+
+    async fn clear(&self) -> mpd::MpdResult<()> {
+        self.with_state(|state| {
+            state.queue.clear();
+            state.current_index = None;
+            state.state = mpd::PlaybackState::Stop;
+            state.elapsed_s = 0.0;
+        });
+        self.push(serde_json::json!({"cmd": "clear"}));
+        Ok(())
+    }
+
+    async fn scan(&self) -> mpd::MpdResult<()> {
+        self.push(serde_json::json!({"cmd": "update"}));
+        Ok(())
+    }
+}
+
+struct MpdRuntime {
+    server: Arc<mpd::MpdServer>,
+    backend: Arc<CoreMpdBackend>,
+    task: tokio::task::JoinHandle<()>,
+    port: u16,
+}
+
+static MPD_RUNTIME: OnceLock<Mutex<Option<MpdRuntime>>> = OnceLock::new();
+
+fn mpd_slot() -> &'static Mutex<Option<MpdRuntime>> {
+    MPD_RUNTIME.get_or_init(|| Mutex::new(None))
+}
+
+/// Starts the MPD server on loopback (`127.0.0.1:<port>`, port 0 = random). Returns JSON
+/// `{port}` with the bound port.
+pub async fn mpd_start(port: u16) -> Result<String, String> {
+    mpd_stop();
+    let backend = Arc::new(CoreMpdBackend::new(mpd::MpdState::default()));
+    let server = Arc::new(
+        mpd::MpdServer::bind("127.0.0.1", port, backend.clone())
+            .await
+            .map_err(|e| e.to_string())?,
+    );
+    let actual_port = server.local_addr().port();
+    let run = Arc::clone(&server);
+    let task = tokio::spawn(async move {
+        let _ = run.run().await;
+    });
+    *mpd_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(MpdRuntime {
+        server,
+        backend,
+        task,
+        port: actual_port,
+    });
+    Ok(serde_json::json!({ "port": actual_port }).to_string())
+}
+
+/// Stops the MPD server (if running) and returns true when a server was stopped.
+#[flutter_rust_bridge::frb(sync)]
+pub fn mpd_stop() -> bool {
+    let runtime = {
+        let mut slot = mpd_slot().lock().unwrap_or_else(|e| e.into_inner());
+        slot.take()
+    };
+    match runtime {
+        Some(runtime) => {
+            runtime.server.stop();
+            runtime.task.abort();
+            true
+        }
+        None => false,
+    }
+}
+
+/// Returns JSON `{running, port}` for the MPD diagnostics/settings UI.
+#[flutter_rust_bridge::frb(sync)]
+pub fn mpd_status_json() -> String {
+    let slot = mpd_slot().lock().unwrap_or_else(|e| e.into_inner());
+    match slot.as_ref() {
+        Some(runtime) => serde_json::json!({"running": true, "port": runtime.port}).to_string(),
+        None => serde_json::json!({"running": false, "port": 0}).to_string(),
+    }
+}
+
+/// Updates the state exposed to MPD clients (`MpdState` JSON). Errors on invalid JSON.
+pub async fn mpd_update_state(state_json: String) -> Result<(), String> {
+    let parsed: mpd::MpdState =
+        serde_json::from_str(&state_json).map_err(|e| format!("invalid MPD state JSON: {e}"))?;
+    let runtime = {
+        let slot = mpd_slot().lock().unwrap_or_else(|e| e.into_inner());
+        slot.as_ref()
+            .map(|runtime| (runtime.server.clone(), runtime.backend.clone()))
+    };
+    let Some((server, backend)) = runtime else {
+        return Ok(());
+    };
+    {
+        let mut state = backend.state.lock().unwrap_or_else(|e| e.into_inner());
+        *state = parsed;
+    }
+    server.notifier().notify(mpd::IdleSubsystem::Player);
+    server.notifier().notify(mpd::IdleSubsystem::Playlist);
+    server.notifier().notify(mpd::IdleSubsystem::Options);
+    server.notifier().notify(mpd::IdleSubsystem::Mixer);
+    Ok(())
+}
+
+/// Drains commands issued by MPD clients (JSON array) for the Flutter player controller.
+#[flutter_rust_bridge::frb(sync)]
+pub fn mpd_poll_commands() -> String {
+    let slot = mpd_slot().lock().unwrap_or_else(|e| e.into_inner());
+    let Some(runtime) = slot.as_ref() else {
+        return "[]".to_string();
+    };
+    let drained: Vec<Value> = {
+        let mut queue = runtime
+            .backend
+            .commands
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *queue)
+    };
+    serde_json::to_string(&drained).unwrap_or_else(|_| "[]".to_string())
 }
 
 #[cfg(test)]

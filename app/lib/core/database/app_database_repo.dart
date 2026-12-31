@@ -62,10 +62,74 @@ class DbDownload {
       (jsonDecode(artistsJson) as List).cast<String>().toList();
 }
 
+DbDownload _dbDownloadFromRow(QueryRow row) => DbDownload(
+  id: row.read<String>('id'),
+  trackId: row.readNullable<String>('track_id'),
+  title: row.read<String>('title'),
+  artistsJson: row.read<String>('artists_json'),
+  sourceId: row.readNullable<String>('source_id'),
+  quality: row.read<String>('quality'),
+  format: row.read<String>('format'),
+  status: row.read<String>('status'),
+  progressBytes: row.read<int>('progress_bytes'),
+  totalBytes: row.read<int>('total_bytes'),
+  outputPath: row.readNullable<String>('output_path'),
+  error: row.readNullable<String>('error'),
+  createdAtMs: row.read<int>('created_at_ms'),
+  updatedAtMs: row.read<int>('updated_at_ms'),
+);
+
 class DbPosition {
   const DbPosition(this.positionMs, this.durationMs);
   final int positionMs;
   final int durationMs;
+}
+
+/// Aggregated play stats for one track inside a time window («На репите»).
+class DbTopTrack {
+  const DbTopTrack({
+    required this.trackId,
+    required this.title,
+    required this.artist,
+    required this.playCount,
+    required this.totalMs,
+  });
+  final String trackId;
+  final String title;
+  final String artist;
+  final int playCount;
+  final int totalMs;
+}
+
+/// Typed radio listening history row from `radio_history`.
+class DbRadioHistoryEntry {
+  const DbRadioHistoryEntry({
+    required this.id,
+    required this.stationId,
+    required this.startedAtMs,
+    required this.endedAtMs,
+    required this.recordingPath,
+  });
+  final int id;
+  final String stationId;
+  final int startedAtMs;
+  final int? endedAtMs;
+  final String? recordingPath;
+}
+
+/// Typed ban list row used by the Global Ban List UI.
+class DbBanEntry {
+  const DbBanEntry({
+    required this.type,
+    required this.key,
+    required this.reason,
+  });
+  final String type;
+  final String key;
+  final String? reason;
+
+  String get composite => '$type:$key';
+  String get summary => reason == null ? composite : '$composite — $reason';
 }
 
 /// Default lifetime of a `track_search_cache` entry before it must be refreshed/invalidated.
@@ -402,6 +466,88 @@ extension AppDatabaseRepo on AppDatabase {
         .toList();
   }
 
+  /// Tracks that were played on the same month/day in previous years (current year excluded).
+  /// Newest played year first, then most recent play; only tracks still present in `tracks`.
+  Future<List<rust.CanonicalTrack>> onThisDayTracks({
+    required int month,
+    required int day,
+    required int currentYear,
+    int limit = 20,
+  }) async {
+    final safeLimit = limit.clamp(1, 200);
+    final rows = await selectRows(
+      "SELECT t.* FROM tracks t "
+      "JOIN ("
+      "SELECT h.track_id AS track_id, "
+      "MAX(CAST(strftime('%Y', h.started_at_ms / 1000, 'unixepoch', 'localtime') AS INTEGER)) AS last_year, "
+      "MAX(h.started_at_ms) AS last_ms "
+      "FROM play_history h "
+      "WHERE h.track_id IS NOT NULL "
+      "AND CAST(strftime('%m', h.started_at_ms / 1000, 'unixepoch', 'localtime') AS INTEGER) = ? "
+      "AND CAST(strftime('%d', h.started_at_ms / 1000, 'unixepoch', 'localtime') AS INTEGER) = ? "
+      "AND CAST(strftime('%Y', h.started_at_ms / 1000, 'unixepoch', 'localtime') AS INTEGER) < ? "
+      "GROUP BY h.track_id"
+      ") ph ON ph.track_id = t.id "
+      'ORDER BY ph.last_year DESC, ph.last_ms DESC LIMIT ?',
+      [
+        Variable<int>(month),
+        Variable<int>(day),
+        Variable<int>(currentYear),
+        Variable<int>(safeLimit),
+      ],
+    );
+    final tracks = <rust.CanonicalTrack>[];
+    for (final row in rows) {
+      tracks.add(await trackFromRow(row));
+    }
+    return tracks;
+  }
+
+  /// Most played tracks since [sinceMs] joined with stored track metadata.
+  Future<List<DbTopTrack>> topTracksSince(int sinceMs, {int limit = 20}) async {
+    final safeLimit = limit.clamp(1, 200);
+    final rows = await selectRows(
+      'SELECT h.track_id AS track_id, t.title AS title, t.artists_text AS artist, '
+      'COUNT(*) AS play_count, COALESCE(SUM(h.ms_played), 0) AS total_ms '
+      'FROM play_history h JOIN tracks t ON t.id = h.track_id '
+      'WHERE h.track_id IS NOT NULL AND h.started_at_ms >= ? '
+      'GROUP BY h.track_id '
+      'ORDER BY play_count DESC, total_ms DESC, MAX(h.started_at_ms) DESC LIMIT ?',
+      [Variable<int>(sinceMs), Variable<int>(safeLimit)],
+    );
+    return rows
+        .map(
+          (r) => DbTopTrack(
+            trackId: r.read<String>('track_id'),
+            title: r.read<String>('title'),
+            artist: r.read<String>('artist'),
+            playCount: r.read<int>('play_count'),
+            totalMs: r.read<int>('total_ms'),
+          ),
+        )
+        .toList();
+  }
+
+  /// Library tracks without any play event since [playedSinceMs] (oldest added first).
+  Future<List<rust.CanonicalTrack>> forgottenTracks({
+    required int playedSinceMs,
+    int limit = 20,
+  }) async {
+    final safeLimit = limit.clamp(1, 200);
+    final rows = await selectRows(
+      'SELECT t.* FROM tracks t '
+      'WHERE NOT EXISTS ('
+      'SELECT 1 FROM play_history h WHERE h.track_id = t.id AND h.started_at_ms >= ?'
+      ') ORDER BY t.added_at_ms ASC LIMIT ?',
+      [Variable<int>(playedSinceMs), Variable<int>(safeLimit)],
+    );
+    final tracks = <rust.CanonicalTrack>[];
+    for (final row in rows) {
+      tracks.add(await trackFromRow(row));
+    }
+    return tracks;
+  }
+
   Future<void> saveTasteWeights(
     String bucket,
     Map<String, double> weights,
@@ -442,6 +588,22 @@ extension AppDatabaseRepo on AppDatabase {
           (r) =>
               '${r.read<String>('entity_type')}:${r.read<String>('entity_key')}'
               '${r.readNullable<String>('reason') == null ? '' : ' — ${r.readNullable<String>('reason')}'}',
+        )
+        .toList();
+  }
+
+  /// Typed ban list rows (newest first) for the Global Ban List UI.
+  Future<List<DbBanEntry>> banEntries() async {
+    final rows = await selectRows(
+      'SELECT entity_type, entity_key, reason FROM ban_list ORDER BY created_at_ms DESC',
+    );
+    return rows
+        .map(
+          (r) => DbBanEntry(
+            type: r.read<String>('entity_type'),
+            key: r.read<String>('entity_key'),
+            reason: r.readNullable<String>('reason'),
+          ),
         )
         .toList();
   }
@@ -662,26 +824,120 @@ extension AppDatabaseRepo on AppDatabase {
     final rows = await selectRows(
       'SELECT * FROM downloads ORDER BY created_at_ms DESC',
     );
-    return rows
-        .map(
-          (r) => DbDownload(
-            id: r.read<String>('id'),
-            trackId: r.readNullable<String>('track_id'),
-            title: r.read<String>('title'),
-            artistsJson: r.read<String>('artists_json'),
-            sourceId: r.readNullable<String>('source_id'),
-            quality: r.read<String>('quality'),
-            format: r.read<String>('format'),
-            status: r.read<String>('status'),
-            progressBytes: r.read<int>('progress_bytes'),
-            totalBytes: r.read<int>('total_bytes'),
-            outputPath: r.readNullable<String>('output_path'),
-            error: r.readNullable<String>('error'),
-            createdAtMs: r.read<int>('created_at_ms'),
-            updatedAtMs: r.read<int>('updated_at_ms'),
-          ),
-        )
-        .toList();
+    return rows.map(_dbDownloadFromRow).toList();
+  }
+
+  // ---- Downloads 2.0 queue ------------------------------------------------------------------
+  /// Inserts a queued `downloads` row (`pending`) or returns an existing active/completed row id
+  /// for the same track (statuses pending / downloading / paused / done dedupe the enqueue).
+  Future<String> enqueueDownloadRow({
+    required rust.CanonicalTrack track,
+    String quality = 'auto',
+    String format = 'auto',
+    String? sourceId,
+  }) async {
+    final existing = await selectRows(
+      "SELECT id FROM downloads WHERE track_id = ? "
+      "AND status IN ('pending', 'downloading', 'paused', 'done') "
+      'ORDER BY created_at_ms DESC LIMIT 1',
+      [Variable<String>(track.id)],
+    );
+    if (existing.isNotEmpty) return existing.first.read<String>('id');
+    final id = _uuid.v4();
+    final now = _now();
+    final resolvedSource =
+        sourceId ??
+        (track.sourceHints.isEmpty ? null : track.sourceHints.keys.first);
+    await customStatement(
+      'INSERT INTO downloads(id, track_id, title, artists_json, source_id, quality, format, status, '
+      'progress_bytes, total_bytes, created_at_ms, updated_at_ms) VALUES (?,?,?,?,?,?,?,?,0,0,?,?)',
+      [
+        id,
+        track.id,
+        track.title,
+        jsonEncode(track.artists),
+        resolvedSource,
+        quality,
+        format,
+        'pending',
+        now,
+        now,
+      ],
+    );
+    return id;
+  }
+
+  Future<List<DbDownload>> listDownloadRows() => downloads();
+
+  Future<List<DbDownload>> pendingDownloadRows() async {
+    final rows = await selectRows(
+      "SELECT * FROM downloads WHERE status = 'pending' ORDER BY created_at_ms ASC",
+    );
+    return rows.map(_dbDownloadFromRow).toList();
+  }
+
+  Future<void> updateDownloadRow(
+    String id, {
+    String? status,
+    int? progressBytes,
+    int? totalBytes,
+    String? outputPath,
+    String? error,
+  }) => customStatement(
+    'UPDATE downloads SET status = COALESCE(?, status), progress_bytes = COALESCE(?, progress_bytes), '
+    'total_bytes = COALESCE(?, total_bytes), output_path = COALESCE(?, output_path), '
+    'error = ?, updated_at_ms = ? WHERE id = ?',
+    [status, progressBytes, totalBytes, outputPath, error, _now(), id],
+  );
+
+  Future<void> deleteDownloadRow(String id) => deleteDownload(id);
+
+  /// Marks downloads that were `downloading` before an app restart as `paused`.
+  Future<int> resetInterruptedDownloads() => customUpdate(
+    "UPDATE downloads SET status = 'paused', updated_at_ms = ? WHERE status = 'downloading'",
+    variables: [Variable<int>(_now())],
+  );
+
+  Future<List<rust.CanonicalTrack>> tracksByAlbum(String album) async {
+    final trimmed = album.trim();
+    if (trimmed.isEmpty) return const [];
+    final rows = await selectRows(
+      'SELECT * FROM tracks WHERE album IS NOT NULL AND lower(trim(album)) = lower(?) '
+      'ORDER BY track_number ASC, added_at_ms DESC',
+      [Variable<String>(trimmed)],
+    );
+    final tracks = <rust.CanonicalTrack>[];
+    for (final row in rows) {
+      tracks.add(await trackFromRow(row));
+    }
+    return tracks;
+  }
+
+  Future<List<rust.CanonicalTrack>> playlistTracks(String playlistId) async {
+    final ids = await playlistTrackIds(playlistId);
+    if (ids.isEmpty) return const [];
+    return tracksByIds(ids);
+  }
+
+  Future<List<rust.CanonicalTrack>> favoriteTracks() async {
+    final rows = await selectRows(
+      'SELECT t.* FROM tracks t JOIN favorites f ON f.track_id = t.id '
+      'ORDER BY f.created_at_ms DESC',
+    );
+    final tracks = <rust.CanonicalTrack>[];
+    for (final row in rows) {
+      tracks.add(await trackFromRow(row));
+    }
+    return tracks;
+  }
+
+  Future<List<String>> libraryAlbums() async {
+    final rows = await selectRows(
+      "SELECT DISTINCT album FROM tracks "
+      "WHERE album IS NOT NULL AND trim(album) <> '' "
+      'ORDER BY album COLLATE NOCASE ASC',
+    );
+    return rows.map((r) => r.read<String>('album')).toList();
   }
 
   // ---- radio ------------------------------------------------------------------------------
@@ -700,6 +956,38 @@ extension AppDatabaseRepo on AppDatabase {
         'UPDATE radio_history SET ended_at_ms = ?, recording_path = COALESCE(?, recording_path) WHERE id = ?',
         [_now(), recordingPath, id],
       );
+
+  /// Typed radio history rows (newest first) used by the History filter chips.
+  Future<List<DbRadioHistoryEntry>> radioHistoryEntries({
+    int limit = 50,
+  }) async {
+    final safeLimit = limit.clamp(1, 500);
+    final rows = await selectRows(
+      'SELECT id, station_id, started_at_ms, ended_at_ms, recording_path '
+      'FROM radio_history ORDER BY started_at_ms DESC LIMIT ?',
+      [Variable<int>(safeLimit)],
+    );
+    return rows
+        .map(
+          (r) => DbRadioHistoryEntry(
+            id: r.read<int>('id'),
+            stationId: r.read<String>('station_id'),
+            startedAtMs: r.read<int>('started_at_ms'),
+            endedAtMs: r.readNullable<int>('ended_at_ms'),
+            recordingPath: r.readNullable<String>('recording_path'),
+          ),
+        )
+        .toList();
+  }
+
+  /// Resolves a single saved/custom radio station by id, or `null` when unknown.
+  Future<rust.RadioStation?> radioStationById(String stationId) async {
+    final rows = await selectRows(
+      'SELECT * FROM radio_stations WHERE id = ? LIMIT 1',
+      [Variable<String>(stationId)],
+    );
+    return rows.isEmpty ? null : _radioStationFromRow(rows.first);
+  }
 
   Future<List<String>> radioHistory() async {
     final rows = await selectRows(
@@ -904,11 +1192,72 @@ extension AppDatabaseRepo on AppDatabase {
     String name, {
     String? address,
     String? fingerprint,
-  }) => customStatement(
-    'INSERT INTO sync_peers(id, name, address, fingerprint, created_at_ms) VALUES (?,?,?,?,?) '
-    'ON CONFLICT(id) DO UPDATE SET name=excluded.name, address=excluded.address, fingerprint=excluded.fingerprint',
-    [_uuid.v4(), name, address, fingerprint, _now()],
-  );
+  }) async {
+    final normalizedAddress = address?.trim();
+    if (normalizedAddress != null && normalizedAddress.isNotEmpty) {
+      final existing = await syncPeerByAddress(normalizedAddress);
+      if (existing != null) {
+        await customStatement(
+          'UPDATE sync_peers SET name=?, fingerprint=?, last_sync_at_ms=? WHERE id=?',
+          [name, fingerprint, _now(), existing['id'] as String],
+        );
+        return;
+      }
+    }
+    await customStatement(
+      'INSERT INTO sync_peers(id, name, address, fingerprint, last_sync_at_ms, created_at_ms) '
+      'VALUES (?,?,?,?,?,?)',
+      [_uuid.v4(), name, normalizedAddress, fingerprint, _now(), _now()],
+    );
+  }
+
+  /// Returns a stored sync/LAN peer by its `address`, or `null` when unknown.
+  Future<Map<String, dynamic>?> syncPeerByAddress(String address) async {
+    final rows = await selectRows(
+      'SELECT id, name, address, fingerprint, last_sync_at_ms, created_at_ms '
+      'FROM sync_peers WHERE address = ? ORDER BY created_at_ms DESC LIMIT 1',
+      [Variable<String>(address.trim())],
+    );
+    if (rows.isEmpty) return null;
+    final row = rows.first;
+    return {
+      'id': row.read<String>('id'),
+      'name': row.read<String>('name'),
+      'address': row.readNullable<String>('address'),
+      'fingerprint': row.readNullable<String>('fingerprint'),
+      'last_sync_at_ms': row.readNullable<int>('last_sync_at_ms'),
+      'created_at_ms': row.read<int>('created_at_ms'),
+    };
+  }
+
+  /// Lists known sync/LAN peers (newest first) for the device management UI.
+  Future<List<Map<String, dynamic>>> syncPeers() async {
+    final rows = await selectRows(
+      'SELECT id, name, address, fingerprint, last_sync_at_ms, created_at_ms '
+      'FROM sync_peers ORDER BY created_at_ms DESC',
+    );
+    return [
+      for (final row in rows)
+        {
+          'id': row.read<String>('id'),
+          'name': row.read<String>('name'),
+          'address': row.readNullable<String>('address'),
+          'fingerprint': row.readNullable<String>('fingerprint'),
+          'last_sync_at_ms': row.readNullable<int>('last_sync_at_ms'),
+          'created_at_ms': row.read<int>('created_at_ms'),
+        },
+    ];
+  }
+
+  /// Revokes a stored peer (device) by address; returns true when a row was removed.
+  Future<bool> deleteSyncPeerByAddress(String address) async {
+    final existing = await syncPeerByAddress(address);
+    if (existing == null) return false;
+    await customStatement('DELETE FROM sync_peers WHERE id = ?', [
+      existing['id'] as String,
+    ]);
+    return true;
+  }
 
   Future<void> addTrackedArtist(
     String displayName, {

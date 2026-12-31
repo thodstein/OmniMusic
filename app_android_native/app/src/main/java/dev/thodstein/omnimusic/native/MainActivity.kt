@@ -5,6 +5,7 @@ package dev.thodstein.omnimusic.native
 import android.Manifest
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -93,10 +94,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Calendar
-import java.util.Date
-import java.util.Locale
 
 private const val SECRET_VPN_NODES = "vpn.nodes"
 private const val SECRET_VPN_SUBSCRIPTION = "vpn.subscription"
@@ -115,6 +112,12 @@ class MainActivity : ComponentActivity() {
                 NativeApp()
             }
         }
+    }
+
+    // Alarm notifications open this activity with the omnimusic://alarm?id=<id> deep link.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
     }
 }
 
@@ -724,61 +727,13 @@ private fun NativeApp() {
         }
     }
 
-    // ---- In-app alarm check (foreground only, honest limitation of the native client) ----
+    // ---- Real alarms: re-arm persisted alarms on every app start --------------------------
+    // Covers alarms created before AlarmManager scheduling existed and re-applies exact alarms
+    // after the user grants exact-alarm access in system settings.
     LaunchedEffect(Unit) {
-        val db = runCatching { OmniDatabase.get(context) }.getOrNull() ?: return@LaunchedEffect
-        val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-        while (true) {
-            delay(20_000)
-            val alarms = runCatching { db.listAlarms() }.getOrDefault(emptyList())
-            if (alarms.isEmpty()) continue
-            val now = Calendar.getInstance()
-            val hour = now.get(Calendar.HOUR_OF_DAY)
-            val minute = now.get(Calendar.MINUTE)
-            val dayIndex = (now.get(Calendar.DAY_OF_WEEK) + 5) % 7
-            val today = dayFormat.format(Date())
-            for (alarm in alarms) {
-                if (!alarm.enabled) continue
-                if (alarm.hour != hour || alarm.minute != minute) continue
-                if (alarm.daysMask and (1 shl dayIndex) == 0) continue
-                if (alarm.lastFiredDate == today) continue
-                runCatching { db.markAlarmFired(alarm.id, today) }
-                showMessage("Будильник: ${alarm.label}")
-                val ref = alarm.sourceRef
-                when (alarm.sourceType) {
-                    "radio" ->
-                        radioStations?.firstOrNull { it.id == ref }?.let { playRadioStation(it) }
-                    "track" -> {
-                        val local = ref?.let { LibraryStore.localTrack(it) }
-                        if (local != null) {
-                            playLocalTrack(local)
-                        } else if (!ref.isNullOrBlank()) {
-                            val file = File(ref)
-                            if (file.isFile) {
-                                val item =
-                                    MediaItem
-                                        .Builder()
-                                        .setMediaId("local:alarm-${alarm.id}")
-                                        .setUri(Uri.fromFile(file))
-                                        .setMediaMetadata(
-                                            androidx.media3.common.MediaMetadata
-                                                .Builder()
-                                                .setTitle(alarm.label)
-                                                .setIsBrowsable(false)
-                                                .setIsPlayable(true)
-                                                .build(),
-                                        ).build()
-                                playItems(listOf(item))
-                            } else {
-                                showMessage("Файл будильника не найден: $ref")
-                            }
-                        }
-                    }
-                    else -> {
-                        if (controller?.isPlaying == false) controller?.play()
-                    }
-                }
-            }
+        withContext(Dispatchers.IO) {
+            val alarms = runCatching { OmniDatabase.get(context).listAlarms() }.getOrDefault(emptyList())
+            AlarmScheduler.rescheduleAll(context.applicationContext, alarms)
         }
     }
 

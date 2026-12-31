@@ -945,6 +945,133 @@ abstract class CoreBridge {
   String ytmDiagnosticsJson() => '{}';
   void resetYtmDiagnostics() {}
 
+  // ---- 0.8.0: word-level lyrics, AI translation, Cast/DLNA, Discord RPC, MPD ----------------
+
+  /// Parses TTML / YRC / LRC / plain lyrics into rich word-level lines JSON.
+  String lyricsParseRich({required String text}) {
+    final lines = <Map<String, dynamic>>[];
+    var index = 0;
+    for (final raw in text.split('\n')) {
+      final line = raw.trim();
+      if (line.isEmpty) continue;
+      final startMs = index * 2000;
+      index++;
+      lines.add({
+        'start_ms': startMs,
+        'end_ms': startMs + 2000,
+        'text': line,
+        'words': <Map<String, dynamic>>[],
+      });
+    }
+    return jsonEncode({
+      'format': 'plain',
+      'lines': lines,
+      'title': null,
+      'artist': null,
+    });
+  }
+
+  /// Shifts rich lyrics timestamps by [offsetMs] and returns lines JSON.
+  String lyricsApplyOffset({required String richJson, required int offsetMs}) =>
+      richJson;
+
+  /// Returns the active rich-lyrics line index for [positionMs], or `-1` when none.
+  int lyricsActiveLine({required String richJson, required int positionMs}) =>
+      -1;
+
+  /// Romanizes Cyrillic / kana / Chinese lyrics text.
+  String lyricsRomanize({required String text}) => text;
+
+  /// Loads a word-level lyrics sidecar (`.ttml`/`.yrc`/`.lrc`) next to a local audio file.
+  String? lyricsLoadSidecar({required String audioPath}) => null;
+
+  /// Opt-in AI translation through an OpenAI-compatible chat completions endpoint.
+  Future<String> lyricsTranslateAi({
+    required String text,
+    required String targetLang,
+    required String endpointUrl,
+    required String apiKey,
+    required String model,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => text;
+
+  Future<String> castDiscover({int timeoutMs = 3000}) async => '[]';
+  Future<String> castDeviceInfo({required String locationUrl}) async => '{}';
+  Future<String> castMediaServerStart({int port = 0}) async =>
+      throw StateError('Cast media server is unavailable');
+  Future<String> castMediaServerAddFile({
+    required String name,
+    required String path,
+  }) async => throw StateError('Cast media server is unavailable');
+  Future<String> castMediaServerAddProxy({
+    required String name,
+    required String url,
+  }) async => throw StateError('Cast media server is unavailable');
+  Future<bool> castMediaServerStop() async => false;
+  Future<String> castControl({
+    required String locationUrl,
+    required String action,
+    String argsJson = '{}',
+  }) async => throw StateError('Cast is unavailable');
+
+  bool discordAvailable() => false;
+  Future<void> discordConfigure({
+    required String clientId,
+    required bool enabled,
+  }) async {}
+  Future<void> discordUpdatePlayback({
+    required String title,
+    required String artist,
+    required String album,
+    required int positionMs,
+    required int durationMs,
+    String? artUrl,
+    required bool paused,
+  }) async {}
+  Future<void> discordClearActivity() async {}
+  Future<void> discordShutdown() async {}
+
+  Future<String> mpdStart({int port = 6600}) async => '{"port":0}';
+  bool mpdStop() => false;
+  String mpdStatusJson() => '{"running":false,"port":0}';
+  Future<void> mpdUpdateState({required String stateJson}) async {}
+  String mpdPollCommands() => '[]';
+
+  // ---- 0.8.0: read-only Clash API diagnostics ------------------------------------------------
+
+  Future<String> vpnClashSnapshot() async =>
+      throw StateError('VPN Clash API is unavailable');
+  Future<String> vpnClashProxyDelay({
+    required String proxyName,
+    required String testUrl,
+    int timeoutMs = 5000,
+  }) async => '{}';
+
+  // ---- 0.8.0: sandboxed JS plugins -----------------------------------------------------------
+
+  void pluginsConfigure({
+    required String dataDir,
+    required String trustedKeysJson,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) {}
+  String pluginsList() => '[]';
+  String pluginsInstallDir({required String path}) => '{}';
+  Future<String> pluginsInstallRepository({
+    required String indexUrl,
+    required String pluginId,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => '{}';
+  String pluginsSetEnabled({required String id, required bool enabled}) => '{}';
+  void pluginsRemove({required String id}) {}
+  Future<String> pluginsCall({
+    required String id,
+    required String operation,
+    required String argsJson,
+  }) async => '{}';
+
   // ---- Sprint 7: updater / endpoints ----------------------------------------------------------
   Future<rust.UpdateCheck> updaterCheck({
     required String repo,
@@ -1016,6 +1143,9 @@ abstract class CoreBridge {
     windowMs: windowMs,
     bands: bands,
   );
+
+  /// Drops cached PCM used by the spectrum visualizer (called on memory pressure).
+  void spectrumClearCache() {}
   Future<String> tagsReadJson({required String path}) async =>
       rust.tagsReadJson(path: path);
   Future<String> tagsWriteJson({
@@ -1427,6 +1557,200 @@ class NativeCoreBridge extends CoreBridge {
 
   @override
   void resetYtmDiagnostics() => rust.resetYtmDiagnostics();
+
+  @override
+  void spectrumClearCache() => rust.spectrumClearCache();
+
+  @override
+  String lyricsParseRich({required String text}) =>
+      rust.lyricsParseRich(text: text);
+
+  @override
+  String lyricsApplyOffset({required String richJson, required int offsetMs}) =>
+      rust.lyricsApplyOffset(richJson: richJson, offsetMs: offsetMs);
+
+  @override
+  int lyricsActiveLine({required String richJson, required int positionMs}) =>
+      rust.lyricsActiveLine(
+        richJson: richJson,
+        positionMs: BigInt.from(positionMs),
+      );
+
+  @override
+  String lyricsRomanize({required String text}) =>
+      rust.lyricsRomanize(text: text);
+
+  @override
+  String? lyricsLoadSidecar({required String audioPath}) =>
+      rust.lyricsLoadSidecar(audioPath: audioPath);
+
+  @override
+  Future<String> lyricsTranslateAi({
+    required String text,
+    required String targetLang,
+    required String endpointUrl,
+    required String apiKey,
+    required String model,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.lyricsTranslateAi(
+    text: text,
+    targetLang: targetLang,
+    endpointUrl: endpointUrl,
+    apiKey: apiKey,
+    model: model,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<String> castDiscover({int timeoutMs = 3000}) =>
+      rust.castDiscover(timeoutMs: BigInt.from(timeoutMs));
+
+  @override
+  Future<String> castDeviceInfo({required String locationUrl}) =>
+      rust.castDeviceInfo(locationUrl: locationUrl);
+
+  @override
+  Future<String> castMediaServerStart({int port = 0}) =>
+      rust.castMediaServerStart(port: port);
+
+  @override
+  Future<String> castMediaServerAddFile({
+    required String name,
+    required String path,
+  }) => rust.castMediaServerAddFile(name: name, path: path);
+
+  @override
+  Future<String> castMediaServerAddProxy({
+    required String name,
+    required String url,
+  }) => rust.castMediaServerAddProxy(name: name, url: url);
+
+  @override
+  Future<bool> castMediaServerStop() => rust.castMediaServerStop();
+
+  @override
+  Future<String> castControl({
+    required String locationUrl,
+    required String action,
+    String argsJson = '{}',
+  }) => rust.castControl(
+    locationUrl: locationUrl,
+    action: action,
+    argsJson: argsJson,
+  );
+
+  @override
+  bool discordAvailable() => rust.discordAvailable();
+
+  @override
+  Future<void> discordConfigure({
+    required String clientId,
+    required bool enabled,
+  }) => rust.discordConfigure(clientId: clientId, enabled: enabled);
+
+  @override
+  Future<void> discordUpdatePlayback({
+    required String title,
+    required String artist,
+    required String album,
+    required int positionMs,
+    required int durationMs,
+    String? artUrl,
+    required bool paused,
+  }) => rust.discordUpdatePlayback(
+    title: title,
+    artist: artist,
+    album: album,
+    positionMs: BigInt.from(positionMs),
+    durationMs: BigInt.from(durationMs),
+    artUrl: artUrl,
+    paused: paused,
+  );
+
+  @override
+  Future<void> discordClearActivity() => rust.discordClearActivity();
+
+  @override
+  Future<void> discordShutdown() => rust.discordShutdown();
+
+  @override
+  Future<String> mpdStart({int port = 6600}) => rust.mpdStart(port: port);
+
+  @override
+  bool mpdStop() => rust.mpdStop();
+
+  @override
+  String mpdStatusJson() => rust.mpdStatusJson();
+
+  @override
+  Future<void> mpdUpdateState({required String stateJson}) =>
+      rust.mpdUpdateState(stateJson: stateJson);
+
+  @override
+  String mpdPollCommands() => rust.mpdPollCommands();
+
+  @override
+  Future<String> vpnClashSnapshot() => rust.vpnClashSnapshot();
+
+  @override
+  Future<String> vpnClashProxyDelay({
+    required String proxyName,
+    required String testUrl,
+    int timeoutMs = 5000,
+  }) => rust.vpnClashProxyDelay(
+    proxyName: proxyName,
+    testUrl: testUrl,
+    timeoutMs: BigInt.from(timeoutMs),
+  );
+
+  @override
+  void pluginsConfigure({
+    required String dataDir,
+    required String trustedKeysJson,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.pluginsConfigure(
+    dataDir: dataDir,
+    trustedKeysJson: trustedKeysJson,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  String pluginsList() => rust.pluginsList();
+
+  @override
+  String pluginsInstallDir({required String path}) =>
+      rust.pluginsInstallDir(path: path);
+
+  @override
+  Future<String> pluginsInstallRepository({
+    required String indexUrl,
+    required String pluginId,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.pluginsInstallRepository(
+    indexUrl: indexUrl,
+    pluginId: pluginId,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  String pluginsSetEnabled({required String id, required bool enabled}) =>
+      rust.pluginsSetEnabled(id: id, enabled: enabled);
+
+  @override
+  void pluginsRemove({required String id}) => rust.pluginsRemove(id: id);
+
+  @override
+  Future<String> pluginsCall({
+    required String id,
+    required String operation,
+    required String argsJson,
+  }) => rust.pluginsCall(id: id, operation: operation, argsJson: argsJson);
 }
 
 /// Default provider; `main()` wires the initialized Rust bridge, tests override with a fake.

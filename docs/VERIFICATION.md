@@ -824,3 +824,83 @@ SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`), запушен в `origin`
     `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5` (тот же ключ);
   - `cargo xtask apk-size-check`: APK 45.5 MiB (139 записей, `arm64-v8a`, libs OK), Windows ZIP
     65.8 MiB (42 записи, `omnimusic.exe=true sing-box.exe=true`) — `apk-size-check: OK`.
+
+## 16. Релиз 0.8.0 — полное закрытие экосистемы и заглушек (2027-01-01)
+
+### 16.1. Что сделано
+
+- **Плагины:** `rust_core/crates/plugins` (Boa JS, свежий контекст на вызов, лимиты итераций/стека/
+  таймаута, `omni.fetch` через `NetworkClient` с allowlist и https-only/loopback-исключением,
+  ed25519-подпись канонического манифеста+entry, установка из папки и репозитория с SHA-256,
+  capability-проверки), `core_api`/FRB (`plugins_configure/list/install_dir/install_repository/
+set_enabled/remove/call`), `ExtensionsPage` («Расширения»): плагины, доверенные ключи,
+  Cast/DLNA, Discord RPC, MPD.
+- **Cast/DLNA:** `rust_core/crates/cast` — SSDP M-SEARCH (MediaRenderer/DIAL), разбор UPnP
+  description, AVTransport SOAP, `LocalMediaServer` (токен, Range 206/416, локальные файлы и
+  прокси-стримы); `core_api`/FRB (`cast_*`), UI-секция поиска/подключения/управления.
+- **Discord RPC:** `rust_core/crates/discord_rpc` — локальный IPC (named pipe/Unix), handshake/op1/
+  ping-pong, reconnect/backoff, валидация activity; opt-in синхронизация с плеером
+  (`DiscordPresenceSync`), сохранение id в secure storage.
+- **MPD:** `rust_core/crates/mpd` — MPD 0.23.5 (`status`, `currentsong`, `playlistinfo`, транспорт,
+  `seek/setvol/volume/flags/shuffle/delete/move/swap/add/clear/idle/noidle/commands`), `core_api`
+  backend с мостом команд в Flutter (`mpd_update_state`/`mpd_poll_commands`), UI-управление и
+  трансляция очереди плеера.
+- **Clash API:** `vpn_engine` поднимает `experimental.clash_api` только на loopback со случайным
+  16-байтовым секретом (валидатор запрещает внешний controller/external_ui), read-only снимок
+  `/version`/`/connections`/`/proxies` и delay-тест `/proxies/<name>/delay`, карточка в
+  «Диагностике»; `generate_singbox_config_with_clash` + тесты.
+- **LAN/TLS:** mDNS-анонс `_omnimusic._tcp.local.` (`mdns-sd`, best-effort) + discovery, проверка
+  `certFingerprint` пира при Handoff/Jam (отказ при подмене), отзыв устройства (`revokePeer`),
+  ротация пейринга сервера, pinned TLS-клиент синхронизации проходит через in-app SOCKS5
+  (`NetworkClient::proxy_port_for_url` + `build_pinned_reqwest_client`).
+- **Лирика 2.0:** `lyrics::rich` (TTML/YRC/LRC/plain → `LyricsRich`, слова, offset, active line,
+  романизация ru/ja/zh через `pinyin`), `lyrics_parse_rich/apply_offset/active_line/romanize/
+translate_ai/load_sidecar` в core_api/FRB; `lyrics_rich.dart`, karaoke-рендер по словам и
+  пропорциональный LRC-fill, сайдкары `.ttml/.yrc/.lrc`, романизация, сдвиг ±0.5 c, AI-перевод
+  (OpenAI-совместимый endpoint, ключ в secure storage), quick-mute, sleep fade.
+- **Загрузки 2.0:** очередь `downloads` (репозиторий + `DownloadsController`): альбом/плейлист/
+  избранное, дедуп, параллельность 1–3 (Eco/Travel → 1), пауза/возобновление/отмена/повтор/
+  очистка, персистентность paused/concurrency, UI-карточка очереди.
+- **Волна/библиотека/радио/плеер:** полки «В этот день», «На репите», «Забытые»; UI бан-листа с
+  перефильтрацией волны; маркеры глав на прогрессе с seek; чипы Избранное/История; импорт M3U/PLS
+  (парсер + диалог); fade-in будильника; живые ICY-титры в `now_playing_log`; фоновый autofill
+  `track_features` (после сканирования/воспроизведения, с прогрессом в «Диагностике»);
+  `spectrum_frame` LRU-кэш PCM на 3 трека без блокировки во время декодирования; DSP spatial
+  width/reverb; удалён stub `start_stream_recording` из `RadioProvider`.
+- **UX/Windows:** Canvas-арт, Share Card PNG, онбординг-тур, плотный desktop, темы (импорт/экспорт),
+  Windows runner: трей с меню, close-to-tray, глобальные медиа-клавиши, click-through HUD,
+  MethodChannel-команды/события; `InkRipple` вместо несовместимого с SkSL `InkSparkle`.
+- **Native Android:** `AlarmScheduler`/`AlarmReceiver`/`BootReceiver`/`NativeNotifications`,
+  `OmniTileService`, Android TV (leanback/banner), полный `values-en` перевод, JVM-тесты
+  `AlarmSchedulerTest` (12) и `LocalizationParityTest` (3) + существующие (всего 53 теста, зелёные
+  локально `gradlew :app:testDebugUnitTest`).
+- **Версии:** Flutter `0.8.0+12`, native 12/`0.8.0`, Rust workspace `0.8.0`, `kBackupAppVersion=0.8.0`.
+
+### 16.2. Проверки
+
+- Rust: `cargo test --manifest-path rust_core/Cargo.toml --workspace` — **416 тестов** в 54
+  test-бинарниках, 0 failed (включая `plugins` 37, `cast` 49, `discord_rpc` 31, `mpd` 50,
+  `lyrics` 10, `vpn_engine` 23, `dsp` 9, `sync_engine` 18); `cargo xtask codegen` — OK
+  (с `RUSTC_BOOTSTRAP=1` для cargo-expand на stable).
+- Native Android: `gradlew :app:testDebugUnitTest` — `BUILD SUCCESSFUL`, 53 JVM-теста, 0 падений.
+- `cargo xtask check-all` — **20/20 PASS** (`check-all: ALL PASSED`), Rust — **470 тестов**
+  (60 test-бинарников/сьютов, 0 failed), Flutter — **186 тестов PASS** (`All tests passed!`),
+  `flutter analyze --no-pub` — `No issues found!`; `audit:empty-catch` зелёный.
+- `cargo xtask bench --out target/bench-report.json` — **10/10 метрик в бюджете** (wave generate
+  417 ms, rank_smart_replace 273 ms, SplitRouter 1694 ns/op, upsert 10k 2092 ms, FTS5 0.47 ms).
+- `dart format --output=none --set-exit-if-changed app/lib app/test` — 114 файлов, 0 изменений.
+- Новые Flutter-тесты: `lyrics_rich_test` 15, `downloads_queue_test` 9, `extensions_test` 5,
+  `radio_wave_extras_test` 18, `ux_pack_test` 19, `windows_integration_test` 10,
+  `sync_security_test` 5, `icy_title_test` 2, `track_features_autofill_test` 2.
+
+### 16.3. Честные ограничения 0.8.0
+
+- Flutter-интерфейс остаётся на русском (ARB ru/en и выбор языка не завершены; native-строки ru/en
+  готовы). Авто-синхронизация по расписанию/изменению и офлайн-дельта-очередь не реализованы.
+- Native TLS/LAN auth UI не подключён (UniFFI-обёртки TLS/LAN не добавлены в этом объёме).
+- MPD `consume` не поддерживается плеером (явно отражается как `consume: false`); отмена активной
+  загрузки Rust помечает запись и игнорирует результат (без реального abort); Cast — DLNA-рендереры
+  без DIAL/Chromecast; микрофонное распознавание, native-виджеты, визуальный редактор
+  Smart-playlists не сделаны.
+- Windows C++ runner (трей/хуки/click-through) и релизная сборка APK проверяются в CI; локально
+  C++ не компилировался. Живой device/DHU/AVRCP и YouTube из РФ недоступны в среде.

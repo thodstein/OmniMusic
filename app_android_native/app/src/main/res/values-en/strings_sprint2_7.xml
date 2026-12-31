@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tools tab -->
+    <string name="tab_tools">Tools</string>
+
+    <!-- My Wave offline planner -->
+    <string name="wave_generate">Generate wave</string>
+    <string name="wave_generating">Generating…</string>
+    <string name="wave_plan_empty">Wave is empty: no suitable tracks</string>
+    <string name="wave_plan_ready">Wave is ready: %1$d track(s)</string>
+    <string name="wave_plan_reason">%1$s</string>
+    <string name="wave_plan_tracks_title">Wave plan (%1$d)</string>
+
+    <!-- Search download -->
+    <string name="search_download">Download</string>
+    <string name="search_download_started">Downloading: %1$s…</string>
+    <string name="search_download_done">Saved: %1$s</string>
+
+    <!-- Radio Browser search -->
+    <string name="radio_search_label">Search Radio Browser</string>
+    <string name="radio_search_action">Search</string>
+
+    <!-- Tools: lyrics / storage / updater / history -->
+    <string name="tools_lyrics_title">Lyrics (LRCLIB → NetEase → YTM)</string>
+    <string name="tools_lyrics_title_label">Track title</string>
+    <string name="tools_lyrics_artist_label">Artists (comma-separated)</string>
+    <string name="tools_lyrics_action">Find lyrics</string>
+    <string name="tools_loading">Loading…</string>
+    <string name="tools_storage_title">Storage</string>
+    <string name="tools_storage_summary">Cache: %1$d B · Downloads: %2$d B · Recordings: %3$d B · Files: %4$d</string>
+    <string name="tools_storage_refresh">Scan storage</string>
+    <string name="tools_updater_title">Updates</string>
+    <string name="tools_updater_repo_label">GitHub repository</string>
+    <string name="tools_updater_action">Check for updates</string>
+    <string name="tools_history_title">Listening history (SQLite v2)</string>
+    <string name="tools_history_count">Entries: %1$d</string>
+    <string name="tools_history_refresh">Refresh history</string>
+</resources>

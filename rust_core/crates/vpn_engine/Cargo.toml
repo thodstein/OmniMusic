@@ -12,6 +12,7 @@ hex.workspace = true
 network = { path = "../network" }
 percent-encoding.workspace = true
 plugin_traits = { path = "../plugin_traits" }
+rand.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

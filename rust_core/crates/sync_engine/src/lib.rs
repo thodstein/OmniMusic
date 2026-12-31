@@ -247,7 +247,10 @@ impl SyncClient {
         let server_url = server_url.into().trim_end_matches('/').to_string();
         let is_https = server_url.to_ascii_lowercase().starts_with("https://");
         let pinned_http = if is_https && tls.requires_pin() {
-            Some(build_pinned_reqwest_client(&tls)?)
+            let proxy_port = network
+                .proxy_port_for_url(&server_url)
+                .map_err(|err| format!("sync server route unavailable: {err}"))?;
+            Some(build_pinned_reqwest_client(&tls, proxy_port)?)
         } else {
             None
         };

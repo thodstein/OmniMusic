@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:audio_service/audio_service.dart';
@@ -103,6 +104,7 @@ class AudioSnapshot {
     this.error,
     this.detectedFormat,
     this.detectedSampleRateHz,
+    this.icyTitle,
   });
 
   final bool playing;
@@ -114,6 +116,9 @@ class AudioSnapshot {
   final String? detectedFormat;
   final int? detectedSampleRateHz;
 
+  /// Live ICY / stream metadata title reported by the player backend (radio streams).
+  final String? icyTitle;
+
   AudioSnapshot copyWith({
     bool? playing,
     bool? buffering,
@@ -124,6 +129,8 @@ class AudioSnapshot {
     bool clearError = false,
     String? detectedFormat,
     int? detectedSampleRateHz,
+    String? icyTitle,
+    bool clearIcyTitle = false,
   }) {
     return AudioSnapshot(
       playing: playing ?? this.playing,
@@ -134,8 +141,76 @@ class AudioSnapshot {
       error: clearError ? null : (error ?? this.error),
       detectedFormat: detectedFormat ?? this.detectedFormat,
       detectedSampleRateHz: detectedSampleRateHz ?? this.detectedSampleRateHz,
+      icyTitle: clearIcyTitle ? null : (icyTitle ?? this.icyTitle),
     );
   }
+}
+
+/// Extracts a live stream title from the raw `metadata` / `media-title` property reported by
+/// libmpv. Handles JSON objects, `key: value` lines and `key=value` lines; returns `null` when
+/// no non-empty title is present.
+String? extractIcyTitle(String raw) {
+  final text = raw.trim();
+  if (text.isEmpty) return null;
+  String? pick(Map<dynamic, dynamic> map) {
+    for (final key in const [
+      'icy-title',
+      'icy_title',
+      'StreamTitle',
+      'streamtitle',
+      'title',
+      'Title',
+    ]) {
+      final value = map[key];
+      if (value != null && value.toString().trim().isNotEmpty) {
+        return value.toString().trim();
+      }
+    }
+    return null;
+  }
+
+  if (text.startsWith('{')) {
+    try {
+      final decoded = jsonDecode(text);
+      if (decoded is Map) {
+        final found = pick(decoded);
+        if (found != null) return found;
+      }
+    } catch (_) {
+      // Not JSON; fall through to the line-based formats below.
+    }
+  }
+  for (final line in text.split(RegExp(r'[\r\n]+'))) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) continue;
+    final sepColon = trimmed.indexOf(':');
+    final sepEq = trimmed.indexOf('=');
+    int sep;
+    if (sepColon <= 0) {
+      sep = sepEq;
+    } else if (sepEq <= 0) {
+      sep = sepColon;
+    } else {
+      sep = sepColon < sepEq ? sepColon : sepEq;
+    }
+    if (sep <= 0) continue;
+    final key = trimmed.substring(0, sep).trim().toLowerCase();
+    final value = trimmed.substring(sep + 1).trim();
+    if (value.isEmpty) continue;
+    if (key == 'icy-title' ||
+        key == 'icy_title' ||
+        key == 'streamtitle' ||
+        key == 'title' ||
+        key == 'media-title') {
+      return value;
+    }
+  }
+  // A single bare line without a key is treated as the title only when it looks like a
+  // "Artist - Title" pair or a plain station title.
+  if (!text.contains('\n') && !text.contains(':')) {
+    return text;
+  }
+  return null;
 }
 
 /// One playback request produced by resolving a local/CUE/YTM/radio source.
@@ -284,6 +359,8 @@ class MediaKitAudioEngine implements AudioEngine, CrossfadeCapable {
   double _duckFactor = 1.0;
   Timer? _fadeTimer;
   Timer? _microTimer;
+  Timer? _icyTimer;
+  bool _icyPollBusy = false;
   Completer<void>? _fadeCompleter;
   Completer<bool>? _microCompleter;
   int _fadeToken = 0;
@@ -413,6 +490,36 @@ class MediaKitAudioEngine implements AudioEngine, CrossfadeCapable {
       await _initAndroidAudioService();
     } else if (Platform.isWindows) {
       await _initWindowsSmtc();
+    }
+    _icyTimer = Timer.periodic(
+      const Duration(milliseconds: 1500),
+      (_) => unawaited(_pollIcyMetadata()),
+    );
+  }
+
+  /// Polls libmpv's live stream metadata (`metadata` map with `icy-title`, then `media-title`)
+  /// while playing. The UI layer records new titles into `now_playing_log` for radio items.
+  Future<void> _pollIcyMetadata() async {
+    if (_icyPollBusy || !_snapshot.playing) return;
+    final platform = _player.platform;
+    if (platform is! NativePlayer) return;
+    _icyPollBusy = true;
+    try {
+      var title = extractIcyTitle(await platform.getProperty('metadata'));
+      title ??= extractIcyTitle(await platform.getProperty('media-title'));
+      final trimmed = title?.trim();
+      if (trimmed != null &&
+          trimmed.isNotEmpty &&
+          trimmed != _snapshot.icyTitle) {
+        _emit(_snapshot.copyWith(icyTitle: trimmed));
+      }
+    } catch (error) {
+      debugPrint(
+        'OmniMusic: ICY metadata poll skipped: '
+        '${sanitizePlaybackError(error.toString())}',
+      );
+    } finally {
+      _icyPollBusy = false;
     }
   }
 
@@ -627,6 +734,7 @@ class MediaKitAudioEngine implements AudioEngine, CrossfadeCapable {
         position: request.startPosition,
       ),
     );
+    // A new request starts with fresh live metadata; stale ICY titles must not leak across tracks.
 
     final handler = _handler;
     if (handler != null) {
@@ -1060,6 +1168,8 @@ class MediaKitAudioEngine implements AudioEngine, CrossfadeCapable {
   Future<void> dispose() async {
     _cancelCrossfadeTimer();
     _cancelMicroFadeTimer();
+    _icyTimer?.cancel();
+    _icyTimer = null;
     for (final sub in _subscriptions) {
       await sub.cancel();
     }

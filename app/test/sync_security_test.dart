@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:omnimusic/core/app_intents.dart';
 import 'package:omnimusic/core/core_bridge.dart';
 import 'package:omnimusic/core/database/app_database.dart';
+import 'package:omnimusic/core/database/app_database_repo.dart';
 import 'package:omnimusic/core/platform_services.dart';
 import 'package:omnimusic/core/providers.dart';
 import 'package:omnimusic/core/secret_store.dart';
@@ -367,4 +368,114 @@ void main() {
     ) as OmniPairIntent?;
     expect(legacy?.pairingJson, isNull);
   });
+
+  test(
+    'Handoff rejects a changed peer fingerprint and revoke forgets the device',
+    () async {
+      final (db, dir) = await _openDb();
+      addTearDown(() async {
+        await db.closeDatabase();
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+      final bridge = _SecurityBridge();
+      final secrets = FakeSecretStore();
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          audioEngineProvider.overrideWithValue(FakeAudioEngine()),
+          platformServicesProvider.overrideWithValue(FakePlatformServices()),
+          coreBridgeProvider.overrideWithValue(bridge),
+          vpnSecretStoreProvider.overrideWithValue(FakeVpnSecretStore()),
+          secretStoreProvider.overrideWithValue(secrets),
+          storageRootProvider.overrideWithValue(dir.path),
+        ],
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(syncControllerProvider.notifier);
+
+      final pairingA = jsonEncode({
+        'peerId': 'host-a',
+        'lanToken': 'aa' * 32,
+        'certFingerprint': 'aa11',
+      });
+      await controller.setPeer('192.168.1.30:8765', pairingJson: pairingA);
+      await controller.handoffTo('192.168.1.30:8765');
+      expect(container.read(syncControllerProvider).error, isNull);
+      expect(bridge.clientMethod, 'set');
+      final stored = await db.syncPeerByAddress('192.168.1.30:8765');
+      expect(stored?['fingerprint'], 'aa11');
+
+      // Same address, different certificate fingerprint → Handoff must refuse before sending state.
+      bridge.clientMethod = null;
+      final pairingB = jsonEncode({
+        'peerId': 'host-a',
+        'lanToken': 'aa' * 32,
+        'certFingerprint': 'bb22',
+      });
+      await controller.setPeer('192.168.1.30:8765', pairingJson: pairingB);
+      await controller.handoffTo('192.168.1.30:8765');
+      expect(
+        container.read(syncControllerProvider).error,
+        contains('отпечаток'),
+      );
+      expect(bridge.clientMethod, isNull);
+
+      // Revoking removes the stored peer + pairing; a new handoff is possible again.
+      await controller.revokePeer('192.168.1.30:8765');
+      expect(await db.syncPeerByAddress('192.168.1.30:8765'), isNull);
+      final storedMap =
+          jsonDecode(secrets.values['lan.peerPairings'] ?? '{}') as Map;
+      expect(storedMap.containsKey('192.168.1.30:8765'), isFalse);
+
+      await controller.setPeer('192.168.1.30:8765', pairingJson: pairingB);
+      await controller.handoffTo('192.168.1.30:8765');
+      expect(container.read(syncControllerProvider).error, isNull);
+      expect(bridge.clientMethod, 'set');
+      final refreshed = await db.syncPeerByAddress('192.168.1.30:8765');
+      expect(refreshed?['fingerprint'], 'bb22');
+    },
+  );
+
+  test(
+    'rotateServerPairing restarts a running server with a fresh pairing',
+    () async {
+      final (db, dir) = await _openDb();
+      addTearDown(() async {
+        await db.closeDatabase();
+        if (dir.existsSync()) dir.deleteSync(recursive: true);
+      });
+      final bridge = _SecurityBridge();
+      final secrets = FakeSecretStore();
+      final container = ProviderContainer(
+        overrides: [
+          appDatabaseProvider.overrideWithValue(db),
+          audioEngineProvider.overrideWithValue(FakeAudioEngine()),
+          platformServicesProvider.overrideWithValue(FakePlatformServices()),
+          coreBridgeProvider.overrideWithValue(bridge),
+          vpnSecretStoreProvider.overrideWithValue(FakeVpnSecretStore()),
+          secretStoreProvider.overrideWithValue(secrets),
+          storageRootProvider.overrideWithValue(dir.path),
+        ],
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(syncControllerProvider.notifier);
+
+      await controller.lanStart(8765, 'Host');
+      expect(container.read(syncControllerProvider).lanRunning, isTrue);
+      expect(
+        container.read(syncControllerProvider).lanPairing,
+        bridge.lanPairingValue,
+      );
+
+      final freshPairing = jsonEncode({
+        'peerId': 'peer-2',
+        'lanToken': 'ff' * 32,
+      });
+      bridge.lanPairingValue = freshPairing;
+      await controller.rotateServerPairing(port: 8765, hostName: 'Host');
+      expect(bridge.lanStartCalls, 2);
+      expect(container.read(syncControllerProvider).lanPairing, freshPairing);
+      expect(secrets.values['lan.serverPairing'], freshPairing);
+    },
+  );
 }

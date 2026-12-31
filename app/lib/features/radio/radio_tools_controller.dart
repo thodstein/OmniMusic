@@ -2,6 +2,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
@@ -16,12 +17,15 @@ import '../../src/rust/api.dart' as rust;
 import '../downloads/downloads_controller.dart';
 import '../player/player_controller.dart';
 import '../vpn/vpn_controller.dart';
+import 'radio_catalog.dart';
+import 'radio_playlist_import.dart';
 
 class RadioToolsState {
   const RadioToolsState({
     this.results = const [],
     this.saved = const [],
     this.favorites = const {},
+    this.history = const [],
     this.selected,
     this.icy,
     this.recording,
@@ -36,6 +40,7 @@ class RadioToolsState {
   final List<rust.RadioStation> results;
   final List<rust.RadioStation> saved;
   final Set<String> favorites;
+  final List<DbRadioHistoryEntry> history;
   final rust.RadioStation? selected;
   final rust.IcyMetadataEvent? icy;
   final rust.RadioRecordingStatus? recording;
@@ -50,6 +55,7 @@ class RadioToolsState {
     List<rust.RadioStation>? results,
     List<rust.RadioStation>? saved,
     Set<String>? favorites,
+    List<DbRadioHistoryEntry>? history,
     rust.RadioStation? selected,
     rust.IcyMetadataEvent? icy,
     rust.RadioRecordingStatus? recording,
@@ -64,6 +70,7 @@ class RadioToolsState {
     results: results ?? this.results,
     saved: saved ?? this.saved,
     favorites: favorites ?? this.favorites,
+    history: history ?? this.history,
     selected: selected ?? this.selected,
     icy: icy ?? this.icy,
     recording: recording ?? this.recording,
@@ -82,12 +89,18 @@ class RadioToolsController extends Notifier<RadioToolsState> {
   late CoreBridge _bridge;
   late PlatformServices _platform;
   Timer? _alarmTimer;
+  Timer? _alarmFadeTimer;
+  double _alarmFadeTarget = 1.0;
 
   @override
   RadioToolsState build() {
     _bridge = ref.watch(coreBridgeProvider);
     _platform = ref.watch(platformServicesProvider);
-    ref.onDispose(() => _alarmTimer?.cancel());
+    ref.onDispose(() {
+      _alarmTimer?.cancel();
+      _alarmFadeTimer?.cancel();
+      _alarmFadeTimer = null;
+    });
     return const RadioToolsState();
   }
 
@@ -105,10 +118,12 @@ class RadioToolsController extends Notifier<RadioToolsState> {
       final db = ref.read(appDatabaseProvider);
       final saved = await db.savedRadioStations();
       final favorites = (await db.favoriteRadioIds()).toSet();
+      final history = await db.radioHistoryEntries(limit: 50);
       final nowPlaying = await db.nowPlayingEntries(limit: 100);
       state = state.copyWith(
         saved: saved,
         favorites: favorites,
+        history: history,
         nowPlaying: nowPlaying,
       );
       await refreshAlarms();
@@ -230,6 +245,154 @@ class RadioToolsController extends Notifier<RadioToolsState> {
     }
   }
 
+  static String _customImportId(String name, String url) {
+    final slug = name
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9а-яё]+', caseSensitive: false), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+    final base = slug.isEmpty ? 'station' : slug;
+    var hash = 0x811c9dc5;
+    for (final unit in url.codeUnits) {
+      hash ^= unit;
+      hash = (hash * 0x01000193) & 0xffffffff;
+    }
+    return 'custom-$base-${hash.toRadixString(16).padLeft(8, '0')}';
+  }
+
+  /// Imports parsed playlist entries as custom stations. Duplicates (by stream URL) are skipped
+  /// and failed rows are counted instead of aborting the whole batch.
+  Future<({int imported, int skipped, int failed})> importPlaylistStations(
+    List<RadioPlaylistEntry> entries, {
+    bool play = false,
+  }) async {
+    var imported = 0;
+    var skipped = 0;
+    var failed = 0;
+    try {
+      final db = ref.read(appDatabaseProvider);
+      final saved = await db.savedRadioStations();
+      final existingUrls = {for (final s in saved) s.streamUrl.trim()};
+      final takenIds = {for (final s in saved) s.id};
+      for (final entry in entries) {
+        final url = entry.url.trim();
+        if (!(url.startsWith('http://') || url.startsWith('https://'))) {
+          failed++;
+          continue;
+        }
+        if (!existingUrls.add(url)) {
+          skipped++;
+          continue;
+        }
+        final name = entry.name.trim().isEmpty ? url : entry.name.trim();
+        final baseId = _customImportId(name, url);
+        var id = baseId;
+        var suffix = 2;
+        while (takenIds.contains(id)) {
+          id = '$baseId-$suffix';
+          suffix++;
+        }
+        final station = rust.RadioStation(
+          id: id,
+          name: name,
+          streamUrl: url,
+          countryCode: 'XX',
+          tags: const [],
+          codec: 'MP3',
+          bitrateKbps: 128,
+          regionRoute: url.endsWith('.ru')
+              ? rust.RegionRoute.directRf
+              : rust.RegionRoute.proxyEu,
+          isCustom: true,
+        );
+        try {
+          await db.upsertRadioStation(station);
+          takenIds.add(id);
+          imported++;
+          if (play) {
+            state = state.copyWith(selected: station);
+            _play(station);
+          }
+        } catch (error) {
+          failed++;
+          debugPrint(
+            'OmniMusic: radio import station skipped (${error.runtimeType})',
+          );
+        }
+      }
+      await refresh();
+      state = state.copyWith(
+        info:
+            'Импорт радио: добавлено $imported, пропущено $skipped, ошибок $failed',
+        error: failed > 0 ? 'Импорт радио: не удалось добавить $failed' : null,
+      );
+    } catch (error) {
+      state = state.copyWith(error: 'Импорт радио: $error');
+    }
+    return (imported: imported, skipped: skipped, failed: failed);
+  }
+
+  /// Resolves a radio history row to a saved/custom/catalog station and plays it.
+  Future<bool> playHistoryEntry(DbRadioHistoryEntry entry) async {
+    rust.RadioStation? station;
+    for (final s in state.saved) {
+      if (s.id == entry.stationId) {
+        station = s;
+        break;
+      }
+    }
+    if (station == null) {
+      try {
+        station = await ref
+            .read(appDatabaseProvider)
+            .radioStationById(entry.stationId);
+      } catch (error) {
+        debugPrint(
+          'OmniMusic: radio history lookup skipped (${error.runtimeType})',
+        );
+      }
+    }
+    if (station == null) {
+      try {
+        final catalog = await ref.read(radioCatalogProvider.future);
+        for (final e in catalog) {
+          if (e.id == entry.stationId) {
+            station = rust.RadioStation(
+              id: e.id,
+              name: e.name,
+              streamUrl: e.streamUrl,
+              homepage: e.homepage,
+              faviconUrl: e.faviconUrl,
+              countryCode: e.countryCode,
+              tags: e.tags,
+              codec: e.codec,
+              bitrateKbps: e.bitrateKbps,
+              regionRoute: switch (e.regionRoute) {
+                'DirectRF' => rust.RegionRoute.directRf,
+                'ProxyEU' => rust.RegionRoute.proxyEu,
+                _ => rust.RegionRoute.auto,
+              },
+              isCustom: false,
+            );
+            break;
+          }
+        }
+      } catch (error) {
+        debugPrint(
+          'OmniMusic: radio catalog history fallback skipped (${error.runtimeType})',
+        );
+      }
+    }
+    if (station == null) {
+      state = state.copyWith(
+        error: 'Радио: станция «${entry.stationId}» не найдена',
+      );
+      return false;
+    }
+    play(station);
+    state = state.copyWith(info: 'История радио: ${station.name}');
+    return true;
+  }
+
   void select(rust.RadioStation station) {
     state = state.copyWith(selected: station, info: 'Выбрана: ${station.name}');
   }
@@ -281,8 +444,9 @@ class RadioToolsController extends Notifier<RadioToolsState> {
       state = state.copyWith(
         nowPlaying: await db.nowPlayingEntries(limit: 100),
       );
-    } catch (_) {
+    } catch (error) {
       // Now-playing log is best-effort while playback continues.
+      debugPrint('OmniMusic: now-playing log skipped (${error.runtimeType})');
     }
   }
 
@@ -578,7 +742,7 @@ class RadioToolsController extends Notifier<RadioToolsState> {
     int daysMask = 127,
     String sourceType = 'radio',
     String? sourceRef,
-    int fadeSeconds = 30,
+    int fadeSeconds = 60,
   }) async {
     try {
       await ref
@@ -622,6 +786,7 @@ class RadioToolsController extends Notifier<RadioToolsState> {
   }
 
   Future<void> deleteAlarm(String id) async {
+    await cancelAlarmFade(restoreVolume: true);
     await ref.read(appDatabaseProvider).deleteAlarm(id);
     await _platform.cancelAlarm(id);
     await refreshAlarms();
@@ -684,6 +849,87 @@ class RadioToolsController extends Notifier<RadioToolsState> {
     return _triggerAlarm(alarm);
   }
 
+  /// Cancels an in-flight alarm fade-in ramp; optionally restores the pre-alarm volume.
+  Future<void> cancelAlarmFade({bool restoreVolume = false}) async {
+    final hadTimer = _alarmFadeTimer != null;
+    _alarmFadeTimer?.cancel();
+    _alarmFadeTimer = null;
+    if (!restoreVolume || !hadTimer) return;
+    await _restoreAlarmVolume(_alarmFadeTarget);
+  }
+
+  Future<void> _restoreAlarmVolume(double target) async {
+    if (!ref.mounted) return;
+    try {
+      await ref
+          .read(playerControllerProvider.notifier)
+          .setVolume(target.clamp(0.0, 1.0).toDouble());
+    } catch (error) {
+      debugPrint(
+        'OmniMusic: alarm volume restore skipped (${error.runtimeType})',
+      );
+    }
+  }
+
+  /// Lowers the output volume before playback starts and returns the pre-alarm target volume.
+  Future<double> _beginAlarmPlayback({required int fadeSeconds}) async {
+    final continuingFade = _alarmFadeTimer != null;
+    final target = continuingFade
+        ? _alarmFadeTarget
+        : ref.read(playerControllerProvider).volume.clamp(0.0, 1.0).toDouble();
+    _alarmFadeTarget = target;
+    _alarmFadeTimer?.cancel();
+    _alarmFadeTimer = null;
+    if (fadeSeconds <= 0) return target;
+    try {
+      await ref.read(playerControllerProvider.notifier).setVolume(0.0);
+    } catch (error) {
+      debugPrint('OmniMusic: alarm fade start skipped (${error.runtimeType})');
+    }
+    return target;
+  }
+
+  /// Ramps the volume linearly from near-zero to [target] over [fadeSeconds] (~20 steps/sec).
+  void _scheduleAlarmFadeRamp({
+    required int fadeSeconds,
+    required double target,
+  }) {
+    if (fadeSeconds <= 0) return;
+    const stepsPerSecond = 20;
+    const stepMs = 1000 ~/ stepsPerSecond;
+    final totalSteps = (fadeSeconds * stepsPerSecond).clamp(1, 24000);
+    var step = 0;
+    _alarmFadeTimer = Timer.periodic(const Duration(milliseconds: stepMs), (
+      timer,
+    ) async {
+      if (!ref.mounted) {
+        timer.cancel();
+        _alarmFadeTimer = null;
+        return;
+      }
+      final stopped = ref.read(playerControllerProvider).current == null;
+      if (stopped) {
+        timer.cancel();
+        _alarmFadeTimer = null;
+        await _restoreAlarmVolume(target);
+        return;
+      }
+      step++;
+      final factor = (step / totalSteps).clamp(0.0, 1.0);
+      try {
+        await ref
+            .read(playerControllerProvider.notifier)
+            .setVolume(target * factor);
+      } catch (error) {
+        debugPrint('OmniMusic: alarm fade step skipped (${error.runtimeType})');
+      }
+      if (step >= totalSteps) {
+        timer.cancel();
+        if (_alarmFadeTimer == timer) _alarmFadeTimer = null;
+      }
+    });
+  }
+
   Future<bool> _triggerAlarm(DbAlarm alarm) async {
     final db = ref.read(appDatabaseProvider);
     final now = DateTime.now();
@@ -692,8 +938,9 @@ class RadioToolsController extends Notifier<RadioToolsState> {
     await db.markAlarmFired(alarm.id, today);
     final player = ref.read(playerControllerProvider.notifier);
     final refValue = alarm.sourceRef?.trim() ?? '';
+    Future<void> Function()? start;
     if (refValue.startsWith('http://') || refValue.startsWith('https://')) {
-      await player.playItem(
+      start = () => player.playItem(
         PlayerQueueItem.fromRadio(
           id: 'alarm-${alarm.id}',
           name: alarm.label,
@@ -708,7 +955,7 @@ class RadioToolsController extends Notifier<RadioToolsState> {
           ? Uri.parse(refValue).toFilePath()
           : refValue;
       if (File(path).existsSync()) {
-        await player.playItem(
+        start = () => player.playItem(
           PlayerQueueItem(
             id: 'alarm-${alarm.id}',
             title: alarm.label,
@@ -729,28 +976,45 @@ class RadioToolsController extends Notifier<RadioToolsState> {
         }
         station ??=
             state.selected ?? (stations.isEmpty ? null : stations.first);
-        if (station != null) {
-          _play(station);
-        } else {
+        if (station == null) {
           state = state.copyWith(
             error: 'Будильник: источник «$refValue» не найден',
           );
           return false;
         }
+        final selected = station;
+        start = () async {
+          _play(selected);
+        };
       }
     } else if (state.selected != null) {
-      _play(state.selected!);
+      final selected = state.selected!;
+      start = () async {
+        _play(selected);
+      };
     } else {
       final stations = await db.savedRadioStations();
-      if (stations.isNotEmpty) {
-        _play(stations.first);
-      } else {
+      if (stations.isEmpty) {
         state = state.copyWith(
           error: 'Будильник: нет источника воспроизведения',
         );
         return false;
       }
+      final selected = stations.first;
+      start = () async {
+        _play(selected);
+      };
     }
+    final target = await _beginAlarmPlayback(fadeSeconds: alarm.fadeSeconds);
+    try {
+      await start();
+    } catch (error) {
+      debugPrint('OmniMusic: alarm playback failed (${error.runtimeType})');
+      await _restoreAlarmVolume(target);
+      state = state.copyWith(error: 'Будильник: $error');
+      return false;
+    }
+    _scheduleAlarmFadeRamp(fadeSeconds: alarm.fadeSeconds, target: target);
     state = state.copyWith(info: 'Будильник сработал: ${alarm.label}');
     return true;
   }

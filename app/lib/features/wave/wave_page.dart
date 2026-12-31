@@ -142,6 +142,9 @@ class WavePage extends ConsumerStatefulWidget {
 class _WavePageState extends ConsumerState<WavePage> {
   final _artistController = TextEditingController();
   final _excludeController = TextEditingController();
+  final _banArtistController = TextEditingController();
+  final _banTrackController = TextEditingController();
+  final _banStorageBucket = PageStorageBucket();
   final _playlistNameController = TextEditingController();
   final _playlistRulesController = TextEditingController(text: '{"limit":20}');
   bool _smart = true;
@@ -159,6 +162,8 @@ class _WavePageState extends ConsumerState<WavePage> {
   void dispose() {
     _artistController.dispose();
     _excludeController.dispose();
+    _banArtistController.dispose();
+    _banTrackController.dispose();
     _playlistNameController.dispose();
     _playlistRulesController.dispose();
     super.dispose();
@@ -187,6 +192,13 @@ class _WavePageState extends ConsumerState<WavePage> {
     if (name.isEmpty) return;
     ref.read(waveControllerProvider.notifier).addExcludedArtist(name);
     _excludeController.clear();
+  }
+
+  Future<void> _addBan(String type, TextEditingController controller) async {
+    final key = controller.text.trim();
+    if (key.isEmpty) return;
+    controller.clear();
+    await ref.read(waveControllerProvider.notifier).ban(type, key);
   }
 
   void _excludeArtistFromQueue(String artist) {
@@ -428,6 +440,95 @@ class _WavePageState extends ConsumerState<WavePage> {
               ),
               const SizedBox(height: 12),
               const _PlaybackOptionsCard(),
+              const SizedBox(height: 4),
+              _AdvancedTile(
+                title: 'Запрещённые исполнители и треки',
+                subtitle: 'Глобальный запрет: скрывает исполнителя или трек из волны и подборок',
+                child: PageStorage(
+                  bucket: _banStorageBucket,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              key: const ValueKey('wave-ban-artist-field'),
+                              controller: _banArtistController,
+                              decoration: const InputDecoration(
+                                isDense: true,
+                                hintText: 'Исполнитель',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton.tonal(
+                            key: const ValueKey('wave-ban-artist-add'),
+                            onPressed: () =>
+                                _addBan('artist', _banArtistController),
+                            child: const Text('Запретить'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              key: const ValueKey('wave-ban-track-field'),
+                              controller: _banTrackController,
+                              decoration: const InputDecoration(
+                                isDense: true,
+                                hintText: 'Трек (название или ID)',
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          FilledButton.tonal(
+                            key: const ValueKey('wave-ban-track-add'),
+                            onPressed: () =>
+                                _addBan('track', _banTrackController),
+                            child: const Text('Запретить'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      if (wave.banEntries.isEmpty)
+                        const Text(
+                          'Запретов пока нет.',
+                          style: TextStyle(fontSize: 12.5, height: 1.35),
+                        )
+                      else
+                        for (var i = 0; i < wave.banEntries.length; i++)
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  wave.banEntries[i].summary,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(fontSize: 13),
+                                ),
+                              ),
+                              IconButton(
+                                key: ValueKey('wave-ban-remove-$i'),
+                                visualDensity: VisualDensity.compact,
+                                tooltip: 'Снять запрет',
+                                onPressed: () => controller.removeBan(
+                                  wave.banEntries[i].type,
+                                  wave.banEntries[i].key,
+                                ),
+                                icon: const Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 18,
+                                ),
+                              ),
+                            ],
+                          ),
+                    ],
+                  ),
+                ),
+              ),
               const SizedBox(height: 4),
               _AdvancedTile(
                 title: 'Итоги прослушиваний',

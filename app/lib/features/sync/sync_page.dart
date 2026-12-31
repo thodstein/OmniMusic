@@ -821,6 +821,33 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                       ),
                     ),
                     const SizedBox(height: OmniSpace.sm),
+                    Wrap(
+                      spacing: OmniSpace.sm,
+                      runSpacing: OmniSpace.xs,
+                      children: [
+                        OutlinedButton.icon(
+                          key: const ValueKey('sync-lan-rotate'),
+                          onPressed: state.busy
+                              ? null
+                              : () => controller.rotateServerPairing(
+                                  port: int.tryParse(_lanPort.text) ?? 8765,
+                                  hostName: _lanHost.text,
+                                  useTls: _lanUseTls,
+                                ),
+                          icon: const Icon(Icons.autorenew_rounded, size: 18),
+                          label: const Text('Обновить пейринг сервера'),
+                        ),
+                        OutlinedButton.icon(
+                          key: const ValueKey('sync-lan-revoke-peer'),
+                          onPressed: state.busy
+                              ? null
+                              : () => controller.revokePeer(_lanAddr.text),
+                          icon: const Icon(Icons.link_off_rounded, size: 18),
+                          label: const Text('Отозвать устройство'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: OmniSpace.sm),
                     Row(
                       children: [
                         Expanded(

@@ -1,5 +1,7 @@
-﻿import 'dart:math' as math;
+﻿import 'dart:convert';
+import 'dart:math' as math;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,9 +9,19 @@ import '../../core/database/app_database_repo.dart';
 import '../../core/omni_tokens.dart';
 import '../../src/rust/api.dart' as rust;
 import '../player/player_controller.dart';
+import 'radio_catalog.dart';
+import 'radio_playlist_import.dart';
 import 'radio_tools_controller.dart';
 
 const double _maxContentWidth = 1100;
+
+enum _SavedFilter { all, favorites, history }
+
+String _historyTimeLabel(int startedAtMs) {
+  final d = DateTime.fromMillisecondsSinceEpoch(startedAtMs);
+  String two(int v) => v.toString().padLeft(2, '0');
+  return '${two(d.day)}.${two(d.month)}.${d.year} ${two(d.hour)}:${two(d.minute)}';
+}
 
 Color _stationSeed(String name) {
   const palette = [
@@ -96,6 +108,90 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
   final _alarmSource = TextEditingController();
   final _recordingPath = TextEditingController();
   bool _splitByTrack = true;
+  _SavedFilter _savedFilter = _SavedFilter.all;
+
+  Future<void> _openImportDialog() async {
+    final entries = await showDialog<List<RadioPlaylistEntry>>(
+      context: context,
+      builder: (_) => const _RadioPlaylistImportDialog(),
+    );
+    if (entries == null || entries.isEmpty || !mounted) return;
+    await ref
+        .read(radioToolsControllerProvider.notifier)
+        .importPlaylistStations(entries);
+  }
+
+  List<Widget> _buildSavedRows(
+    RadioToolsState state,
+    RadioToolsController controller,
+  ) {
+    final stations = _savedFilter == _SavedFilter.favorites
+        ? state.saved
+              .where((station) => state.favorites.contains(station.id))
+              .toList()
+        : state.saved;
+    if (stations.isEmpty) {
+      return const [
+        Padding(
+          padding: EdgeInsets.symmetric(vertical: OmniSpace.sm),
+          child: Text(
+            'Нет станций в этом фильтре.',
+            style: TextStyle(fontSize: 12.5),
+          ),
+        ),
+      ];
+    }
+    return [
+      for (final station in stations)
+        _StationRow(
+          station: station,
+          selected: state.selected?.id == station.id,
+          favorite: state.favorites.contains(station.id),
+          favoriteKey: ValueKey('radio-fav-${station.id}'),
+          onTap: () => controller.select(station),
+          onPlay: () => controller.play(station),
+          onFavorite: () => controller.toggleFavorite(station.id),
+          onDelete: station.isCustom
+              ? () => controller.deleteCustom(station.id)
+              : null,
+        ),
+    ];
+  }
+
+  List<Widget> _buildHistoryRows(
+    RadioToolsState state,
+    RadioToolsController controller,
+    List<RadioStationEntry> catalog,
+  ) {
+    final history = state.history;
+    if (history.isEmpty) {
+      return const [
+        Padding(
+          padding: EdgeInsets.symmetric(vertical: OmniSpace.sm),
+          child: Text(
+            'История радио пока пуста.',
+            style: TextStyle(fontSize: 12.5),
+          ),
+        ),
+      ];
+    }
+    final savedById = {for (final s in state.saved) s.id: s.name};
+    final catalogById = {for (final e in catalog) e.id: e.name};
+    return [
+      for (final entry in history)
+        _HistoryRow(
+          key: ValueKey('radio-history-${entry.id}'),
+          name:
+              savedById[entry.stationId] ??
+              catalogById[entry.stationId] ??
+              entry.stationId,
+          subtitle:
+              '${_historyTimeLabel(entry.startedAtMs)}'
+              '${entry.recordingPath == null || entry.recordingPath!.isEmpty ? '' : ' · есть запись'}',
+          onTap: () => controller.playHistoryEntry(entry),
+        ),
+    ];
+  }
 
   @override
   void initState() {
@@ -132,6 +228,9 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
     final state = ref.watch(radioToolsControllerProvider);
     final controller = ref.read(radioToolsControllerProvider.notifier);
     final player = ref.watch(playerControllerProvider);
+    final catalog =
+        ref.watch(radioCatalogProvider).asData?.value ??
+        const <RadioStationEntry>[];
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final foreground = isDark ? Colors.white : scheme.onSurface;
@@ -367,49 +466,82 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                             ),
                           ),
                           const SizedBox(height: OmniSpace.lg),
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: _PrimaryButton(
-                              key: const ValueKey('radio-custom-add'),
-                              onPressed: state.busy
-                                  ? null
-                                  : () => controller.addCustom(
-                                      name: _customName.text,
-                                      streamUrl: _customUrl.text,
-                                      tags: _customTags.text,
-                                    ),
-                              icon: Icons.add_rounded,
-                              label: 'Сохранить и включить',
-                            ),
+                          Wrap(
+                            spacing: OmniSpace.sm,
+                            runSpacing: OmniSpace.sm,
+                            children: [
+                              _PrimaryButton(
+                                key: const ValueKey('radio-custom-add'),
+                                onPressed: state.busy
+                                    ? null
+                                    : () => controller.addCustom(
+                                        name: _customName.text,
+                                        streamUrl: _customUrl.text,
+                                        tags: _customTags.text,
+                                      ),
+                                icon: Icons.add_rounded,
+                                label: 'Сохранить и включить',
+                              ),
+                              _GhostButton(
+                                key: const ValueKey('radio-import-m3u-open'),
+                                onPressed: state.busy
+                                    ? null
+                                    : _openImportDialog,
+                                icon: Icons.playlist_add_rounded,
+                                label: 'Импорт M3U/PLS',
+                              ),
+                            ],
                           ),
                         ],
                       ),
                     ),
-                    if (state.saved.isNotEmpty) ...[
+                    if (state.saved.isNotEmpty || state.history.isNotEmpty) ...[
                       const SizedBox(height: OmniSpace.lg),
                       _GlassCard(
                         icon: Icons.bookmarks_rounded,
                         title: 'Сохранённые станции (${state.saved.length})',
-                        subtitle: 'Избранное, свои потоки и быстрый запуск',
+                        subtitle:
+                            'Избранное, свои потоки, история и быстрый запуск',
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            for (final station in state.saved)
-                              _StationRow(
-                                station: station,
-                                selected: state.selected?.id == station.id,
-                                favorite: state.favorites.contains(station.id),
-                                favoriteKey: ValueKey(
-                                  'radio-fav-${station.id}',
+                            Wrap(
+                              spacing: OmniSpace.sm,
+                              runSpacing: OmniSpace.xs,
+                              children: [
+                                ChoiceChip(
+                                  key: const ValueKey('radio-filter-all'),
+                                  label: const Text('Все'),
+                                  selected: _savedFilter == _SavedFilter.all,
+                                  onSelected: (_) => setState(
+                                    () => _savedFilter = _SavedFilter.all,
+                                  ),
                                 ),
-                                onTap: () => controller.select(station),
-                                onPlay: () => controller.play(station),
-                                onFavorite: () =>
-                                    controller.toggleFavorite(station.id),
-                                onDelete: station.isCustom
-                                    ? () => controller.deleteCustom(station.id)
-                                    : null,
-                              ),
+                                ChoiceChip(
+                                  key: const ValueKey('radio-filter-favorites'),
+                                  label: const Text('Избранное'),
+                                  selected:
+                                      _savedFilter == _SavedFilter.favorites,
+                                  onSelected: (_) => setState(
+                                    () => _savedFilter = _SavedFilter.favorites,
+                                  ),
+                                ),
+                                ChoiceChip(
+                                  key: const ValueKey('radio-filter-history'),
+                                  label: const Text('История'),
+                                  selected:
+                                      _savedFilter == _SavedFilter.history,
+                                  onSelected: (_) => setState(
+                                    () => _savedFilter = _SavedFilter.history,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: OmniSpace.sm),
+                            if (_savedFilter == _SavedFilter.history)
+                              ..._buildHistoryRows(state, controller, catalog)
+                            else
+                              ..._buildSavedRows(state, controller),
                           ],
                         ),
                       ),
@@ -1717,6 +1849,222 @@ class _Banner extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _HistoryRow extends StatelessWidget {
+  const _HistoryRow({
+    super.key,
+    required this.name,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  final String name;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: OmniSpace.xs),
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(OmniRadii.lg),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: OmniSpace.sm,
+              vertical: OmniSpace.xs,
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.history_rounded,
+                  size: 18,
+                  color: scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: OmniSpace.sm),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        subtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Icon(Icons.play_arrow_rounded, size: 20, color: scheme.primary),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RadioPlaylistImportDialog extends StatefulWidget {
+  const _RadioPlaylistImportDialog();
+
+  @override
+  State<_RadioPlaylistImportDialog> createState() =>
+      _RadioPlaylistImportDialogState();
+}
+
+class _RadioPlaylistImportDialogState
+    extends State<_RadioPlaylistImportDialog> {
+  final _text = TextEditingController();
+  RadioPlaylistParseResult _parsed = const RadioPlaylistParseResult(
+    entries: [],
+    rejected: 0,
+  );
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _text.addListener(_reparse);
+  }
+
+  @override
+  void dispose() {
+    _text.removeListener(_reparse);
+    _text.dispose();
+    super.dispose();
+  }
+
+  void _reparse() {
+    setState(() {
+      _parsed = parseRadioPlaylistText(_text.text);
+    });
+  }
+
+  Future<void> _pickFile() async {
+    try {
+      final picked = await FilePicker.pickFile(
+        dialogTitle: 'Выберите плейлист M3U/PLS',
+        type: FileType.custom,
+        allowedExtensions: const ['m3u', 'm3u8', 'pls'],
+      );
+      if (picked == null) return;
+      final raw = await picked.readAsBytes();
+      final text = utf8.decode(raw, allowMalformed: true);
+      if (!mounted) return;
+      _text.text = text;
+      _reparse();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _error = 'Не удалось прочитать файл: $error');
+    }
+  }
+
+  String get _previewText {
+    final parts = [
+      'Станций: ${_parsed.entries.length}',
+      'отклонено строк: ${_parsed.rejected}',
+      if (_parsed.playlistName != null) 'плейлист: ${_parsed.playlistName}',
+    ];
+    return parts.join(' · ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return AlertDialog(
+      key: const ValueKey('radio-import-m3u-dialog'),
+      title: const Text('Импорт M3U/PLS'),
+      content: SizedBox(
+        width: 480,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Вставьте текст плейлиста или выберите файл .m3u/.m3u8/.pls. '
+                'Импортируются только http/https потоки, дубликаты пропускаются.',
+                style: TextStyle(fontSize: 12.5, height: 1.35),
+              ),
+              const SizedBox(height: OmniSpace.sm),
+              TextField(
+                key: const ValueKey('radio-import-m3u-text'),
+                controller: _text,
+                minLines: 5,
+                maxLines: 8,
+                decoration: _fieldDecoration(
+                  context,
+                  label: 'M3U / PLS',
+                  hint: '#EXTM3U\n#EXTINF:-1,Station\nhttps://…',
+                ),
+              ),
+              const SizedBox(height: OmniSpace.sm),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  _GhostButton(
+                    key: const ValueKey('radio-import-m3u-pick'),
+                    onPressed: _pickFile,
+                    icon: Icons.folder_open_rounded,
+                    label: 'Выбрать файл',
+                  ),
+                  const SizedBox(width: OmniSpace.sm),
+                  Expanded(
+                    child: Text(
+                      _previewText,
+                      key: const ValueKey('radio-import-m3u-preview'),
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: OmniSpace.sm),
+                Text(
+                  _error!,
+                  style: TextStyle(fontSize: 12, color: scheme.error),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('radio-import-m3u-cancel'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Отмена'),
+        ),
+        FilledButton(
+          key: const ValueKey('radio-import-m3u-confirm'),
+          onPressed: _parsed.entries.isEmpty
+              ? null
+              : () => Navigator.of(context).pop(_parsed.entries),
+          child: const Text('Импортировать'),
+        ),
+      ],
     );
   }
 }

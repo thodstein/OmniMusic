@@ -4,8 +4,7 @@
 use async_trait::async_trait;
 use core_models::{
     AudioStreamResult, CanonicalTrack, IcyMetadataEvent, LyricsPayload, PlaybackHistoryEvent,
-    QualityProfile, RadioStation, SearchFilter, StreamRecordingConfig, VpnMode, VpnNodeSummary,
-    VpnStatus,
+    QualityProfile, RadioStation, SearchFilter, VpnMode, VpnNodeSummary, VpnStatus,
 };
 
 /// Errors returned by catalog and stream sources.
@@ -124,9 +123,9 @@ pub trait RadioProvider: Send + Sync {
         json_content: &str,
     ) -> Result<Vec<RadioStation>, RadioError>;
 
-    async fn start_stream_recording(&self, config: StreamRecordingConfig)
-        -> Result<(), RadioError>;
-
+    /// Stops an active recording started via `RadioEngine::start_recording` and returns the
+    /// path of the recorded file(s). `StreamRecordingConfig` is accepted by
+    /// `RadioEngine::start_recording` directly because it needs the resolved stream URL.
     async fn stop_stream_recording(&self, station_id: &str) -> Result<String, RadioError>;
 
     fn parse_icy_metadata(&self, raw_metadata: &str) -> IcyMetadataEvent;

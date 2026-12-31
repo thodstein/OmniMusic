@@ -605,6 +605,44 @@ class _DspPageState extends ConsumerState<DspPage> {
                         ),
                       ),
                     ),
+                    _SliderRow(
+                      label:
+                          'Пространственный звук (ширина): ${((cfg.spatialWidth ?? 0) * 100).round()}%',
+                      valueLabel: '${((cfg.spatialWidth ?? 0) * 100).round()}%',
+                      child: Slider(
+                        key: const ValueKey('dsp-spatial-width'),
+                        min: 0,
+                        max: 1,
+                        divisions: 20,
+                        value: (cfg.spatialWidth ?? 0).clamp(0, 1).toDouble(),
+                        label: '${((cfg.spatialWidth ?? 0) * 100).round()}%',
+                        onChanged: (v) => controller.update(
+                          cfg.copyDsp(
+                            spatialWidth: v <= 0.001 ? null : v,
+                            clearSpatialWidth: v <= 0.001,
+                          ),
+                        ),
+                      ),
+                    ),
+                    _SliderRow(
+                      label:
+                          'Реверберация: ${((cfg.reverbMix ?? 0) * 100).round()}%',
+                      valueLabel: '${((cfg.reverbMix ?? 0) * 100).round()}%',
+                      child: Slider(
+                        key: const ValueKey('dsp-reverb-mix'),
+                        min: 0,
+                        max: 1,
+                        divisions: 20,
+                        value: (cfg.reverbMix ?? 0).clamp(0, 1).toDouble(),
+                        label: '${((cfg.reverbMix ?? 0) * 100).round()}%',
+                        onChanged: (v) => controller.update(
+                          cfg.copyDsp(
+                            reverbMix: v <= 0.001 ? null : v,
+                            clearReverbMix: v <= 0.001,
+                          ),
+                        ),
+                      ),
+                    ),
                     const _CardDivider(),
                     _ToggleTile(
                       icon: Icons.all_inclusive_rounded,

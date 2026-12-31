@@ -39,6 +39,8 @@ struct EngineState {
     nodes: Vec<VpnNode>,
     preferred_node_id: Option<String>,
     config: Option<Value>,
+    clash_port: Option<u16>,
+    clash_secret: Option<String>,
 }
 
 /// Manages the lifecycle of the in-app sing-box proxy.
@@ -81,6 +83,8 @@ impl VpnEngine {
                 nodes: Vec::new(),
                 preferred_node_id: None,
                 config: None,
+                clash_port: None,
+                clash_secret: None,
             })),
         }
     }
@@ -161,6 +165,17 @@ impl VpnEngine {
             None => None,
         };
 
+        let mut secret_bytes = [0u8; 16];
+        rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut secret_bytes);
+        let clash_secret = hex::encode(secret_bytes);
+        // Pick a free loopback port for the read-only Clash API (avoid fixed adjacency to the
+        // proxy port, which tests or other processes may already occupy).
+        let clash_port = TcpListener::bind((LOOPBACK_HOST, 0))
+            .ok()
+            .and_then(|listener| listener.local_addr().ok())
+            .map(|addr| addr.port())
+            .filter(|candidate| *candidate != 0 && *candidate != port)
+            .unwrap_or_else(|| if port == u16::MAX { 9090 } else { port + 1 });
         let (config, selected_node) = {
             let mut st = self.lock_state();
             if let Some(list) = parsed_override {
@@ -174,13 +189,16 @@ impl VpnEngine {
                 .and_then(|id| st.nodes.iter().find(|n| &n.id == id))
                 .or_else(|| st.nodes.first())
                 .cloned();
-            let config = generate_singbox_config(
+            let config = config::generate_singbox_config_with_clash(
                 mode,
                 port,
                 selected.as_ref().map(|n| &n.outbound),
                 &self.settings.split,
+                Some((clash_port, clash_secret.as_str())),
             )?;
             validate_loopback_only_config(&config)?;
+            st.clash_port = Some(clash_port);
+            st.clash_secret = Some(clash_secret.clone());
             st.status = VpnStatus {
                 state: VpnState::Starting,
                 mode,
@@ -303,6 +321,8 @@ impl VpnEngine {
         }
         let mut st = self.lock_state();
         st.config = None;
+        st.clash_port = None;
+        st.clash_secret = None;
         st.status.state = VpnState::Stopped;
         st.status.active_node = None;
         st.status.latency_ms = None;
@@ -325,6 +345,138 @@ impl VpnEngine {
             st.status.last_error = Some(format!("sing-box exited unexpectedly ({exit})"));
         }
         st.status.clone()
+    }
+
+    /// Loopback Clash API base URL + bearer secret for the running proxy (read-only client).
+    pub fn clash_api_credentials(&self) -> Option<(String, String)> {
+        let st = self.lock_state();
+        if !matches!(st.status.state, VpnState::Running) {
+            return None;
+        }
+        match (st.clash_port, st.clash_secret.clone()) {
+            (Some(port), Some(secret)) => Some((format!("http://127.0.0.1:{port}"), secret)),
+            _ => None,
+        }
+    }
+
+    async fn clash_get(&self, path: &str) -> Result<Value, VpnError> {
+        let (base, secret) = self.clash_api_credentials().ok_or_else(|| {
+            VpnError::Network(
+                "Clash API is only available while the in-app proxy is running".into(),
+            )
+        })?;
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(4))
+            .build()
+            .map_err(|e| VpnError::Network(e.to_string()))?;
+        let response = client
+            .get(format!("{base}{path}"))
+            .bearer_auth(secret)
+            .send()
+            .await
+            .map_err(|e| VpnError::Network(format!("Clash API {path}: {e}")))?;
+        if !response.status().is_success() {
+            return Err(VpnError::Network(format!(
+                "Clash API {path} returned HTTP {}",
+                response.status().as_u16()
+            )));
+        }
+        response
+            .json::<Value>()
+            .await
+            .map_err(|e| VpnError::Network(format!("Clash API {path} JSON: {e}")))
+    }
+
+    /// Read-only Clash API diagnostics snapshot: version, traffic totals, active connections
+    /// (bounded to 20 entries) and proxy groups. Never mutates sing-box state.
+    pub async fn clash_snapshot_json(&self) -> Result<String, VpnError> {
+        let version = self.clash_get("/version").await.unwrap_or(Value::Null);
+        let connections = self.clash_get("/connections").await?;
+        let proxies = self.clash_get("/proxies").await.unwrap_or(Value::Null);
+        let active: Vec<Value> = connections
+            .get("connections")
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .take(20)
+                    .map(|item| {
+                        serde_json::json!({
+                            "id": item.get("id"),
+                            "host": item.get("metadata").and_then(|m| m.get("host")),
+                            "network": item.get("metadata").and_then(|m| m.get("network")),
+                            "type": item.get("metadata").and_then(|m| m.get("type")),
+                            "upload": item.get("upload"),
+                            "download": item.get("download"),
+                            "rule": item.get("rule"),
+                            "chains": item.get("chains"),
+                        })
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut groups = Vec::new();
+        if let Some(map) = proxies.get("proxies").and_then(Value::as_object) {
+            for (name, value) in map {
+                let kind = value.get("type").and_then(Value::as_str).unwrap_or("");
+                if matches!(kind, "Selector" | "URLTest" | "Fallback" | "LoadBalance") {
+                    groups.push(serde_json::json!({
+                        "name": name,
+                        "type": kind,
+                        "now": value.get("now"),
+                        "all": value.get("all"),
+                    }));
+                }
+            }
+        }
+        Ok(serde_json::json!({
+            "version": version,
+            "download_total": connections.get("downloadTotal"),
+            "upload_total": connections.get("uploadTotal"),
+            "connections_active": connections
+                .get("connections")
+                .and_then(Value::as_array)
+                .map(Vec::len)
+                .unwrap_or(0),
+            "connections": active,
+            "groups": groups,
+        })
+        .to_string())
+    }
+
+    /// Read-only Clash API delay test for a proxy group (`GET /proxies/<name>/delay`).
+    pub async fn clash_proxy_delay_json(
+        &self,
+        proxy_name: &str,
+        test_url: &str,
+        timeout_ms: u64,
+    ) -> Result<String, VpnError> {
+        let name = proxy_name.trim();
+        if name.is_empty() || name.len() > 128 {
+            return Err(VpnError::InvalidConfig(
+                "proxy name must be 1..=128 characters".into(),
+            ));
+        }
+        let url = test_url.trim();
+        if !url.starts_with("https://") && !url.starts_with("http://") {
+            return Err(VpnError::InvalidConfig(
+                "delay test URL must be http(s)".into(),
+            ));
+        }
+        let timeout = timeout_ms.clamp(1000, 10_000);
+        let encoded =
+            percent_encoding::utf8_percent_encode(name, percent_encoding::NON_ALPHANUMERIC)
+                .to_string();
+        let encoded_url =
+            percent_encoding::utf8_percent_encode(url, percent_encoding::NON_ALPHANUMERIC)
+                .to_string();
+        let value = self
+            .clash_get(&format!(
+                "/proxies/{encoded}/delay?url={encoded_url}&timeout={timeout}"
+            ))
+            .await?;
+        Ok(value.to_string())
     }
 
     /// Downloads a subscription URL and replaces the node list.
@@ -388,6 +540,8 @@ impl VpnEngine {
 
     fn set_error(&self, mode: VpnMode, port: u16, message: String) {
         let mut st = self.lock_state();
+        st.clash_port = None;
+        st.clash_secret = None;
         st.status = VpnStatus {
             state: VpnState::Error,
             mode,

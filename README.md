@@ -4,16 +4,17 @@
 Одно Rust-ядро (`rust_core/`) и два клиента: основной Flutter-клиент (`app/`) и резервный нативный
 Android-клиент (`app_android_native/`, Kotlin + Compose + Media3 + UniFFI).
 
-> Статус: **0.7.0** — экосистема и закрытие ограничений: YouTube Music с зеркалами
-> Piped/Invidious (`YtmSettings`, таймауты, cooldown, счётчики клиентов в «Диагностике»),
-> мастер скробблинга (Last.fm web-auth + парольный fallback, ListenBrainz, AcoustID user key),
-> без внешних `ffmpeg`/`fpcalc` (чистый Rust: FLAC→Opus, декод, Chromaprint), TLS `sync_server`
-> (`pem`/`self-signed`, HSTS) и SPKI-пиннинг клиентов, LAN-пейринг HMAC + TLS + QR,
-> кроссфейд 0–12 с, micro-fade, Smart Pre-cache, Incognito, Smart Autoplay, TTL-кэш поиска,
-> бенчмарки 10k и CI-job `bench`, аудит пустых `catch`, автообновления с 0.6.1. Подробности и
-> доказательства — в [docs/VERIFICATION.md](docs/VERIFICATION.md),
-> [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md), [docs/PERFORMANCE.md](docs/PERFORMANCE.md),
-> [docs/PLAN_0_5.md](docs/PLAN_0_5.md); честный список ограничений — в [PROGRESS.md](PROGRESS.md).
+> Статус: **0.8.0** — экосистема и полный плеер: плагины на JS-песочнице (Boa, подпись ed25519,
+> репозиторий), экран «Расширения», Cast/DLNA (SSDP, UPnP AVTransport, локальный Range-сервер),
+> Discord RPC (opt-in), MPD-сервер, read-only Clash API в «Диагностике», mDNS-анонс LAN и отзыв
+> устройств, лирика 2.0 (TTML/YRC word-level, караоке, романизация, сдвиг, AI-перевод opt-in),
+> очередь загрузок 2.0 (альбомы/плейлисты/избранное, параллельность, пауза/повтор), полки
+> «В этот день»/«На репите»/«Забытые», бан-лист, маркеры глав, импорт M3U/PLS, живые ICY-титры,
+> Canvas-арт, Share Card, онбординг, плотный desktop, темы, трей/медиа-клавиши Windows,
+> AlarmManager/QS Tile/TV/native en. Подробности и доказательства —
+> [docs/VERIFICATION.md](docs/VERIFICATION.md), [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md),
+> [docs/PERFORMANCE.md](docs/PERFORMANCE.md), [docs/PLAN_0_5.md](docs/PLAN_0_5.md); честный список
+> ограничений — в [PROGRESS.md](PROGRESS.md).
 
 ## Быстрый старт
 

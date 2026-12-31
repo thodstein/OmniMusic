@@ -975,17 +975,6 @@ impl RadioProvider for RadioEngine {
         parse_fallback_catalog(json_content)
     }
 
-    async fn start_stream_recording(
-        &self,
-        config: StreamRecordingConfig,
-    ) -> Result<(), RadioError> {
-        let _ = config;
-        Err(RadioError::Parse(
-            "radio_engine: use RadioEngine::start_recording(config, stream_url, station_name)"
-                .into(),
-        ))
-    }
-
     async fn stop_stream_recording(&self, station_id: &str) -> Result<String, RadioError> {
         self.stop_recording(station_id)
     }

@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/core_bridge.dart';
 import '../../core/providers.dart';
 import '../../src/rust/api.dart' as rust;
+import 'track_features_autofill.dart';
 
 class LocalLibraryState {
   const LocalLibraryState({
@@ -64,6 +67,10 @@ class LocalLibraryController extends Notifier<LocalLibraryState> {
       final db = ref.read(appDatabaseProvider);
       if (report.tracks.isNotEmpty) {
         await db.upsertTracks(report.tracks);
+        // Background BPM/Camelot/energy autofill so Automix/Smart playlists work immediately.
+        ref
+            .read(trackFeaturesAutofillProvider.notifier)
+            .enqueueTracks(report.tracks);
       }
       final tracks = await db.recentTracks();
       state = state.copyWith(

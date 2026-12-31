@@ -1,11 +1,14 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../../core/app_settings.dart';
@@ -16,11 +19,13 @@ import '../../core/platform_services.dart';
 import '../../core/providers.dart';
 import '../../core/public_keys.dart';
 import '../../core/secret_store.dart';
+import '../../core/theme_preset.dart';
 import '../../src/rust/api.dart' as rust;
 import '../backup/backup_controller.dart';
 import '../trackers/tracker_controller.dart';
 import '../trackers/tracker_wizard.dart';
 import '../updater/update_controller.dart';
+import '../ux/onboarding_overlay.dart';
 import '../vpn/vpn_controller.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
@@ -433,6 +438,71 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     }
   }
 
+  /// Copies the active theme (or the user's custom preset) to the clipboard as JSON.
+  Future<void> _exportThemePreset() async {
+    final settings = ref.read(appSettingsProvider);
+    final theme = Theme.of(context);
+    final preset =
+        tryDecodeThemePreset(settings.customThemePreset) ??
+        ThemePreset.fromColorScheme(
+          name: 'Тема OmniMusic',
+          scheme: theme.colorScheme,
+          background: theme.scaffoldBackgroundColor,
+          amoled: settings.themeMode == 'amoled',
+          author: 'OmniMusic',
+        );
+    final String encoded;
+    try {
+      encoded = encodeThemePreset(preset);
+    } on ThemePresetException catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text('Экспорт темы: ${error.message}')));
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: encoded));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('JSON темы скопирован в буфер обмена')),
+    );
+  }
+
+  /// Pastes and validates a theme preset JSON; invalid input keeps the dialog open
+  /// with an inline error message.
+  Future<void> _importThemePreset() async {
+    final preset = await showDialog<ThemePreset>(
+      context: context,
+      builder: (_) => const _ThemeImportDialog(),
+    );
+    if (preset == null || !mounted) return;
+    await ref
+        .read(appSettingsProvider.notifier)
+        .setCustomThemePreset(encodeThemePreset(preset));
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text('Тема «${preset.name}» применена')));
+  }
+
+  Future<void> _resetThemePreset() async {
+    await ref.read(appSettingsProvider.notifier).clearCustomThemePreset();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Пользовательская тема сброшена')),
+    );
+  }
+
+  /// Clears the persisted flag and reopens the coach tour on the shell.
+  Future<void> _restartOnboarding() async {
+    await restartOnboardingTour(ref);
+    if (!mounted) return;
+    final router = GoRouter.maybeOf(context);
+    if (router != null && router.canPop()) {
+      router.pop();
+    }
+  }
+
   Future<void> _checkUpdate() async {
     final bridge = ref.read(coreBridgeProvider);
     final (mode, proxyPort) = _route();
@@ -568,6 +638,23 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   icon: Icons.check_circle_outline_rounded,
                 ),
               ],
+              const _SectionLabel('Расширения'),
+              _GlassCard(
+                title: 'Расширения',
+                subtitle:
+                    'Плагины (JS sandbox с проверкой подписи), Cast/DLNA, '
+                    'Discord Rich Presence и MPD-сервер.',
+                icon: Icons.extension_rounded,
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: OutlinedButton.icon(
+                    key: const ValueKey('settings-extensions'),
+                    onPressed: () => context.push('/extensions'),
+                    icon: const Icon(Icons.extension_rounded, size: 18),
+                    label: const Text('Открыть расширения'),
+                  ),
+                ),
+              ),
               const _SectionLabel('Обновления'),
               _GlassCard(
                 title: 'Обновление приложения',
@@ -834,6 +921,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 builder: (context, ref, _) {
                   final settings = ref.watch(appSettingsProvider);
                   final controller = ref.read(appSettingsProvider.notifier);
+                  final activeThemePreset = tryDecodeThemePreset(
+                    settings.customThemePreset,
+                  );
                   return _GlassCard(
                     title: 'Оформление',
                     subtitle:
@@ -944,6 +1034,28 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               onSelected: (value) =>
                                   controller.setAnimationsEnabled(value),
                             ),
+                            FilterChip(
+                              key: const ValueKey('settings-canvas-art'),
+                              avatar: const Icon(
+                                Icons.auto_awesome_rounded,
+                                size: 16,
+                              ),
+                              label: const Text('Canvas-арт фон'),
+                              selected: settings.canvasArt,
+                              onSelected: (value) =>
+                                  controller.setCanvasArt(value),
+                            ),
+                            FilterChip(
+                              key: const ValueKey('settings-compact-desktop'),
+                              avatar: const Icon(
+                                Icons.grid_view_rounded,
+                                size: 16,
+                              ),
+                              label: const Text('Плотный desktop-режим'),
+                              selected: settings.compactDesktop,
+                              onSelected: (value) =>
+                                  controller.setCompactDesktop(value),
+                            ),
                           ],
                         ),
                         const SizedBox(height: OmniSpace.md),
@@ -966,6 +1078,62 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               ),
                           ],
                         ),
+                        const SizedBox(height: OmniSpace.md),
+                        const _FieldLabel('Пресеты темы'),
+                        Text(
+                          activeThemePreset != null
+                              ? 'Активный пресет: ${activeThemePreset.name}'
+                              : 'Пользовательский пресет не выбран — используется встроенная тема',
+                          key: const ValueKey('settings-theme-preset-status'),
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        const SizedBox(height: OmniSpace.xs),
+                        Wrap(
+                          spacing: OmniSpace.sm,
+                          runSpacing: OmniSpace.xs,
+                          children: [
+                            OutlinedButton.icon(
+                              key: const ValueKey('settings-theme-export'),
+                              onPressed: _busy ? null : _exportThemePreset,
+                              icon: const Icon(
+                                Icons.ios_share_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('Экспорт темы'),
+                            ),
+                            OutlinedButton.icon(
+                              key: const ValueKey('settings-theme-import'),
+                              onPressed: _busy ? null : _importThemePreset,
+                              icon: const Icon(
+                                Icons.download_rounded,
+                                size: 18,
+                              ),
+                              label: const Text('Импорт темы'),
+                            ),
+                            OutlinedButton.icon(
+                              key: const ValueKey('settings-theme-reset'),
+                              onPressed: settings.customThemePreset.isEmpty
+                                  ? null
+                                  : _resetThemePreset,
+                              icon: const Icon(Icons.restore_rounded, size: 18),
+                              label: const Text('Сбросить тему'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: OmniSpace.md),
+                        const _FieldLabel('Обучение'),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: OutlinedButton.icon(
+                            key: const ValueKey('settings-onboarding-restart'),
+                            onPressed: _restartOnboarding,
+                            icon: const Icon(Icons.school_outlined, size: 18),
+                            label: const Text('Пройти обучение ещё раз'),
+                          ),
+                        ),
                       ],
                     ),
                   );
@@ -982,7 +1150,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     title: 'Режимы и системные интеграции',
                     subtitle:
                         'Eco/Travel снижают фоновые обновления, Ducking/Smart Pause управляют реакцией на звонки и уведомления, '
-                        'Pocket Lock и кнопки громкости работают на Android.',
+                        'Pocket Lock и кнопки громкости работают на Android. '
+                        'Трей, глобальные медиа-клавиши и click-through HUD доступны в Windows-приложении.',
                     icon: Icons.tune_rounded,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1042,6 +1211,63 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           subtitle: 'При выключенном экране: громкость+ = следующий, − = предыдущий',
                           value: settings.volumeKeysMedia,
                           onChanged: settingsController.setVolumeKeysMedia,
+                        ),
+                        _SettingsSwitch(
+                          key: const ValueKey('settings-close-to-tray'),
+                          icon: Icons.minimize_rounded,
+                          title: 'Сворачивать в трей при закрытии',
+                          subtitle:
+                              'Windows: крестик скрывает окно в системный трей; '
+                              'выход — через меню трея',
+                          value: settings.closeToTray,
+                          onChanged: (enabled) {
+                            unawaited(
+                              settingsController.setCloseToTray(enabled),
+                            );
+                            final platform = ref.read(platformServicesProvider);
+                            // The tray icon exists exactly while close-to-tray
+                            // is enabled so the window can always be restored.
+                            unawaited(platform.setCloseToTray(enabled));
+                            unawaited(platform.setTrayEnabled(enabled));
+                          },
+                        ),
+                        _SettingsSwitch(
+                          key: const ValueKey('settings-global-media-keys'),
+                          icon: Icons.headphones_rounded,
+                          title: 'Глобальные медиа-клавиши (в фоне)',
+                          subtitle:
+                              'Windows: Play/Pause, следующий, предыдущий и стоп '
+                              'работают, даже когда окно свёрнуто',
+                          value: settings.globalMediaKeys,
+                          onChanged: (enabled) {
+                            unawaited(
+                              settingsController.setGlobalMediaKeys(enabled),
+                            );
+                            unawaited(
+                              ref
+                                  .read(platformServicesProvider)
+                                  .setGlobalMediaKeys(enabled),
+                            );
+                          },
+                        ),
+                        _SettingsSwitch(
+                          key: const ValueKey('settings-hud-click-through'),
+                          icon: Icons.touch_app_rounded,
+                          title: 'HUD: пропускать клики (click-through)',
+                          subtitle:
+                              'Windows: клики проходят сквозь Mini-HUD '
+                              'к окнам под ним',
+                          value: settings.hudClickThrough,
+                          onChanged: (enabled) {
+                            unawaited(
+                              settingsController.setHudClickThrough(enabled),
+                            );
+                            unawaited(
+                              ref
+                                  .read(platformServicesProvider)
+                                  .setHudClickThrough(enabled),
+                            );
+                          },
                         ),
                         const _CardDivider(),
                         Row(
@@ -1527,6 +1753,95 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           );
         },
       ),
+    );
+  }
+}
+
+/// Modal dialog that pastes and strictly validates a [ThemePreset] JSON payload.
+///
+/// It owns its [TextEditingController] so the controller outlives the dialog
+/// exit animation (disposing it right after `showDialog` resolves crashed rebuilds).
+class _ThemeImportDialog extends StatefulWidget {
+  const _ThemeImportDialog();
+
+  @override
+  State<_ThemeImportDialog> createState() => _ThemeImportDialogState();
+}
+
+class _ThemeImportDialogState extends State<_ThemeImportDialog> {
+  final _input = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _input.dispose();
+    super.dispose();
+  }
+
+  void _apply() {
+    try {
+      final preset = decodeThemePreset(_input.text);
+      Navigator.of(context).pop(preset);
+    } on ThemePresetException catch (error) {
+      setState(() => _error = error.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Импорт темы'),
+      content: SizedBox(
+        width: 460,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Вставьте JSON темы OmniMusic, экспортированный на этом или другом устройстве.',
+                style: TextStyle(fontSize: 12.5),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                key: const ValueKey('settings-theme-import-field'),
+                controller: _input,
+                minLines: 4,
+                maxLines: 8,
+                style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
+                decoration: const InputDecoration(
+                  isDense: true,
+                  hintText: '{"format":"omnimusic-theme", ...}',
+                ),
+              ),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(
+                    _error!,
+                    key: const ValueKey('settings-theme-import-error'),
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('settings-theme-import-cancel'),
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('Отмена'),
+        ),
+        FilledButton(
+          key: const ValueKey('settings-theme-import-apply'),
+          onPressed: _apply,
+          child: const Text('Применить'),
+        ),
+      ],
     );
   }
 }

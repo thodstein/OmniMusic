@@ -658,6 +658,12 @@ pub struct DspConfig {
     pub output_device_id: Option<String>,
     pub bit_perfect: bool,
     pub usb_dac_direct: bool,
+    /// Stereo widening / spatial effect 0.0..=1.0 (`None`/0 = off).
+    #[serde(default)]
+    pub spatial_width: Option<f32>,
+    /// Reverb mix 0.0..=1.0 (`None`/0 = off).
+    #[serde(default)]
+    pub reverb_mix: Option<f32>,
 }
 
 impl Default for DspConfig {
@@ -686,6 +692,8 @@ impl Default for DspConfig {
             output_device_id: None,
             bit_perfect: false,
             usb_dac_direct: false,
+            spatial_width: None,
+            reverb_mix: None,
         }
     }
 }

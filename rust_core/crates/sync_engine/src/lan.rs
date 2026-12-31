@@ -223,6 +223,8 @@ pub struct LanServerConfig {
     pub port: u16,
     pub pairing: LanPairing,
     pub tls: Option<LanTlsIdentity>,
+    /// Announces the server via mDNS (`_omnimusic._tcp.local.`) while running.
+    pub mdns: bool,
 }
 
 impl LanServerConfig {
@@ -234,6 +236,7 @@ impl LanServerConfig {
             port,
             pairing,
             tls: None,
+            mdns: false,
         })
     }
 
@@ -245,7 +248,14 @@ impl LanServerConfig {
             port,
             pairing,
             tls: None,
+            mdns: false,
         })
+    }
+
+    /// Enables or disables the mDNS announcement (UDP discovery always stays enabled).
+    pub fn with_mdns(mut self, enabled: bool) -> Self {
+        self.mdns = enabled;
+        self
     }
 
     /// Enables TLS with the given identity and records its fingerprint in the pairing payload.
@@ -387,12 +397,62 @@ struct LanServerInner {
 }
 
 /// Direct LAN JSON-line server exposing playback state for Connect/Handoff/Jam.
+/// Service type advertised over mDNS/DNS-SD for LAN discovery.
+pub const LAN_MDNS_SERVICE_TYPE: &str = "_omnimusic._tcp.local.";
+
+struct MdnsRegistration {
+    daemon: mdns_sd::ServiceDaemon,
+    fullname: String,
+}
+
+impl MdnsRegistration {
+    fn register(pairing: &LanPairing, port: u16) -> Result<Self, String> {
+        let daemon = mdns_sd::ServiceDaemon::new()
+            .map_err(|err| format!("mDNS daemon unavailable: {err}"))?;
+        let instance = format!("OmniMusic-{}", pairing.peer_id);
+        let host = format!("{}.local.", pairing.peer_id);
+        let tls = if pairing.cert_fingerprint.is_some() {
+            "1"
+        } else {
+            "0"
+        };
+        let fp = pairing.cert_fingerprint.as_deref().unwrap_or("");
+        let props: Vec<(&str, &str)> = vec![
+            ("peerId", pairing.peer_id.as_str()),
+            ("tls", tls),
+            ("fp", fp),
+            ("proto", "omnimusic-lan-v1"),
+        ];
+        let info = mdns_sd::ServiceInfo::new(
+            LAN_MDNS_SERVICE_TYPE,
+            &instance,
+            &host,
+            "",
+            port,
+            &props[..],
+        )
+        .map_err(|err| format!("mDNS service info: {err}"))?
+        .enable_addr_auto();
+        let fullname = info.get_fullname().to_string();
+        daemon
+            .register(info)
+            .map_err(|err| format!("mDNS register: {err}"))?;
+        Ok(Self { daemon, fullname })
+    }
+
+    fn shutdown(&self) {
+        let _ = self.daemon.unregister(&self.fullname);
+        let _ = self.daemon.shutdown();
+    }
+}
+
 pub struct LanServer {
     addr: SocketAddr,
     state: Arc<RwLock<LanPlaybackState>>,
     stop: Arc<AtomicBool>,
     handle: Option<tokio::task::JoinHandle<()>>,
     pairing: Option<LanPairing>,
+    mdns: Option<MdnsRegistration>,
 }
 
 impl LanServer {
@@ -448,7 +508,19 @@ impl LanServer {
             Some(identity) => Some(TlsAcceptor::from(identity.server_config()?)),
             None => None,
         };
-        Self::spawn(listener, addr, initial, Some(auth), tls, Some(pairing)).await
+        let announce = config.mdns;
+        let mut server =
+            Self::spawn(listener, addr, initial, Some(auth), tls, Some(pairing)).await?;
+        if announce {
+            let pairing = server.pairing.clone().unwrap_or_else(|| LanPairing {
+                peer_id: "omnimusic".into(),
+                lan_token: String::new(),
+                cert_fingerprint: None,
+            });
+            // mDNS is best-effort: UDP broadcast discovery keeps working if multicast is blocked.
+            server.mdns = MdnsRegistration::register(&pairing, addr.port()).ok();
+        }
+        Ok(server)
     }
 
     async fn spawn(
@@ -515,6 +587,7 @@ impl LanServer {
             stop,
             handle: Some(handle),
             pairing,
+            mdns: None,
         })
     }
 
@@ -547,6 +620,9 @@ impl LanServer {
         self.stop.store(true, Ordering::SeqCst);
         if let Some(handle) = self.handle.take() {
             handle.abort();
+        }
+        if let Some(mdns) = self.mdns.take() {
+            mdns.shutdown();
         }
     }
 }
@@ -947,9 +1023,63 @@ pub async fn lan_ping(addr: &str) -> Result<ClockSync, String> {
     })
 }
 
-/// Discovers LAN peers on loopback in addition to broadcast (helpers for tests and same-host peers).
+/// Discovers OmniMusic peers through mDNS (`_omnimusic._tcp.local.`) and returns IPv4 addresses.
+/// Best-effort: returns an empty list when mDNS multicast is unavailable.
+pub async fn lan_discover_mdns(timeout_ms: u64) -> Vec<String> {
+    let timeout = Duration::from_millis(timeout_ms.clamp(200, 5000));
+    let discovery = tokio::task::spawn_blocking(move || -> Vec<String> {
+        let daemon = match mdns_sd::ServiceDaemon::new() {
+            Ok(daemon) => daemon,
+            Err(_) => return Vec::new(),
+        };
+        let receiver = match daemon.browse(LAN_MDNS_SERVICE_TYPE) {
+            Ok(receiver) => receiver,
+            Err(_) => {
+                let _ = daemon.shutdown();
+                return Vec::new();
+            }
+        };
+        let deadline = std::time::Instant::now() + timeout;
+        let mut peers: Vec<String> = Vec::new();
+        loop {
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                break;
+            }
+            match receiver.recv_timeout(deadline - now) {
+                Ok(mdns_sd::ServiceEvent::ServiceResolved(info)) => {
+                    for addr in info.get_addresses_v4() {
+                        if addr.is_loopback() {
+                            continue;
+                        }
+                        let text = addr.to_string();
+                        if !peers.contains(&text) {
+                            peers.push(text);
+                        }
+                    }
+                }
+                Ok(_) => continue,
+                // Timeout or a closed channel: stop browsing and return what was found.
+                Err(_) => break,
+            }
+        }
+        let _ = daemon.stop_browse(LAN_MDNS_SERVICE_TYPE);
+        let _ = daemon.shutdown();
+        peers
+    })
+    .await;
+    discovery.unwrap_or_default()
+}
+
+/// Discovers LAN peers on loopback in addition to broadcast and mDNS (helpers for tests and
+/// same-host peers).
 pub async fn lan_discover_with_loopback(timeout_ms: u64, port: u16) -> Vec<String> {
     let mut peers = lan_discover(timeout_ms, port).await;
+    for mdns_peer in lan_discover_mdns(timeout_ms).await {
+        if !peers.contains(&mdns_peer) {
+            peers.push(mdns_peer);
+        }
+    }
     let loopback = format!("127.0.0.1:{port}");
     // Always probe loopback directly (same-host peers and tests do not depend on broadcast routing).
     if let Ok(socket) = tokio::net::UdpSocket::bind("127.0.0.1:0").await {

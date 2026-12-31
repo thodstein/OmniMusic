@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/core_bridge.dart';
 import '../../core/omni_tokens.dart';
 import '../../core/providers.dart';
+import '../library/track_features_autofill.dart';
 import '../vpn/vpn_controller.dart';
 
 class DiagnosticsPage extends ConsumerStatefulWidget {
@@ -25,6 +26,9 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
   bool _loading = false;
   String _coreVersion = '—';
   Map<String, dynamic> _ytm = const {};
+  String? _clashJson;
+  String? _clashError;
+  bool _clashBusy = false;
 
   @override
   void initState() {
@@ -80,6 +84,29 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
     await _refresh();
   }
 
+  Future<void> _loadClash() async {
+    setState(() {
+      _clashBusy = true;
+      _clashError = null;
+    });
+    try {
+      final raw = await ref.read(coreBridgeProvider).vpnClashSnapshot();
+      final decoded = jsonDecode(raw);
+      final pretty = const JsonEncoder.withIndent('  ').convert(decoded);
+      if (!mounted) return;
+      setState(() {
+        _clashJson = pretty;
+        _clashBusy = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _clashError = error.toString();
+        _clashBusy = false;
+      });
+    }
+  }
+
   Future<void> _openLog(String name) async {
     try {
       final content = await ref
@@ -117,6 +144,7 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
   Widget build(BuildContext context) {
     final vpn = ref.watch(vpnControllerProvider);
     final logsDir = ref.watch(crashLogDirProvider);
+    final autofill = ref.watch(trackFeaturesAutofillProvider);
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
@@ -167,6 +195,63 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
                 const SizedBox(height: OmniSpace.md),
                 _Banner(text: _error!, color: scheme.error),
               ],
+              const _SectionLabel('VPN · Clash API (только чтение)'),
+              _GlassCard(
+                padding: const EdgeInsets.all(OmniSpace.md),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Трафик, активные соединения и группы прокси из loopback-контроллера sing-box. Запросы только GET (чтение).',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: scheme.onSurfaceVariant,
+                        height: 1.35,
+                      ),
+                    ),
+                    const SizedBox(height: OmniSpace.sm),
+                    Wrap(
+                      spacing: OmniSpace.sm,
+                      children: [
+                        OutlinedButton.icon(
+                          key: const ValueKey('diagnostics-clash-refresh'),
+                          onPressed: _clashBusy ? null : _loadClash,
+                          icon: const Icon(Icons.speed_rounded, size: 16),
+                          label: Text(
+                            _clashBusy ? 'Загрузка…' : 'Проверить Clash API',
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (_clashError != null) ...[
+                      const SizedBox(height: OmniSpace.xs),
+                      Text(
+                        _clashError!,
+                        style: TextStyle(fontSize: 11.5, color: scheme.error),
+                      ),
+                    ],
+                    if (_clashJson != null) ...[
+                      const SizedBox(height: OmniSpace.sm),
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(OmniSpace.sm),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.30),
+                          borderRadius: BorderRadius.circular(OmniRadii.md),
+                        ),
+                        child: SelectableText(
+                          _clashJson!,
+                          style: const TextStyle(
+                            fontFamily: 'monospace',
+                            fontSize: 10.5,
+                            height: 1.35,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
               const _SectionLabel('Отчёты об ошибках'),
               Row(
                 children: [
@@ -259,6 +344,82 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
                 child: _YtmDiagnostics(
                   data: _ytm,
                   onReset: _loading ? null : _resetYtm,
+                ),
+              ),
+              const SizedBox(height: OmniSpace.lg),
+              const _SectionLabel('Анализ треков (BPM · Camelot · энергия)'),
+              _GlassCard(
+                padding: const EdgeInsets.all(OmniSpace.md),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      autofill.running
+                          ? 'Анализ в фоне: ${autofill.processed}/${autofill.total}'
+                          : 'Очередь анализа пуста',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: OmniSpace.xs),
+                    if (autofill.running)
+                      LinearProgressIndicator(
+                        value: autofill.total == 0
+                            ? null
+                            : (autofill.processed / autofill.total).clamp(
+                                0.0,
+                                1.0,
+                              ),
+                      ),
+                    const SizedBox(height: OmniSpace.xs),
+                    Text(
+                      'Проанализировано: ${autofill.analyzed} · ошибок: ${autofill.failed}',
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                    if (autofill.lastError != null) ...[
+                      const SizedBox(height: OmniSpace.xs),
+                      Text(
+                        autofill.lastError!,
+                        style: TextStyle(fontSize: 11, color: scheme.error),
+                      ),
+                    ],
+                    const SizedBox(height: OmniSpace.sm),
+                    Wrap(
+                      spacing: OmniSpace.sm,
+                      runSpacing: OmniSpace.xs,
+                      children: [
+                        OutlinedButton.icon(
+                          key: const ValueKey('diagnostics-fill-features'),
+                          onPressed: autofill.running
+                              ? null
+                              : () => ref
+                                    .read(
+                                      trackFeaturesAutofillProvider.notifier,
+                                    )
+                                    .fillMissing(),
+                          icon: const Icon(Icons.auto_graph_rounded, size: 16),
+                          label: const Text('Заполнить анализ'),
+                        ),
+                        OutlinedButton.icon(
+                          key: const ValueKey('diagnostics-clear-spectrum'),
+                          onPressed: () {
+                            ref.read(coreBridgeProvider).spectrumClearCache();
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Кэш спектра очищен'),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.memory_rounded, size: 16),
+                          label: const Text('Очистить кэш спектра'),
+                        ),
+                      ],
+                    ),
+                  ],
                 ),
               ),
             ],

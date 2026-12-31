@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:material_ui/material_ui.dart';
 
 import 'omni_tokens.dart';
+import 'theme_preset.dart';
 
 /// AMOLED-first Material 3 Expressive theme with selectable accent presets and optional light variant.
 class OmniTheme {
@@ -21,7 +22,6 @@ class OmniTheme {
   static const Color _surfaceContainerHighest = Color(0xFF1A2436);
   static const Color _onSurfaceDark = Color(0xFFE8EDF6);
   static const Color _onSurfaceVariantDark = Color(0xFF9BA6BD);
-  static const Color _inputFillDark = Color(0xFF0D121C);
 
   static const Map<String, (Color, Color)> _presets = {
     'violet': (Color(0xFF7C5CFF), Color(0xFF28D7C0)),
@@ -41,13 +41,24 @@ class OmniTheme {
 
   /// Dark theme; [amoled] uses pure `#000000` background (default) or deep `#05070C`.
   /// [seedOverride] (artwork palette) replaces the preset seed color when provided.
+  /// [preset] (an imported custom theme) overrides the accent preset, palette seed and
+  /// surfaces when it is a dark preset.
   static ThemeData dark({
     String accentPreset = 'violet',
     bool amoled = true,
     Color? seedOverride,
     bool compactDensity = false,
     bool animationsEnabled = true,
+    ThemePreset? preset,
   }) {
+    if (preset != null && preset.isDark) {
+      return _baseTheme(
+        scheme: _presetDarkScheme(preset),
+        background: preset.effectiveBackground,
+        compactDensity: compactDensity,
+        animationsEnabled: animationsEnabled,
+      );
+    }
     final primary = seedOverride ?? accentFor(accentPreset);
     final seeded = ColorScheme.fromSeed(
       seedColor: primary,
@@ -93,12 +104,23 @@ class OmniTheme {
   }
 
   /// Light Material 3 theme using the same accent preset.
+  /// [preset] (an imported custom theme) overrides the accents and surfaces when it is
+  /// a light preset.
   static ThemeData light({
     String accentPreset = 'violet',
     Color? seedOverride,
     bool compactDensity = false,
     bool animationsEnabled = true,
+    ThemePreset? preset,
   }) {
+    if (preset != null && preset.isLight) {
+      return _baseTheme(
+        scheme: _presetLightScheme(preset),
+        background: preset.background,
+        compactDensity: compactDensity,
+        animationsEnabled: animationsEnabled,
+      );
+    }
     final primary = seedOverride ?? accentFor(accentPreset);
     final seeded = ColorScheme.fromSeed(
       seedColor: primary,
@@ -120,6 +142,78 @@ class OmniTheme {
       background: scheme.surface,
       compactDensity: compactDensity,
       animationsEnabled: animationsEnabled,
+    );
+  }
+
+  /// Dark scheme derived from an imported custom theme preset. Surfaces derive from
+  /// the preset surface so the whole UI follows the preset palette, while text inks
+  /// stay on the tested light-on-dark ramp for readability.
+  static ColorScheme _presetDarkScheme(ThemePreset preset) {
+    final primary = preset.primary;
+    final secondary = preset.secondary;
+    final surface = preset.surface;
+    final seeded = ColorScheme.fromSeed(
+      seedColor: primary,
+      brightness: Brightness.dark,
+    );
+    return seeded.copyWith(
+      primary: primary,
+      onPrimary: _onAccent(primary),
+      primaryContainer: Color.alphaBlend(
+        primary.withValues(alpha: 0.24),
+        surface,
+      ),
+      onPrimaryContainer: _onSurfaceDark,
+      secondary: secondary,
+      onSecondary: _onAccent(secondary),
+      secondaryContainer: Color.alphaBlend(
+        secondary.withValues(alpha: 0.22),
+        surface,
+      ),
+      onSecondaryContainer: _onSurfaceDark,
+      surface: surface,
+      onSurface: _onSurfaceDark,
+      onSurfaceVariant: _onSurfaceVariantDark,
+      surfaceContainerLowest: preset.effectiveBackground,
+      surfaceContainerLow: Color.alphaBlend(
+        Colors.white.withValues(alpha: 0.02),
+        surface,
+      ),
+      surfaceContainer: Color.alphaBlend(
+        Colors.white.withValues(alpha: 0.04),
+        surface,
+      ),
+      surfaceContainerHigh: Color.alphaBlend(
+        Colors.white.withValues(alpha: 0.07),
+        surface,
+      ),
+      surfaceContainerHighest: Color.alphaBlend(
+        Colors.white.withValues(alpha: 0.10),
+        surface,
+      ),
+      surfaceTint: Colors.transparent,
+      outline: Colors.white.withValues(alpha: 0.16),
+      outlineVariant: Colors.white.withValues(alpha: 0.08),
+    );
+  }
+
+  /// Light scheme derived from an imported custom theme preset.
+  static ColorScheme _presetLightScheme(ThemePreset preset) {
+    final primary = preset.primary;
+    final secondary = preset.secondary;
+    final seeded = ColorScheme.fromSeed(
+      seedColor: primary,
+      brightness: Brightness.light,
+    );
+    return seeded.copyWith(
+      primary: primary,
+      onPrimary: _onAccent(primary),
+      secondary: secondary,
+      onSecondary: _onAccent(secondary),
+      surface: preset.surface,
+      surfaceContainerLowest: preset.background,
+      surfaceTint: Colors.transparent,
+      outlineVariant: Colors.black.withValues(alpha: 0.10),
     );
   }
 
@@ -221,14 +315,10 @@ class OmniTheme {
     final visualDensity = compactDensity
         ? VisualDensity.compact
         : VisualDensity.standard;
-    final inputFill = isDark ? _inputFillDark : scheme.surfaceContainerLow;
-    final sheetColor = isDark ? panel : scheme.surfaceContainerLow;
-    final surfaceHigh = isDark
-        ? _surfaceContainerHigh
-        : scheme.surfaceContainerHigh;
-    final surfaceHighest = isDark
-        ? _surfaceContainerHighest
-        : scheme.surfaceContainerHighest;
+    final inputFill = scheme.surfaceContainerLow;
+    final sheetColor = isDark ? scheme.surface : scheme.surfaceContainerLow;
+    final surfaceHigh = scheme.surfaceContainerHigh;
+    final surfaceHighest = scheme.surfaceContainerHighest;
     final textTheme = _textTheme(scheme);
     final bodyTextStyle = TextStyle(
       fontSize: 14,
@@ -252,8 +342,10 @@ class OmniTheme {
       canvasColor: background,
       textTheme: textTheme,
       visualDensity: visualDensity,
+      // InkRipple is compatible with every Flutter test/desktop shader backend
+      // (material_ui's ink_sparkle shader only ships Vulkan stages and breaks SkSL).
       splashFactory: animationsEnabled
-          ? InkSparkle.splashFactory
+          ? InkRipple.splashFactory
           : NoSplash.splashFactory,
       splashColor: primary.withValues(alpha: 0.10),
       highlightColor: primary.withValues(alpha: 0.05),
@@ -284,7 +376,7 @@ class OmniTheme {
           disabledForegroundColor: disabledInk,
           elevation: 0,
           splashFactory: animationsEnabled
-              ? InkSparkle.splashFactory
+              ? InkRipple.splashFactory
               : NoSplash.splashFactory,
         ),
       ),
@@ -487,7 +579,7 @@ class OmniTheme {
         ),
       ),
       cardTheme: CardThemeData(
-        color: isDark ? panel : scheme.surfaceContainerLow,
+        color: isDark ? scheme.surface : scheme.surfaceContainerLow,
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         clipBehavior: Clip.antiAlias,
@@ -609,7 +701,9 @@ class OmniTheme {
       ),
       tooltipTheme: TooltipThemeData(
         decoration: BoxDecoration(
-          color: isDark ? _surfaceContainerHighest : scheme.inverseSurface,
+          color: isDark
+              ? scheme.surfaceContainerHighest
+              : scheme.inverseSurface,
           borderRadius: BorderRadius.circular(8),
           border: Border.all(color: hairline),
         ),
@@ -644,7 +738,7 @@ class OmniTheme {
       ),
       navigationBarTheme: NavigationBarThemeData(
         height: OmniSizes.navBarHeight,
-        backgroundColor: isDark ? panel : scheme.surfaceContainer,
+        backgroundColor: isDark ? scheme.surface : scheme.surfaceContainer,
         indicatorColor: primary.withValues(alpha: 0.22),
         indicatorShape: const StadiumBorder(),
         surfaceTintColor: Colors.transparent,
@@ -678,7 +772,7 @@ class OmniTheme {
         ),
       ),
       navigationRailTheme: NavigationRailThemeData(
-        backgroundColor: isDark ? panel : scheme.surfaceContainer,
+        backgroundColor: isDark ? scheme.surface : scheme.surfaceContainer,
         indicatorColor: primary.withValues(alpha: 0.22),
         indicatorShape: const StadiumBorder(),
         selectedIconTheme: IconThemeData(color: primary, size: 22),

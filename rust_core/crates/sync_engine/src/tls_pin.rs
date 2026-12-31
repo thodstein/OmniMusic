@@ -265,18 +265,30 @@ pub fn build_pinned_client_config(pin_sha256: &str) -> Result<rustls::ClientConf
 
 /// Builds a reqwest client using the pinned rustls verifier. No system roots are accepted and
 /// `danger_accept_invalid_certs` is never enabled.
-pub fn build_pinned_reqwest_client(tls: &SyncTlsConfig) -> Result<reqwest::Client, String> {
+/// Builds a reqwest client with the custom pinned rustls verifier. When `socks_proxy_port` is
+/// set, requests are tunnelled through the in-app sing-box loopback SOCKS5 listener (Split
+/// Routing still applies on the server side; `socks5h` keeps DNS in the proxy tunnel).
+pub fn build_pinned_reqwest_client(
+    tls: &SyncTlsConfig,
+    socks_proxy_port: Option<u16>,
+) -> Result<reqwest::Client, String> {
     let pin = tls
         .pin_sha256
         .as_deref()
         .ok_or_else(|| "TLS pinning requires a SHA-256 SPKI fingerprint".to_string())?;
     let config = build_pinned_client_config(pin)?;
-    reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .user_agent(format!("OmniMusic/{}", env!("CARGO_PKG_VERSION")))
         .timeout(Duration::from_secs(15))
         .connect_timeout(Duration::from_secs(8))
         .pool_max_idle_per_host(8)
-        .use_preconfigured_tls(config)
+        .use_preconfigured_tls(config);
+    if let Some(port) = socks_proxy_port {
+        let proxy = reqwest::Proxy::all(format!("socks5h://127.0.0.1:{port}"))
+            .map_err(|err| format!("failed to configure SOCKS proxy for pinned client: {err}"))?;
+        builder = builder.proxy(proxy);
+    }
+    builder
         .build()
         .map_err(|err| format!("failed to build pinned HTTP client: {err}"))
 }

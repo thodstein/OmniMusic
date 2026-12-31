@@ -16,9 +16,11 @@ import '../../core/database/app_database_repo.dart';
 import '../../core/platform_services.dart';
 import '../../core/providers.dart';
 import '../../src/rust/api.dart' as rust;
+import '../library/track_features_autofill.dart';
 import '../trackers/tracker_controller.dart';
 import '../vpn/vpn_controller.dart';
 import '../wave/wave_controller.dart';
+import 'lyrics_rich.dart';
 
 enum PlaybackKind { local, youtube, radio, catalog, subsonic, podcast }
 
@@ -203,6 +205,8 @@ class PlayerState {
     this.ducked = false,
     this.interruptionPaused = false,
     this.lyrics,
+    this.richLyrics,
+    this.aiTranslation = const [],
     this.lyricsLoading = false,
     this.lyricsError,
     this.lyricsVisible = false,
@@ -210,6 +214,7 @@ class PlayerState {
     this.shuffleEnabled = false,
     this.repeatMode = QueueRepeatMode.off,
     this.currentFavorite = false,
+    this.quickMuted = false,
   });
 
   final List<PlayerQueueItem> queue;
@@ -235,12 +240,21 @@ class PlayerState {
   final bool ducked;
   final bool interruptionPaused;
   final rust.LyricsBundle? lyrics;
+
+  /// Word-level (or line-level fallback) rich lyrics for karaoke rendering.
+  final RichLyrics? richLyrics;
+
+  /// User-requested AI translation lines paired by index with the displayed lyric rows.
+  final List<String> aiTranslation;
   final bool lyricsLoading;
   final String? lyricsError;
   final bool lyricsVisible;
 
   /// Whether the current track is persisted in the local `favorites` table.
   final bool currentFavorite;
+
+  /// Quick mute: the engine volume is forced to zero while [volume] keeps the nominal level.
+  final bool quickMuted;
 
   PlayerQueueItem? get current {
     if (currentIndex < 0 || currentIndex >= queue.length) return null;
@@ -265,6 +279,10 @@ class PlayerState {
     bool? interruptionPaused,
     rust.LyricsBundle? lyrics,
     bool clearLyrics = false,
+    RichLyrics? richLyrics,
+    bool clearRichLyrics = false,
+    List<String>? aiTranslation,
+    bool clearAiTranslation = false,
     bool? lyricsLoading,
     String? lyricsError,
     bool clearLyricsError = false,
@@ -274,6 +292,7 @@ class PlayerState {
     bool? shuffleEnabled,
     QueueRepeatMode? repeatMode,
     bool? currentFavorite,
+    bool? quickMuted,
   }) {
     return PlayerState(
       queue: queue ?? this.queue,
@@ -289,6 +308,10 @@ class PlayerState {
       ducked: ducked ?? this.ducked,
       interruptionPaused: interruptionPaused ?? this.interruptionPaused,
       lyrics: clearLyrics ? null : (lyrics ?? this.lyrics),
+      richLyrics: clearRichLyrics ? null : (richLyrics ?? this.richLyrics),
+      aiTranslation: clearAiTranslation
+          ? const []
+          : (aiTranslation ?? this.aiTranslation),
       lyricsLoading: clearLyrics
           ? false
           : (lyricsLoading ?? this.lyricsLoading),
@@ -302,6 +325,7 @@ class PlayerState {
       shuffleEnabled: shuffleEnabled ?? this.shuffleEnabled,
       repeatMode: repeatMode ?? this.repeatMode,
       currentFavorite: currentFavorite ?? this.currentFavorite,
+      quickMuted: quickMuted ?? this.quickMuted,
     );
   }
 }
@@ -379,8 +403,13 @@ class PlayerController extends Notifier<PlayerState> {
   bool _awaitingPlaybackStart = false;
   bool _currentLoaded = false;
   _PlaySession? _session;
+  String? _sidecarTrackId;
+  RichLyrics? _sidecarRich;
+  double? _volumeBeforeMute;
   Timer? _sleepTimer;
   Timer? _sleepFadeTimer;
+  Timer? _fadeRampTimer;
+  Timer? _autofillTimer;
   int _lastPositionSaveMs = 0;
   int? _radioHistoryId;
   bool _resumeAfterInterruption = false;
@@ -401,6 +430,8 @@ class PlayerController extends Notifier<PlayerState> {
   static const int _autoplayMaxAttempts = 3;
   bool _autoplayBusy = false;
   int _autoplayFailedAttempts = 0;
+  String? _lastIcyTitle;
+  int _icyGeneration = -1;
 
   @override
   PlayerState build() {
@@ -435,6 +466,8 @@ class PlayerController extends Notifier<PlayerState> {
       _shakeSub?.cancel();
       _sleepTimer?.cancel();
       _sleepFadeTimer?.cancel();
+      _fadeRampTimer?.cancel();
+      _autofillTimer?.cancel();
     });
     _engine.setSkipCallbacks(next, previous);
     return PlayerState(audio: _engine.snapshot);
@@ -479,6 +512,24 @@ class PlayerController extends Notifier<PlayerState> {
   void _onAudioSnapshot(AudioSnapshot snapshot) {
     state = state.copyWith(audio: snapshot);
     final item = state.current;
+    if (_icyGeneration != _playGeneration) {
+      _icyGeneration = _playGeneration;
+      _lastIcyTitle = null;
+    }
+    final icyTitle = snapshot.icyTitle?.trim();
+    if (item != null &&
+        item.kind == PlaybackKind.radio &&
+        icyTitle != null &&
+        icyTitle.isNotEmpty &&
+        icyTitle != _lastIcyTitle) {
+      _lastIcyTitle = icyTitle;
+      final incognito =
+          (_session?.incognito ?? false) ||
+          ref.read(appSettingsProvider).incognito;
+      if (!incognito) {
+        unawaited(_recordLiveIcy(icyTitle, item));
+      }
+    }
     final errorText = snapshot.error;
     if (errorText != null && errorText.trim().isNotEmpty) {
       if (item != null) {
@@ -517,6 +568,35 @@ class PlayerController extends Notifier<PlayerState> {
         _playGeneration != _lastCompletedGeneration) {
       _lastCompletedGeneration = _playGeneration;
       unawaited(_onCompleted());
+    }
+  }
+
+  /// Persists a live ICY title reported by the player engine into `now_playing_log`.
+  Future<void> _recordLiveIcy(String rawTitle, PlayerQueueItem item) async {
+    try {
+      final event = _bridge.radioParseIcy(
+        raw: rawTitle,
+        stationName: item.title,
+      );
+      final title = event.parsedTrack?.trim();
+      if (title == null || title.isEmpty) return;
+      await ref
+          .read(appDatabaseProvider)
+          .addNowPlaying(
+            title: title,
+            artist: event.parsedArtist,
+            source: 'icy-live',
+            metadata: {
+              'rawTitle': event.rawTitle,
+              'station': item.title,
+              'stationId': item.id.startsWith('radio:')
+                  ? item.id.substring(6)
+                  : item.id,
+            },
+          );
+    } catch (error) {
+      // Live metadata logging is best-effort; playback continues regardless.
+      debugPrint('OmniMusic: live ICY log skipped: ${_describeError(error)}');
     }
   }
 
@@ -597,7 +677,16 @@ class PlayerController extends Notifier<PlayerState> {
     _sessionStartGeneration = -1;
     _awaitingPlaybackStart = false;
     _currentLoaded = false;
-    state = state.copyWith(loading: true, clearError: true);
+    _sidecarTrackId = null;
+    _sidecarRich = null;
+    // Quick mute never survives a track change: restore the nominal volume for the new track.
+    if (state.quickMuted) await _restoreVolumeAfterQuickMute();
+    state = state.copyWith(
+      loading: true,
+      clearError: true,
+      clearRichLyrics: true,
+      clearAiTranslation: true,
+    );
     try {
       var request = await _resolve(item);
       if (generation != _playGeneration) return;
@@ -742,6 +831,21 @@ class PlayerController extends Notifier<PlayerState> {
       _radioHistoryId = null;
     }
     _schedulePrecache();
+    _autofillTimer?.cancel();
+    if (item.kind == PlaybackKind.local &&
+        (item.localPath ?? '').trim().isNotEmpty) {
+      final targetId = item.id;
+      final targetPath = item.localPath!;
+      final targetTitle = item.title;
+      // Deferred: never compete with the first lyrics cache read / playback start on the DB.
+      _autofillTimer = Timer(const Duration(seconds: 2), () {
+        if (!ref.mounted) return;
+        ref
+            .read(trackFeaturesAutofillProvider.notifier)
+            .enqueuePath(id: targetId, path: targetPath, title: targetTitle);
+      });
+    }
+    _loadRichLyricsSidecar(item);
     unawaited(_loadLyricsForCurrent(loadFromNetwork: false));
     unawaited(
       _platform.updateWidget(
@@ -1307,9 +1411,11 @@ class PlayerController extends Notifier<PlayerState> {
     if (audio.playing) {
       await _engine.pause();
     } else if (audio.completed) {
+      _cancelSleepFade();
       await _engine.seek(Duration.zero);
       await _engine.resume();
     } else {
+      _cancelSleepFade();
       await _engine.resume();
     }
   }
@@ -1422,15 +1528,46 @@ class PlayerController extends Notifier<PlayerState> {
   }
 
   Future<void> setVolume(double volume) async {
-    final clamped = volume.clamp(0.0, 1.0);
-    state = state.copyWith(volume: clamped.toDouble());
-    await _engine.setVolume(clamped.toDouble());
+    final clamped = volume.clamp(0.0, 1.0).toDouble();
+    state = state.copyWith(volume: clamped);
+    if (state.quickMuted) {
+      // While quick-muted the engine stays silent; remember the latest chosen level.
+      _volumeBeforeMute = clamped;
+      return;
+    }
+    await _engine.setVolume(clamped);
+  }
+
+  /// Engine volume taking quick mute into account (silent while the nominal volume is kept).
+  double get _effectiveEngineVolume => state.quickMuted ? 0.0 : state.volume;
+
+  /// Quick mute: stores the current volume, forces the engine to zero and restores the stored
+  /// level on unmute. Resets automatically when the track changes or playback stops.
+  Future<void> toggleQuickMute() async {
+    if (state.quickMuted) {
+      await _restoreVolumeAfterQuickMute();
+      return;
+    }
+    _volumeBeforeMute = state.volume.clamp(0.0, 1.0).toDouble();
+    state = state.copyWith(quickMuted: true);
+    await _engine.setVolume(0.0);
+  }
+
+  Future<void> _restoreVolumeAfterQuickMute() async {
+    final restore = (_volumeBeforeMute ?? state.volume)
+        .clamp(0.0, 1.0)
+        .toDouble();
+    _volumeBeforeMute = null;
+    state = state.copyWith(quickMuted: false, volume: restore);
+    await _engine.setVolume(restore);
   }
 
   /// Sleep timer: fades volume out over the configured fade window then pauses playback.
   void setSleepTimer(Duration duration, {bool afterCurrentTrack = false}) {
     _sleepTimer?.cancel();
     _sleepFadeTimer?.cancel();
+    _sleepFadeTimer = null;
+    _cancelSleepFade();
     if (afterCurrentTrack) {
       state = state.copyWith(clearSleep: true, sleepAfterTrack: true);
       return;
@@ -1451,6 +1588,9 @@ class PlayerController extends Notifier<PlayerState> {
   void _scheduleSleepTimers(Duration remaining) {
     _sleepTimer?.cancel();
     _sleepFadeTimer?.cancel();
+    _sleepFadeTimer = null;
+    _fadeRampTimer?.cancel();
+    _fadeRampTimer = null;
     final safeRemaining = remaining.isNegative ? Duration.zero : remaining;
     final fade = Duration(
       seconds: _sleepFadeSeconds.clamp(0, safeRemaining.inSeconds),
@@ -1468,24 +1608,40 @@ class PlayerController extends Notifier<PlayerState> {
 
   void _startSleepFade(Duration fade) {
     _sleepFadeTimer?.cancel();
-    final startVolume = state.volume;
+    _sleepFadeTimer = null;
+    _fadeRampTimer?.cancel();
+    final startVolume = _effectiveEngineVolume;
     const stepMs = 100;
     final steps = (fade.inMilliseconds / stepMs).ceil().clamp(1, 600);
     var step = 0;
-    _sleepFadeTimer = Timer.periodic(const Duration(milliseconds: stepMs), (
+    _fadeRampTimer = Timer.periodic(const Duration(milliseconds: stepMs), (
       timer,
     ) {
       step++;
       final factor = (1.0 - step / steps).clamp(0.0, 1.0);
       unawaited(_engine.setVolume(startVolume * factor));
-      if (step >= steps) timer.cancel();
+      if (step >= steps) {
+        timer.cancel();
+        _fadeRampTimer = null;
+      }
     });
+  }
+
+  /// Stops a running fade-out ramp and restores the current engine volume.
+  void _cancelSleepFade() {
+    final ramping = _fadeRampTimer != null;
+    _fadeRampTimer?.cancel();
+    _fadeRampTimer = null;
+    if (ramping) unawaited(_engine.setVolume(_effectiveEngineVolume));
   }
 
   Future<void> _finishSleep() async {
     _sleepFadeTimer?.cancel();
+    _sleepFadeTimer = null;
+    _fadeRampTimer?.cancel();
+    _fadeRampTimer = null;
     await _engine.pause();
-    await _engine.setVolume(state.volume);
+    await _engine.setVolume(_effectiveEngineVolume);
     _clearSleep();
   }
 
@@ -1497,7 +1653,9 @@ class PlayerController extends Notifier<PlayerState> {
     final remaining = Duration(milliseconds: ends - now) + extra;
     final safe = remaining.isNegative ? extra : remaining;
     _sleepFadeTimer?.cancel();
-    unawaited(_engine.setVolume(state.volume));
+    _sleepFadeTimer = null;
+    _cancelSleepFade();
+    unawaited(_engine.setVolume(_effectiveEngineVolume));
     state = state.copyWith(
       sleepEndsAtMs: now + safe.inMilliseconds,
       sleepExtends: state.sleepExtends + 1,
@@ -1517,7 +1675,9 @@ class PlayerController extends Notifier<PlayerState> {
     _sleepTimer = null;
     _sleepFadeTimer?.cancel();
     _sleepFadeTimer = null;
-    unawaited(_engine.setVolume(state.volume));
+    _fadeRampTimer?.cancel();
+    _fadeRampTimer = null;
+    unawaited(_engine.setVolume(_effectiveEngineVolume));
     _clearSleep();
   }
 
@@ -1526,6 +1686,8 @@ class PlayerController extends Notifier<PlayerState> {
     _sleepTimer = null;
     _sleepFadeTimer?.cancel();
     _sleepFadeTimer = null;
+    _fadeRampTimer?.cancel();
+    _fadeRampTimer = null;
     state = state.copyWith(clearSleep: true);
   }
 
@@ -1838,6 +2000,13 @@ class PlayerController extends Notifier<PlayerState> {
     _currentLoaded = false;
     _errorHandledGeneration = -1;
     _clearShuffleRestore();
+    _sleepFadeTimer?.cancel();
+    _sleepFadeTimer = null;
+    _fadeRampTimer?.cancel();
+    _fadeRampTimer = null;
+    if (state.quickMuted) await _restoreVolumeAfterQuickMute();
+    _sidecarTrackId = null;
+    _sidecarRich = null;
     await _finalizeSession(completed: false);
     await _engine.stop();
     _favoriteItemId = null;
@@ -1847,11 +2016,14 @@ class PlayerController extends Notifier<PlayerState> {
       audio: const AudioSnapshot(),
       clearError: true,
       clearLyrics: true,
+      clearRichLyrics: true,
+      clearAiTranslation: true,
       lyricsVisible: false,
       clearResolvedSource: true,
       shuffleEnabled: false,
       repeatMode: QueueRepeatMode.off,
       currentFavorite: false,
+      quickMuted: false,
     );
   }
 
@@ -1933,6 +2105,50 @@ class PlayerController extends Notifier<PlayerState> {
     );
   }
 
+  /// Best-effort load of a word-level lyrics sidecar (`.ttml` / `.yrc` / `.lrc`) next to the
+  /// local audio file. Never triggers a network fetch and never throws into playback.
+  void _loadRichLyricsSidecar(PlayerQueueItem item) {
+    final path = (item.localPath ?? '').trim();
+    if (path.isEmpty) return;
+    if (_sidecarTrackId == item.id && _sidecarRich != null) return;
+    String? raw;
+    try {
+      raw = _bridge.lyricsLoadSidecar(audioPath: path);
+    } catch (error) {
+      debugPrint('OmniMusic: lyrics sidecar skipped: ${_describeError(error)}');
+      return;
+    }
+    if (!ref.mounted) return;
+    if (state.current?.id != item.id) return;
+    final parsed = RichLyrics.tryParse(raw);
+    if (parsed == null || parsed.isEmpty) return;
+    _sidecarTrackId = item.id;
+    _sidecarRich = parsed;
+    state = state.copyWith(richLyrics: parsed);
+  }
+
+  /// Rich lyrics for the current track: the sidecar (word-level) wins over the line-level
+  /// fallback built from synced `LyricsBundle` lines.
+  RichLyrics? _richForBundle(PlayerQueueItem? item, rust.LyricsBundle? bundle) {
+    if (item != null && _sidecarTrackId == item.id && _sidecarRich != null) {
+      return _sidecarRich;
+    }
+    final mainSynced = bundle?.lyrics?.synced ?? const <rust.LyricsLine>[];
+    final synced = mainSynced.isNotEmpty
+        ? mainSynced
+        : (bundle?.translation?.synced ?? const <rust.LyricsLine>[]);
+    return RichLyrics.fromSyncedLines(synced);
+  }
+
+  /// Stores user-requested AI translation lines (paired by index with the lyric rows).
+  void setAiTranslation(List<String> lines) {
+    final cleaned = List<String>.unmodifiable(lines);
+    state = state.copyWith(
+      aiTranslation: cleaned.isEmpty ? null : cleaned,
+      clearAiTranslation: cleaned.isEmpty,
+    );
+  }
+
   Future<void> _loadLyricsForCurrent({
     required bool loadFromNetwork,
     String? translateTo,
@@ -1942,7 +2158,16 @@ class PlayerController extends Notifier<PlayerState> {
     final requestId = ++_lyricsRequestId;
     if (track == null) {
       if (!ref.mounted) return;
-      state = state.copyWith(clearLyrics: true, lyricsLoading: false);
+      final sidecar =
+          item != null && _sidecarTrackId == item.id && _sidecarRich != null
+          ? _sidecarRich
+          : null;
+      state = state.copyWith(
+        clearLyrics: true,
+        lyricsLoading: false,
+        richLyrics: sidecar,
+        clearRichLyrics: sidecar == null,
+      );
       return;
     }
     final key = lyricsKeyFor(track);
@@ -1952,9 +2177,12 @@ class PlayerController extends Notifier<PlayerState> {
       if (!loadFromNetwork) {
         final cached = await db.loadLyricsCache(key, translateTo: translateTo);
         if (stale()) return;
+        final rich = _richForBundle(item, cached);
         state = state.copyWith(
           lyrics: cached,
           clearLyrics: cached == null,
+          richLyrics: rich,
+          clearRichLyrics: rich == null,
           lyricsError: null,
         );
         return;
@@ -1963,8 +2191,11 @@ class PlayerController extends Notifier<PlayerState> {
       final cached = await db.loadLyricsCache(key, translateTo: translateTo);
       if (stale()) return;
       if (cached != null) {
+        final rich = _richForBundle(item, cached);
         state = state.copyWith(
           lyrics: cached,
+          richLyrics: rich,
+          clearRichLyrics: rich == null,
           lyricsLoading: false,
           lyricsVisible: true,
         );
@@ -1998,9 +2229,12 @@ class PlayerController extends Notifier<PlayerState> {
         );
       }
       if (stale()) return;
+      final rich = _richForBundle(item, bundle);
       state = state.copyWith(
         lyrics: bundle,
         clearLyrics: lyrics == null && translation == null,
+        richLyrics: rich,
+        clearRichLyrics: rich == null,
         lyricsLoading: false,
         lyricsError: lyrics == null && translation == null
             ? 'Текст не найден'

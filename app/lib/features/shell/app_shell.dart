@@ -14,8 +14,10 @@ import '../../core/providers.dart';
 import '../../widgets/aurora_backdrop.dart';
 import '../../widgets/mini_player.dart';
 import '../../widgets/now_playing_panel.dart';
+import '../../widgets/omni_density.dart';
 import '../../widgets/vpn_header_toggle.dart';
 import '../dsp/dsp_controller.dart';
+import '../extensions/extensions_controller.dart';
 import '../home_wave/home_wave_page.dart';
 import '../library/library_page.dart';
 import '../library/local_library_controller.dart';
@@ -28,6 +30,7 @@ import '../sync/sync_controller.dart';
 import '../trackers/tracker_controller.dart';
 import '../updater/update_controller.dart';
 import '../updater/update_prompt.dart';
+import '../ux/onboarding_overlay.dart';
 import '../vpn/vpn_controller.dart';
 import '../wave/wave_controller.dart';
 
@@ -302,6 +305,7 @@ class _AppShellState extends ConsumerState<AppShell>
 
   StreamSubscription<bool>? _proximitySub;
   StreamSubscription<String>? _deepLinkSub;
+  late final DesktopIntegrationBridge _desktopBridge;
   final GlobalKey<ScaffoldState> _mobileScaffoldKey =
       GlobalKey<ScaffoldState>();
   bool _pocketCovered = false;
@@ -311,13 +315,32 @@ class _AppShellState extends ConsumerState<AppShell>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _desktopBridge = DesktopIntegrationBridge(
+      ref.read(platformServicesProvider),
+      _PlayerDesktopActions(ref),
+    )..start();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await ref.read(appSettingsProvider.notifier).load();
       if (!mounted) return;
+      // First-launch coach tour. Skipped under `flutter test` (FLUTTER_TEST=true) so
+      // widget tests stay deterministic; Settings reopens it via an explicit trigger.
+      if (!ref.read(appSettingsProvider).onboardingDone &&
+          Platform.environment['FLUTTER_TEST'] != 'true') {
+        ref.read(onboardingVisibleProvider.notifier).show();
+      }
       final platform = ref.read(platformServicesProvider);
-      await platform.setVolumeKeyControls(
-        ref.read(appSettingsProvider).volumeKeysMedia,
-      );
+      final desktopSettings = ref.read(appSettingsProvider);
+      await platform.setVolumeKeyControls(desktopSettings.volumeKeysMedia);
+      if (!mounted) return;
+      // Windows desktop shell: tray icon, close-to-tray, global media keys and
+      // click-through HUD follow the persisted settings on every launch.
+      await platform.setTrayEnabled(desktopSettings.closeToTray);
+      if (!mounted) return;
+      await platform.setCloseToTray(desktopSettings.closeToTray);
+      if (!mounted) return;
+      await platform.setGlobalMediaKeys(desktopSettings.globalMediaKeys);
+      if (!mounted) return;
+      await platform.setHudClickThrough(desktopSettings.hudClickThrough);
       if (!mounted) return;
       await platform.setDynamicShortcuts(const [
         AppShortcutEntry(
@@ -404,6 +427,7 @@ class _AppShellState extends ConsumerState<AppShell>
     WidgetsBinding.instance.removeObserver(this);
     _proximitySub?.cancel();
     _deepLinkSub?.cancel();
+    unawaited(_desktopBridge.dispose());
     super.dispose();
   }
 
@@ -500,6 +524,13 @@ class _AppShellState extends ConsumerState<AppShell>
     final platform = ref.read(platformServicesProvider);
     if (Platform.isWindows) {
       await platform.setDesktopHud(enabled: enabled);
+      if (enabled) {
+        // The runner remembers the preference, but re-sending it keeps the
+        // click-through style in sync when the HUD opens after a settings edit.
+        await platform.setHudClickThrough(
+          ref.read(appSettingsProvider).hudClickThrough,
+        );
+      }
     }
     if (!mounted) return;
     if (enabled) {
@@ -794,10 +825,12 @@ class _AppShellState extends ConsumerState<AppShell>
   Widget build(BuildContext context) {
     final tab = ref.watch(tabIndexProvider);
     final settings = ref.watch(appSettingsProvider);
+    final onboardingVisible = ref.watch(onboardingVisibleProvider);
     final scheme = Theme.of(context).colorScheme;
     final width = MediaQuery.sizeOf(context).width;
     final wide = width >= _wideBreakpoint;
     final showNowPlayingPanel = width >= _nowPlayingPanelBreakpoint;
+    final compactDesktop = settings.compactDesktop && wide;
     final index = tab.clamp(0, _pages.length - 1);
     void select(int next) => ref.read(tabIndexProvider.notifier).select(next);
 
@@ -805,6 +838,16 @@ class _AppShellState extends ConsumerState<AppShell>
       final platform = ref.read(platformServicesProvider);
       if (previous?.volumeKeysMedia != next.volumeKeysMedia) {
         unawaited(platform.setVolumeKeyControls(next.volumeKeysMedia));
+      }
+      if (previous?.closeToTray != next.closeToTray) {
+        unawaited(platform.setCloseToTray(next.closeToTray));
+        unawaited(platform.setTrayEnabled(next.closeToTray));
+      }
+      if (previous?.globalMediaKeys != next.globalMediaKeys) {
+        unawaited(platform.setGlobalMediaKeys(next.globalMediaKeys));
+      }
+      if (previous?.hudClickThrough != next.hudClickThrough) {
+        unawaited(platform.setHudClickThrough(next.hudClickThrough));
       }
       if (!next.pocketLockEnabled && _pocketCovered) {
         setState(() => _pocketCovered = false);
@@ -881,25 +924,55 @@ class _AppShellState extends ConsumerState<AppShell>
       );
     }
 
-    final shell = CallbackShortcuts(
-      bindings: {
-        const SingleActivator(LogicalKeyboardKey.keyK, control: true):
-            _openCommandPalette,
-        const SingleActivator(LogicalKeyboardKey.keyH, control: true): () =>
-            _setHud(true),
-        const SingleActivator(LogicalKeyboardKey.keyL, control: true): () =>
-            ref.read(playerControllerProvider.notifier).toggleLyrics(),
-      },
-      child: Focus(
-        autofocus: true,
-        child: Stack(
-          fit: StackFit.expand,
-          children: [const AuroraBackdrop(), scaffold],
+    final shell = OmniDensity(
+      compact: compactDesktop,
+      child: CallbackShortcuts(
+        bindings: {
+          const SingleActivator(LogicalKeyboardKey.keyK, control: true):
+              _openCommandPalette,
+          const SingleActivator(LogicalKeyboardKey.keyH, control: true): () =>
+              _setHud(true),
+          const SingleActivator(LogicalKeyboardKey.keyL, control: true): () =>
+              ref.read(playerControllerProvider.notifier).toggleLyrics(),
+        },
+        child: Focus(
+          autofocus: true,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              const AuroraBackdrop(),
+              scaffold,
+              const DiscordPresenceSync(),
+              if (onboardingVisible)
+                const Positioned.fill(child: OnboardingOverlay()),
+            ],
+          ),
         ),
       ),
     );
     return KeyedSubtree(key: _navigatorKey, child: shell);
   }
+}
+
+/// Maps desktop tray / media-key callbacks onto the active player controller.
+class _PlayerDesktopActions implements DesktopPlaybackActions {
+  _PlayerDesktopActions(this._ref);
+
+  final WidgetRef _ref;
+
+  @override
+  Future<void> togglePlayPause() =>
+      _ref.read(playerControllerProvider.notifier).togglePlayPause();
+
+  @override
+  Future<void> next() => _ref.read(playerControllerProvider.notifier).next();
+
+  @override
+  Future<void> previous() =>
+      _ref.read(playerControllerProvider.notifier).previous();
+
+  @override
+  Future<void> stop() => _ref.read(playerControllerProvider.notifier).stop();
 }
 
 class _RouteEntry {
@@ -996,9 +1069,10 @@ class _DesktopSidebar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final compact = OmniDensity.isCompact(context);
     return Container(
       key: const ValueKey('desktop-sidebar'),
-      width: OmniSizes.sidebarWidth,
+      width: OmniDensity.sidebarWidth(context),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topCenter,
@@ -1016,17 +1090,17 @@ class _DesktopSidebar extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(
-              OmniSpace.lg,
-              18,
-              OmniSpace.lg,
-              14,
+            padding: EdgeInsets.fromLTRB(
+              compact ? OmniSpace.md : OmniSpace.lg,
+              compact ? 12 : 18,
+              compact ? OmniSpace.md : OmniSpace.lg,
+              compact ? 10 : 14,
             ),
             child: Row(
               children: [
                 Container(
-                  width: 36,
-                  height: 36,
+                  width: compact ? 32 : 36,
+                  height: compact ? 32 : 36,
                   decoration: BoxDecoration(
                     shape: BoxShape.circle,
                     gradient: OmniGradients.brand(
@@ -1045,7 +1119,7 @@ class _DesktopSidebar extends StatelessWidget {
                   alignment: Alignment.center,
                   child: Icon(
                     Icons.graphic_eq_rounded,
-                    size: 20,
+                    size: compact ? 18 : 20,
                     color: scheme.onPrimary,
                   ),
                 ),
@@ -1056,7 +1130,7 @@ class _DesktopSidebar extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
-                      fontSize: 20,
+                      fontSize: compact ? 18 : 20,
                       fontWeight: FontWeight.w800,
                       letterSpacing: -0.3,
                       color: scheme.onSurface,
@@ -1068,18 +1142,18 @@ class _DesktopSidebar extends StatelessWidget {
           ),
           Expanded(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(
-                OmniSpace.md,
+              padding: EdgeInsets.fromLTRB(
+                compact ? OmniSpace.sm : OmniSpace.md,
                 2,
-                OmniSpace.md,
-                10,
+                compact ? OmniSpace.sm : OmniSpace.md,
+                compact ? 6 : 10,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   for (var i = 0; i < _AppShellState._destinations.length; i++)
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
+                      padding: EdgeInsets.only(bottom: compact ? 2 : 4),
                       child: _SidebarNavItem(
                         key: ValueKey('sidebar-nav-$i'),
                         icon: _AppShellState._destinations[i].icon,
@@ -1131,12 +1205,13 @@ class _SidebarSectionLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final compact = OmniDensity.isCompact(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
+      padding: EdgeInsets.fromLTRB(
         OmniSpace.md,
-        18,
+        compact ? 12 : 18,
         OmniSpace.md,
-        OmniSpace.sm,
+        compact ? OmniSpace.xxs : OmniSpace.sm,
       ),
       child: Text(
         label,
@@ -1180,6 +1255,7 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
     final primary = scheme.primary;
     final selected = widget.selected;
     final foreground = selected ? primary : scheme.onSurfaceVariant;
+    final compact = OmniDensity.isCompact(context);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
@@ -1187,7 +1263,7 @@ class _SidebarNavItemState extends State<_SidebarNavItem> {
       child: AnimatedContainer(
         duration: OmniMotion.fast,
         curve: OmniMotion.emphasized,
-        height: 44,
+        height: compact ? 38 : 44,
         decoration: BoxDecoration(
           color: selected || _hover ? null : Colors.transparent,
           gradient: selected
@@ -1284,12 +1360,13 @@ class _SidebarRouteItemState extends State<_SidebarRouteItem> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    final compact = OmniDensity.isCompact(context);
     return MouseRegion(
       cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hover = true),
       onExit: (_) => setState(() => _hover = false),
       child: Padding(
-        padding: const EdgeInsets.only(bottom: 2),
+        padding: EdgeInsets.only(bottom: compact ? 1 : 2),
         child: Material(
           color: _hover
               ? scheme.onSurface.withValues(alpha: 0.05)
@@ -1299,7 +1376,7 @@ class _SidebarRouteItemState extends State<_SidebarRouteItem> {
             borderRadius: BorderRadius.circular(OmniRadii.md),
             onTap: widget.onTap,
             child: SizedBox(
-              height: 38,
+              height: compact ? 34 : 38,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: OmniSpace.md),
                 child: Row(
@@ -1448,16 +1525,20 @@ class _DesktopTopBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final isDark = scheme.brightness == Brightness.dark;
+    final compact = OmniDensity.isCompact(context);
     return Container(
       key: const ValueKey('desktop-top-bar'),
-      height: 60,
+      height: OmniDensity.topBarHeightFor(context),
       decoration: BoxDecoration(
         color: scheme.surfaceContainerLowest,
         border: Border(
           bottom: BorderSide(color: scheme.outlineVariant, width: 1),
         ),
       ),
-      padding: const EdgeInsets.only(left: OmniSpace.xxl, right: 10),
+      padding: EdgeInsets.only(
+        left: compact ? OmniSpace.lg : OmniSpace.xxl,
+        right: 10,
+      ),
       child: Row(
         children: [
           Expanded(

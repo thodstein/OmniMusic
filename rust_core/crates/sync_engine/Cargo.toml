@@ -13,6 +13,7 @@ core_models = { path = "../core_models" }
 hex.workspace = true
 hmac = "0.12"
 if-addrs = "0.16"
+mdns-sd = "0.23"
 network = { path = "../network" }
 rand.workspace = true
 rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"] }

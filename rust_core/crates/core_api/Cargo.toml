@@ -9,15 +9,20 @@ name = "core_api"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
+async-trait.workspace = true
+cast = { path = "../cast" }
 chords_provider = { path = "../chords_provider" }
 core_models = { path = "../core_models" }
+discord_rpc = { path = "../discord_rpc" }
 downloader = { path = "../downloader" }
 dsp = { path = "../dsp" }
+mpd = { path = "../mpd" }
 flutter_rust_bridge.workspace = true
 lyrics = { path = "../lyrics" }
 meta_aggregator = { path = "../meta_aggregator" }
 network = { path = "../network" }
 plugin_traits = { path = "../plugin_traits" }
+plugins = { path = "../plugins" }
 qrcode.workspace = true
 radio_engine = { path = "../radio_engine" }
 rqrr.workspace = true

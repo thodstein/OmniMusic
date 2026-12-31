@@ -529,6 +529,22 @@ impl NetworkClient {
         &self.breaker
     }
 
+    /// Returns the loopback SOCKS port when `url` must go through the in-app proxy, `None` when
+    /// the route is direct, or `ProxyUnavailable` when the route needs a proxy that is not running.
+    pub fn proxy_port_for_url(&self, url: &str) -> Result<Option<u16>, NetworkError> {
+        let decision = self.router.decide(url, self.mode);
+        if !decision.via_proxy {
+            return Ok(None);
+        }
+        match self.socks_port {
+            Some(port) => Ok(Some(port)),
+            None => Err(NetworkError::ProxyUnavailable {
+                host: decision.host,
+                mode: self.mode,
+            }),
+        }
+    }
+
     /// Returns the routing decision and the correct reqwest client for a URL.
     /// Foreign traffic in Auto/VpnOnly fails closed when no proxy port is available.
     pub fn client_for_url(

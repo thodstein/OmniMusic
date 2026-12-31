@@ -30,6 +30,7 @@ class SyncState {
     this.lanPairing,
     this.peerPairing,
     this.lanTls = false,
+    this.lanRunning = false,
     this.busy = false,
     this.error,
     this.info,
@@ -62,6 +63,9 @@ class SyncState {
 
   /// Whether the own LAN server was started with TLS.
   final bool lanTls;
+
+  /// Whether the LAN server is currently running.
+  final bool lanRunning;
   final bool busy;
   final String? error;
   final String? info;
@@ -73,6 +77,7 @@ class SyncState {
     rust.ClockSync? clock,
     List<String>? discoveredPeers,
     String? lanAddress,
+    bool clearLanAddress = false,
     bool? jamActive,
     String? backupEnvelope,
     String? backupPlain,
@@ -81,7 +86,9 @@ class SyncState {
     String? tlsProbe,
     String? lanPairing,
     String? peerPairing,
+    bool clearPeerPairing = false,
     bool? lanTls,
+    bool? lanRunning,
     bool? busy,
     String? error,
     String? info,
@@ -91,7 +98,7 @@ class SyncState {
     lanState: lanState ?? this.lanState,
     clock: clock ?? this.clock,
     discoveredPeers: discoveredPeers ?? this.discoveredPeers,
-    lanAddress: lanAddress ?? this.lanAddress,
+    lanAddress: clearLanAddress ? null : (lanAddress ?? this.lanAddress),
     jamActive: jamActive ?? this.jamActive,
     backupEnvelope: backupEnvelope ?? this.backupEnvelope,
     backupPlain: backupPlain ?? this.backupPlain,
@@ -99,8 +106,9 @@ class SyncState {
     tlsPin: tlsPin ?? this.tlsPin,
     tlsProbe: tlsProbe ?? this.tlsProbe,
     lanPairing: lanPairing ?? this.lanPairing,
-    peerPairing: peerPairing ?? this.peerPairing,
+    peerPairing: clearPeerPairing ? null : (peerPairing ?? this.peerPairing),
     lanTls: lanTls ?? this.lanTls,
+    lanRunning: lanRunning ?? this.lanRunning,
     busy: busy ?? this.busy,
     error: error,
     info: info ?? this.info,
@@ -719,6 +727,7 @@ class SyncController extends Notifier<SyncState> {
         lanAddress: advertise,
         lanPairing: effectivePairing,
         lanTls: useTls,
+        lanRunning: true,
         jamActive: jamMode,
         busy: false,
         info:
@@ -799,6 +808,45 @@ class SyncController extends Notifier<SyncState> {
         : trimmed;
   }
 
+  String? _certFingerprintOf(String? pairingJson) {
+    if (pairingJson == null || pairingJson.trim().isEmpty) return null;
+    try {
+      final map = jsonDecode(pairingJson);
+      if (map is Map) {
+        final value = (map['certFingerprint'] ?? '').toString().trim();
+        if (value.isEmpty) return null;
+        return value.replaceAll(':', '').replaceAll(' ', '').toLowerCase();
+      }
+    } catch (_) {
+      // Malformed pairing JSON is rejected by the bridge parser; no fingerprint to compare.
+    }
+    return null;
+  }
+
+  /// Returns an error message when the stored fingerprint of [addr] no longer matches the
+  /// pairing used to talk to it (device replaced or revoked).
+  Future<String?> _fingerprintMismatch(String addr, String? pairingJson) async {
+    final incoming = _certFingerprintOf(pairingJson);
+    if (incoming == null) return null;
+    try {
+      final stored = await ref
+          .read(appDatabaseProvider)
+          .syncPeerByAddress(addr.trim());
+      final known = (stored?['fingerprint'] ?? '').toString().trim();
+      if (known.isEmpty) return null;
+      final normalized = known
+          .replaceAll(':', '')
+          .replaceAll(' ', '')
+          .toLowerCase();
+      if (normalized != incoming) {
+        return 'отпечаток устройства изменился (${normalized.substring(0, normalized.length.clamp(0, 8))}… != ${incoming.substring(0, incoming.length.clamp(0, 8))}…) — устройство заменено или отозвано';
+      }
+    } catch (error) {
+      debugPrint('OmniMusic: sync peer fingerprint check skipped: $error');
+    }
+    return null;
+  }
+
   void _startJamTimer() {
     _jamTimer?.cancel();
     _jamTimer = Timer.periodic(const Duration(seconds: 2), (_) async {
@@ -835,6 +883,7 @@ class SyncController extends Notifier<SyncState> {
       final stopped = _bridge.lanServerStop();
       state = state.copyWith(
         jamActive: false,
+        lanRunning: false,
         info: stopped ? 'LAN-сервер остановлен' : 'LAN-сервер не был запущен',
       );
     } catch (error) {
@@ -874,6 +923,11 @@ class SyncController extends Notifier<SyncState> {
         jamMode: jam,
       );
       final pairing = await _pairingForPeer(addr);
+      final mismatch = await _fingerprintMismatch(addr, pairing);
+      if (mismatch != null) {
+        state = state.copyWith(busy: false, error: 'Handoff: $mismatch');
+        return;
+      }
       final accepted = await _bridge.lanClientSetStateAuth(
         addr: addr.trim(),
         state: next,
@@ -883,7 +937,11 @@ class SyncController extends Notifier<SyncState> {
       try {
         await ref
             .read(appDatabaseProvider)
-            .addSyncPeer(accepted.hostName, address: addr.trim());
+            .addSyncPeer(
+              accepted.hostName,
+              address: addr.trim(),
+              fingerprint: _certFingerprintOf(pairing),
+            );
       } catch (error) {
         // Peer history is best-effort; the handoff itself already succeeded.
         debugPrint('OmniMusic: sync peer remember skipped: $error');
@@ -912,9 +970,15 @@ class SyncController extends Notifier<SyncState> {
   Future<void> applyRemoteLan(String addr) async {
     state = state.copyWith(busy: true, info: null);
     try {
+      final pairing = await _pairingForPeer(addr);
+      final mismatch = await _fingerprintMismatch(addr, pairing);
+      if (mismatch != null) {
+        state = state.copyWith(busy: false, error: 'LAN apply: $mismatch');
+        return;
+      }
       final remote = await _bridge.lanClientGetStateAuth(
         addr: addr.trim(),
-        pairingJson: await _pairingForPeer(addr),
+        pairingJson: pairing,
       );
       final db = ref.read(appDatabaseProvider);
       final stations = await db.savedRadioStations();
@@ -1013,6 +1077,93 @@ class SyncController extends Notifier<SyncState> {
       info: 'LAN-адрес из QR: $trimmed',
     );
     await _rememberPeerPairing(trimmed, pairing);
+  }
+
+  /// Revokes a paired device: removes its stored pairing, forgets its fingerprint and stops
+  /// trusting the old address. Future Handoff/Jam attempts require a fresh pairing QR.
+  Future<void> revokePeer(String address) async {
+    final addr = address.trim();
+    if (addr.isEmpty) return;
+    try {
+      await ref.read(appDatabaseProvider).deleteSyncPeerByAddress(addr);
+    } catch (error) {
+      debugPrint('OmniMusic: sync peer delete skipped: $error');
+    }
+    try {
+      final stored = await _secrets.read('lan.peerPairings');
+      if (stored != null && stored.trim().isNotEmpty) {
+        final decoded = jsonDecode(stored);
+        if (decoded is Map) {
+          final map = <String, dynamic>{
+            for (final entry in decoded.entries)
+              entry.key.toString(): entry.value.toString(),
+          };
+          map.remove(addr);
+          await _secrets.write('lan.peerPairings', jsonEncode(map));
+        }
+      }
+    } catch (_) {
+      // Secure storage is best-effort on platforms without a keystore.
+    }
+    if (_normalizedPeer(state.lanAddress ?? '') == addr) {
+      _jamTimer?.cancel();
+      _jamTimer = null;
+      _jamPeer = null;
+      state = state.copyWith(
+        clearPeerPairing: true,
+        clearLanAddress: true,
+        jamActive: false,
+        info: 'Устройство $addr отозвано',
+      );
+    } else {
+      state = state.copyWith(info: 'Устройство $addr отозвано');
+    }
+  }
+
+  /// Replaces the LAN server pairing with a fresh one (rotates the HMAC token + TLS
+  /// fingerprint) so previously shared pairing codes stop working. When the server was
+  /// running it is restarted with the new pairing.
+  Future<void> rotateServerPairing({
+    required int port,
+    required String hostName,
+    bool useTls = false,
+  }) async {
+    final wasRunning = state.lanRunning;
+    final jamMode = state.jamActive;
+    try {
+      await _secrets.delete('lan.serverPairing');
+    } catch (_) {
+      // Secure storage is best-effort on platforms without a keystore.
+    }
+    state = state.copyWith(lanPairing: '', clearPeerPairing: true);
+    try {
+      _bridge.lanServerStop();
+    } catch (error) {
+      debugPrint('OmniMusic: LAN server stop during rotation skipped: $error');
+    }
+    if (wasRunning) {
+      await lanStart(port, hostName, jamMode: jamMode, useTls: useTls);
+      if (state.error == null) {
+        state = state.copyWith(info: 'Пейринг LAN обновлён');
+      }
+      return;
+    }
+    final fresh = _bridge.lanPairingGenerate().trim();
+    if (fresh.isEmpty) {
+      state = state.copyWith(error: 'Пейринг LAN: ядро не вернуло пейринг');
+      return;
+    }
+    try {
+      await _secrets.write('lan.serverPairing', fresh);
+    } catch (_) {
+      // Secure storage is best-effort on platforms without a keystore.
+    }
+    state = state.copyWith(
+      lanPairing: fresh,
+      lanRunning: false,
+      jamActive: false,
+      info: 'Пейринг LAN обновлён',
+    );
   }
 
   Future<void> lanGet(String addr) async {

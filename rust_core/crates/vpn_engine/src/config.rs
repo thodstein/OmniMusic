@@ -56,6 +56,18 @@ pub fn generate_singbox_config(
     node_outbound: Option<&Value>,
     split: &SplitRoutingConfig,
 ) -> Result<Value, VpnError> {
+    generate_singbox_config_with_clash(mode, socks_port, node_outbound, split, None)
+}
+
+/// Generates a sing-box config with an optional read-only Clash API controller bound to
+/// loopback (`127.0.0.1:<clash_port>`) and protected by a random `secret`.
+pub fn generate_singbox_config_with_clash(
+    mode: core_models::VpnMode,
+    socks_port: u16,
+    node_outbound: Option<&Value>,
+    split: &SplitRoutingConfig,
+    clash: Option<(u16, &str)>,
+) -> Result<Value, VpnError> {
     use core_models::VpnMode;
 
     if socks_port == 0 {
@@ -152,6 +164,30 @@ pub fn generate_singbox_config(
             "final": final_tag
         }
     });
+    let mut config = config;
+    if let Some((clash_port, secret)) = clash {
+        if clash_port == 0 || clash_port == socks_port {
+            return Err(VpnError::InvalidConfig(
+                "Clash API port must be non-zero and differ from the proxy port".into(),
+            ));
+        }
+        if secret.trim().len() < 16 {
+            return Err(VpnError::InvalidConfig(
+                "Clash API requires a random secret of at least 16 characters".into(),
+            ));
+        }
+        if let Some(object) = config.as_object_mut() {
+            object.insert(
+                "experimental".into(),
+                json!({
+                    "clash_api": {
+                        "external_controller": format!("{LOOPBACK_HOST}:{clash_port}"),
+                        "secret": secret.trim()
+                    }
+                }),
+            );
+        }
+    }
     validate_loopback_only_config(&config)?;
     Ok(config)
 }
@@ -198,6 +234,41 @@ pub fn validate_loopback_only_config(config: &Value) -> Result<(), VpnError> {
                     "forbidden outbound type in in-app config: {kind}"
                 )));
             }
+        }
+    }
+    if let Some(clash_api) = config
+        .get("experimental")
+        .and_then(|experimental| experimental.get("clash_api"))
+    {
+        let controller = clash_api
+            .get("external_controller")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let host = controller
+            .strip_prefix("127.0.0.1:")
+            .or_else(|| controller.strip_prefix("[::1]:"))
+            .and_then(|port| port.parse::<u16>().ok())
+            .filter(|port| *port > 0);
+        if host.is_none() {
+            return Err(VpnError::InvalidConfig(format!(
+                "Clash API external_controller must be a loopback host:port, got {controller:?}"
+            )));
+        }
+        let secret = clash_api
+            .get("secret")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        if secret.trim().len() < 16 {
+            return Err(VpnError::InvalidConfig(
+                "Clash API requires a non-trivial secret".into(),
+            ));
+        }
+        if clash_api.get("external_ui").is_some()
+            || clash_api.get("external_ui_download_url").is_some()
+        {
+            return Err(VpnError::InvalidConfig(
+                "Clash API external UI is not allowed".into(),
+            ));
         }
     }
     for inbound in inbounds {
@@ -403,5 +474,64 @@ mod tests {
             &VpnSettings::default().split
         )
         .is_err());
+    }
+
+    #[test]
+    fn clash_api_is_loopback_only_and_requires_secret() {
+        let split = VpnSettings::default().split;
+        let config = generate_singbox_config_with_clash(
+            VpnMode::Auto,
+            1080,
+            None,
+            &split,
+            Some((1081, "0123456789abcdef")),
+        )
+        .expect("valid config");
+        let experimental = config.get("experimental").unwrap();
+        assert_eq!(
+            experimental["clash_api"]["external_controller"],
+            "127.0.0.1:1081"
+        );
+        assert_eq!(experimental["clash_api"]["secret"], "0123456789abcdef");
+        validate_loopback_only_config(&config).unwrap();
+
+        assert!(generate_singbox_config_with_clash(
+            VpnMode::Auto,
+            1080,
+            None,
+            &split,
+            Some((1080, "0123456789abcdef")),
+        )
+        .is_err());
+        assert!(generate_singbox_config_with_clash(
+            VpnMode::Auto,
+            1080,
+            None,
+            &split,
+            Some((1081, "short")),
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn validator_rejects_non_loopback_clash_controller_or_external_ui() {
+        let split = VpnSettings::default().split;
+        let mut config = generate_singbox_config(VpnMode::Auto, 1080, None, &split).unwrap();
+        config["experimental"] = json!({
+            "clash_api": {"external_controller": "0.0.0.0:1081", "secret": "0123456789abcdef"}
+        });
+        assert!(validate_loopback_only_config(&config).is_err());
+        config["experimental"] = json!({
+            "clash_api": {
+                "external_controller": "127.0.0.1:1081",
+                "secret": "0123456789abcdef",
+                "external_ui": "/tmp/ui"
+            }
+        });
+        assert!(validate_loopback_only_config(&config).is_err());
+        config["experimental"] = json!({
+            "clash_api": {"external_controller": "[::1]:1081", "secret": "0123456789abcdef"}
+        });
+        validate_loopback_only_config(&config).unwrap();
     }
 }

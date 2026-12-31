@@ -1,0 +1,9 @@
+{
+  "id": "fixture-escape",
+  "name": "Fixture Escape Probe",
+  "version": "1.0.0",
+  "api_version": 1,
+  "entry": "escape.js",
+  "capabilities": ["source.search"],
+  "allowed_hosts": []
+}

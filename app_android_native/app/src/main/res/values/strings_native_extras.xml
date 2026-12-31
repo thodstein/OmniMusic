@@ -8,4 +8,22 @@
     <string name="app_version_core_error_format">v%1$s · ядро недоступно</string>
     <string name="app_version_core_loading_format">v%1$s · ядро…</string>
     <string name="search_label_generic">Поиск по каталогу</string>
+
+    <!-- Alarms (AlarmManager + AlarmReceiver) -->
+    <string name="alarm_default_label">Будильник</string>
+    <string name="alarm_notification_channel_name">Будильники</string>
+    <string name="alarm_notification_channel_description">Сигналы будильника OmniMusic</string>
+    <string name="alarm_notification_text">Будильник сработал</string>
+    <string name="alarm_playback_failed">Не удалось запустить будильник «%1$s»</string>
+    <string name="alarm_exact_alarm_permission_hint">Разрешите точные будильники в настройках, иначе сигнал может сработать с задержкой</string>
+
+    <!-- Quick Settings tile -->
+    <string name="tile_label">Плеер</string>
+    <string name="tile_subtitle_playing">Воспроизведение</string>
+    <string name="tile_subtitle_paused">Пауза</string>
+    <string name="tile_play">Воспроизвести</string>
+    <string name="tile_pause">Пауза</string>
+    <string name="playback_notification_channel_name">Воспроизведение</string>
+    <string name="playback_notification_channel_description">Управление воспроизведением OmniMusic</string>
+    <string name="playback_notification_text">Плеер OmniMusic</string>
 </resources>

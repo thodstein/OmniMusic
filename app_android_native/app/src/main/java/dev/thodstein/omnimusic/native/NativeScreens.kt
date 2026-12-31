@@ -2,6 +2,7 @@
 
 package dev.thodstein.omnimusic.native
 
+import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -57,6 +58,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import dev.thodstein.omnimusic.core.NativeTrack
+import dev.thodstein.omnimusic.nativeclient.R
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -2102,7 +2104,18 @@ internal fun RadioToolsSection(
                     )
                 }
                 TextButton(onClick = {
-                    db.deleteAlarm(alarm.id)
+                    val updated = alarm.copy(enabled = !alarm.enabled)
+                    runCatching { db.upsertAlarm(updated) }
+                    if (updated.enabled) {
+                        AlarmScheduler.schedule(context, updated)
+                    } else {
+                        AlarmScheduler.cancel(context, updated.id)
+                    }
+                    refresh()
+                }) { Text(if (alarm.enabled) "Выкл" else "Вкл") }
+                TextButton(onClick = {
+                    runCatching { db.deleteAlarm(alarm.id) }
+                    AlarmScheduler.cancel(context, alarm.id)
                     refresh()
                 }) { Text("Удалить") }
             }
@@ -2156,7 +2169,7 @@ internal fun RadioToolsSection(
                     onMessage("Выберите хотя бы один день")
                     return@OutlinedButton
                 }
-                db.upsertAlarm(
+                val alarm =
                     AlarmRecord(
                         id =
                             java.util.UUID
@@ -2171,12 +2184,27 @@ internal fun RadioToolsSection(
                         fadeSeconds = 60,
                         enabled = true,
                         lastFiredDate = null,
-                    ),
-                )
+                    )
+                db.upsertAlarm(alarm)
+                val scheduled = AlarmScheduler.schedule(context, alarm)
+                when {
+                    !scheduled -> onMessage("Не удалось запланировать будильник")
+                    !AlarmScheduler.canScheduleExactAlarms(context) -> {
+                        onMessage(context.getString(R.string.alarm_exact_alarm_permission_hint))
+                        // SCHEDULE_EXACT_ALARM is a special access granted on a settings screen.
+                        runCatching {
+                            context.startActivity(
+                                Intent("android.settings.REQUEST_SCHEDULE_EXACT_ALARM")
+                                    .setData(Uri.parse("package:${context.packageName}"))
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                            )
+                        }
+                    }
+                    else -> onMessage("Будильник сохранён")
+                }
                 alarmLabel = ""
                 alarmSourceRef = ""
                 refresh()
-                onMessage("Будильник сохранён")
             },
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Сохранить будильник") }

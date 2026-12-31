@@ -37,6 +37,10 @@ extension DspConfigCopy on rust.DspConfig {
     bool clearOutputDevice = false,
     bool? bitPerfect,
     bool? usbDacDirect,
+    double? spatialWidth,
+    bool clearSpatialWidth = false,
+    double? reverbMix,
+    bool clearReverbMix = false,
   }) {
     return rust.DspConfig(
       replayGainEnabled: replayGainEnabled ?? this.replayGainEnabled,
@@ -66,6 +70,10 @@ extension DspConfigCopy on rust.DspConfig {
           : (outputDeviceId ?? this.outputDeviceId),
       bitPerfect: bitPerfect ?? this.bitPerfect,
       usbDacDirect: usbDacDirect ?? this.usbDacDirect,
+      spatialWidth: clearSpatialWidth
+          ? null
+          : (spatialWidth ?? this.spatialWidth),
+      reverbMix: clearReverbMix ? null : (reverbMix ?? this.reverbMix),
     );
   }
 }
@@ -98,6 +106,8 @@ Map<String, dynamic> dspConfigToJson(rust.DspConfig c) => {
   'outputDeviceId': c.outputDeviceId,
   'bitPerfect': c.bitPerfect,
   'usbDacDirect': c.usbDacDirect,
+  'spatialWidth': c.spatialWidth,
+  'reverbMix': c.reverbMix,
 };
 
 rust.DspConfig dspConfigFromJson(
@@ -157,6 +167,10 @@ rust.DspConfig dspConfigFromJson(
     clearOutputDevice: json['outputDeviceId'] == null,
     bitPerfect: b('bitPerfect', fallback.bitPerfect),
     usbDacDirect: b('usbDacDirect', fallback.usbDacDirect),
+    spatialWidth: (json['spatialWidth'] as num?)?.toDouble(),
+    clearSpatialWidth: json['spatialWidth'] == null,
+    reverbMix: (json['reverbMix'] as num?)?.toDouble(),
+    clearReverbMix: json['reverbMix'] == null,
   );
 }
 

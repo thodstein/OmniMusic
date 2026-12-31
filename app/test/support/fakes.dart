@@ -1617,6 +1617,11 @@ class FakePlatformServices implements PlatformServices {
   bool carMode = false;
   bool? volumeKeysEnabled;
   bool hudEnabled = false;
+  bool? trayEnabled;
+  bool? closeToTray;
+  bool? globalMediaKeys;
+  bool? hudClickThrough;
+  int showMainWindowCalls = 0;
   final Map<String, String> artworkCache = {};
   final List<String> installedUpdates = [];
   int openInstallPermissionCalls = 0;
@@ -1627,6 +1632,10 @@ class FakePlatformServices implements PlatformServices {
   final StreamController<void> shakeController =
       StreamController<void>.broadcast();
   final StreamController<String> deepLinkController =
+      StreamController<String>.broadcast();
+  final StreamController<String> mediaKeyController =
+      StreamController<String>.broadcast();
+  final StreamController<String> trayActionController =
       StreamController<String>.broadcast();
 
   @override
@@ -1696,6 +1705,29 @@ class FakePlatformServices implements PlatformServices {
       hudEnabled = enabled;
 
   @override
+  Stream<String> get mediaKeyEvents => mediaKeyController.stream;
+
+  @override
+  Stream<String> get trayActions => trayActionController.stream;
+
+  @override
+  Future<void> setTrayEnabled(bool enabled) async => trayEnabled = enabled;
+
+  @override
+  Future<void> setCloseToTray(bool enabled) async => closeToTray = enabled;
+
+  @override
+  Future<void> setGlobalMediaKeys(bool enabled) async =>
+      globalMediaKeys = enabled;
+
+  @override
+  Future<void> setHudClickThrough(bool enabled) async =>
+      hudClickThrough = enabled;
+
+  @override
+  Future<void> showMainWindow() async => showMainWindowCalls += 1;
+
+  @override
   Future<String?> cacheArtwork({
     required Uint8List bytes,
     required String id,
@@ -1719,5 +1751,7 @@ class FakePlatformServices implements PlatformServices {
     await proximityController.close();
     await shakeController.close();
     await deepLinkController.close();
+    await mediaKeyController.close();
+    await trayActionController.close();
   }
 }

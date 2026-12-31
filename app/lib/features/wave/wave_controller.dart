@@ -25,6 +25,7 @@ class WaveState {
     this.candidates = const [],
     this.weights = const {},
     this.bans = const [],
+    this.banEntries = const [],
     this.history = const [],
     this.wrapped,
     this.wrappedDays = 30,
@@ -43,6 +44,7 @@ class WaveState {
   final List<rust.CanonicalTrack> candidates;
   final Map<String, double> weights;
   final List<String> bans;
+  final List<DbBanEntry> banEntries;
   final List<rust.PlaybackHistoryEvent> history;
   final rust.WrappedStats? wrapped;
   final int wrappedDays;
@@ -62,6 +64,7 @@ class WaveState {
     List<rust.CanonicalTrack>? candidates,
     Map<String, double>? weights,
     List<String>? bans,
+    List<DbBanEntry>? banEntries,
     List<rust.PlaybackHistoryEvent>? history,
     rust.WrappedStats? wrapped,
     int? wrappedDays,
@@ -79,6 +82,7 @@ class WaveState {
     candidates: candidates ?? this.candidates,
     weights: weights ?? this.weights,
     bans: bans ?? this.bans,
+    banEntries: banEntries ?? this.banEntries,
     history: history ?? this.history,
     wrapped: wrapped ?? this.wrapped,
     wrappedDays: wrappedDays ?? this.wrappedDays,
@@ -274,6 +278,7 @@ class WaveController extends Notifier<WaveState> {
       final tracks = await db.recentTracks(limit: lowPower ? 200 : 2000);
       final weights = await db.allTasteWeights();
       final bans = await db.bannedWaveKeys();
+      final banEntries = await db.banEntries();
       final history = await db.playHistory(limit: 1000);
       final radar = await db.releaseRadar();
       final artists = await db.trackedArtists();
@@ -286,6 +291,7 @@ class WaveController extends Notifier<WaveState> {
             : tracks,
         weights: weights,
         bans: bans,
+        banEntries: banEntries,
         history: history,
         radar: radar,
         trackedArtists: artists,
@@ -602,7 +608,7 @@ class WaveController extends Notifier<WaveState> {
     try {
       final db = ref.read(appDatabaseProvider);
       await db.addBan(type, key, reason: reason);
-      state = state.copyWith(bans: await db.bannedWaveKeys());
+      await reloadBans();
     } catch (error) {
       state = state.copyWith(error: '$error');
     }
@@ -611,13 +617,50 @@ class WaveController extends Notifier<WaveState> {
   Future<void> unban(String composite) async {
     final sep = composite.indexOf(':');
     if (sep <= 0) return;
+    await removeBan(composite.substring(0, sep), composite.substring(sep + 1));
+  }
+
+  /// Removes one ban row by type/key and refreshes the wave plan.
+  Future<void> removeBan(String type, String key) async {
     try {
       final db = ref.read(appDatabaseProvider);
-      await db.removeBan(
-        composite.substring(0, sep),
-        composite.substring(sep + 1),
-      );
-      state = state.copyWith(bans: await db.bannedWaveKeys());
+      await db.removeBan(type, key);
+      await reloadBans();
+    } catch (error) {
+      state = state.copyWith(error: '$error');
+    }
+  }
+
+  /// Reloads the persisted ban list and re-filters the current plan so banned items
+  /// disappear immediately (without re-querying online catalogs).
+  Future<void> reloadBans() async {
+    try {
+      final db = ref.read(appDatabaseProvider);
+      final bans = await db.bannedWaveKeys();
+      final entries = await db.banEntries();
+      var next = state.copyWith(bans: bans, banEntries: entries);
+      final plan = next.plan;
+      if (plan != null && next.candidates.isNotEmpty) {
+        try {
+          final regenerated = _bridge.waveGenerate(
+            config: next.config,
+            candidates: next.candidates,
+            profile: rust.TasteProfile(
+              weights: next.weights,
+              updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+            ),
+            history: next.history,
+            bannedKeys: bans,
+            nowMs: DateTime.now().millisecondsSinceEpoch,
+          );
+          next = next.copyWith(plan: regenerated);
+        } catch (error) {
+          debugPrint(
+            'OmniMusic: wave re-filter after ban skipped (${error.runtimeType})',
+          );
+        }
+      }
+      state = next;
     } catch (error) {
       state = state.copyWith(error: '$error');
     }

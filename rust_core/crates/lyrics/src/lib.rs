@@ -11,6 +11,12 @@ use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
 use plugin_traits::{LyricsProvider, MusicSource, SourceError};
 use serde_json::{json, Value};
 
+pub mod rich;
+pub use rich::{
+    active_line_at, apply_lyrics_offset, parse_rich_lyrics, parse_ttml, parse_yrc, romanize_text,
+    LyricsRich, LyricsRichLine, LyricsWord,
+};
+
 const PUBLIC_INNERTUBE_KEY: &str = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"; // audit:allow-public-key (public InnerTube web key)
 const MYMEMORY_URL: &str = "https://api.mymemory.translated.net/get";
 

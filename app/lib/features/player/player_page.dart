@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/app_settings.dart';
 import '../../core/artwork_palette.dart';
+import '../../core/database/app_database_repo.dart';
 import '../../core/omni_tokens.dart';
 import '../../core/platform_services.dart';
 import '../../core/providers.dart';
@@ -15,6 +18,7 @@ import '../../widgets/ambient_background.dart';
 import '../../widgets/media_tile.dart';
 import '../../widgets/omni_artwork.dart';
 import '../playlists/playlist_actions.dart';
+import '../share/share_card.dart';
 import '../trackers/tracker_controller.dart';
 import 'audio_visualizer.dart';
 import 'lyrics_panel.dart';
@@ -179,6 +183,153 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
+  /// Effective duration for the share card: live audio duration wins over metadata.
+  Duration _shareDuration(PlayerState player, PlayerQueueItem item) {
+    final audio = player.audio.duration;
+    if (audio > Duration.zero) return audio;
+    return item.duration ?? Duration.zero;
+  }
+
+  /// Renders the «Сейчас играет» share card and opens the preview sheet.
+  Future<void> _openShareCard() async {
+    final player = ref.read(playerControllerProvider);
+    final item = player.current;
+    if (item == null) return;
+    final scheme = Theme.of(context).colorScheme;
+    final hasCover = item.coverUrl?.trim().isNotEmpty ?? false;
+    final palette = ref.read(artworkPaletteProvider);
+    final seed = (hasCover ? palette : null) ?? scheme.primary;
+    final duration = _shareDuration(player, item);
+    final position = player.audio.position;
+    final progress = duration > Duration.zero
+        ? (position.inMilliseconds / duration.inMilliseconds).clamp(0.0, 1.0)
+        : 0.0;
+    final Uint8List png;
+    try {
+      png = await renderShareCardPng(
+        ShareCardData(
+          title: item.title,
+          artist: item.artists.join(', '),
+          album: item.album,
+          progress: progress,
+          positionLabel: duration > Duration.zero
+              ? formatShareClock(position)
+              : '',
+          durationLabel: duration > Duration.zero
+              ? formatShareClock(duration)
+              : '',
+          seed: seed,
+        ),
+      );
+    } catch (error) {
+      debugPrint('OmniMusic: share card render failed (${error.runtimeType})');
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Не удалось построить карточку трека')),
+      );
+      return;
+    }
+    if (!mounted) return;
+    await _showShareCardSheet(png);
+  }
+
+  Future<void> _showShareCardSheet(Uint8List png) async {
+    final viewportHeight = MediaQuery.sizeOf(context).height;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            OmniSpace.xl,
+            OmniSpace.sm,
+            OmniSpace.xl,
+            OmniSpace.xl,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Text(
+                'Карточка «Сейчас играет»',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 17,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.2,
+                ),
+              ),
+              const SizedBox(height: OmniSpace.md),
+              Flexible(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxHeight: viewportHeight * 0.58),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(OmniRadii.xl),
+                    child: Image.memory(
+                      png,
+                      key: const ValueKey('share-card-preview'),
+                      fit: BoxFit.contain,
+                      gaplessPlayback: true,
+                      errorBuilder: (_, _, _) => const Padding(
+                        padding: EdgeInsets.all(OmniSpace.xl),
+                        child: Text(
+                          'Не удалось показать превью карточки',
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: OmniSpace.lg),
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton(
+                      key: const ValueKey('share-card-close'),
+                      onPressed: () => Navigator.of(sheetContext).pop(),
+                      child: const Text('Закрыть'),
+                    ),
+                  ),
+                  const SizedBox(width: OmniSpace.sm),
+                  Expanded(
+                    child: FilledButton.icon(
+                      key: const ValueKey('share-card-save'),
+                      onPressed: () => _saveShareCardPng(png),
+                      icon: const Icon(Icons.download_rounded, size: 18),
+                      label: const Text('Сохранить PNG'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _saveShareCardPng(Uint8List png) async {
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    try {
+      final path = await saveShareCardPng(png, ref.read(storageRootProvider));
+      await Clipboard.setData(ClipboardData(text: path));
+      if (!mounted) return;
+      messenger?.showSnackBar(
+        SnackBar(
+          content: Text('PNG сохранён: $path · Путь скопирован в буфер обмена'),
+        ),
+      );
+    } catch (error) {
+      debugPrint('OmniMusic: share card save failed (${error.runtimeType})');
+      if (!mounted) return;
+      messenger?.showSnackBar(
+        SnackBar(content: Text('Не удалось сохранить PNG: $error')),
+      );
+    }
+  }
+
   void _handleOverflow(String action, PlayerQueueItem? item) {
     final settings = ref.read(appSettingsProvider.notifier);
     switch (action) {
@@ -186,6 +337,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         unawaited(_saveQueueAsPlaylist());
       case 'clear-queue':
         _clearQueue();
+      case 'share-card':
+        unawaited(_openShareCard());
       case 'lastfm-love':
         if (item != null) unawaited(_love(item));
       case 'toggle-incognito':
@@ -436,6 +589,18 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                           : 'Smart Autoplay: выкл',
                     ),
                   ),
+                ],
+              ),
+            ),
+            PopupMenuItem<String>(
+              key: const ValueKey('player-share-card'),
+              value: 'share-card',
+              enabled: item != null,
+              child: const Row(
+                children: [
+                  Icon(Icons.ios_share_rounded, size: 20),
+                  SizedBox(width: OmniSpace.sm),
+                  Flexible(child: Text('Поделиться')),
                 ],
               ),
             ),
@@ -1002,6 +1167,17 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           onPressed: () => setState(() => _volumeVisible = !_volumeVisible),
         ),
         _GlassIconButton(
+          key: const ValueKey('player-quick-mute'),
+          tooltip: player.quickMuted
+              ? 'Включить звук'
+              : 'Быстрое приглушение (до смены трека)',
+          icon: player.quickMuted
+              ? Icons.volume_off_rounded
+              : Icons.volume_mute_rounded,
+          active: player.quickMuted,
+          onPressed: controller.toggleQuickMute,
+        ),
+        _GlassIconButton(
           key: const ValueKey('player-action-sleep'),
           tooltip: 'Таймер сна',
           icon: Icons.bedtime_rounded,
@@ -1562,7 +1738,15 @@ class _PlayerTabsPill extends StatelessWidget {
   }
 }
 
-class _ProgressSection extends StatelessWidget {
+/// Position of a chapter start on the progress bar as a 0..1 fraction.
+double chapterPositionFraction(int startMs, int durationMs) {
+  if (durationMs <= 0 || startMs <= 0) return 0.0;
+  final fraction = startMs / durationMs;
+  if (!fraction.isFinite) return 0.0;
+  return fraction.clamp(0.0, 1.0).toDouble();
+}
+
+class _ProgressSection extends ConsumerStatefulWidget {
   const _ProgressSection({
     required this.player,
     required this.controller,
@@ -1574,12 +1758,68 @@ class _ProgressSection extends StatelessWidget {
   final Color seed;
 
   @override
+  ConsumerState<_ProgressSection> createState() => _ProgressSectionState();
+}
+
+class _ProgressSectionState extends ConsumerState<_ProgressSection> {
+  String? _trackId;
+  List<DbChapter> _chapters = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    _trackId = widget.player.current?.id;
+    _loadChapters(_trackId);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ProgressSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final nextId = widget.player.current?.id;
+    if (nextId != _trackId) {
+      _trackId = nextId;
+      _chapters = const [];
+      _loadChapters(nextId);
+    }
+  }
+
+  Future<void> _loadChapters(String? trackId) async {
+    if (trackId == null || trackId.isEmpty) return;
+    try {
+      final loaded = await ref.read(appDatabaseProvider).chapters(trackId);
+      if (!mounted || _trackId != trackId) return;
+      setState(() => _chapters = loaded);
+    } catch (error) {
+      if (!mounted || _trackId != trackId) return;
+      debugPrint('OmniMusic: chapters load skipped (${error.runtimeType})');
+      setState(() => _chapters = const []);
+    }
+  }
+
+  DbChapter? _activeChapter(int positionMs) {
+    if (_chapters.isEmpty) return null;
+    DbChapter active = _chapters.first;
+    for (final chapter in _chapters) {
+      if (chapter.startMs <= positionMs) {
+        active = chapter;
+      } else {
+        break;
+      }
+    }
+    return active;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final player = widget.player;
+    final controller = widget.controller;
     final audio = player.audio;
-    final aurora = OmniPalette.aurora(seed);
+    final aurora = OmniPalette.aurora(widget.seed);
     final durationMs = audio.duration.inMilliseconds;
     final maxMs = durationMs > 0 ? durationMs : 1;
     final valueMs = audio.position.inMilliseconds.clamp(0, maxMs);
+    final chapters = _chapters;
+    final activeChapter = _activeChapter(audio.position.inMilliseconds);
     final timeStyle = TextStyle(
       color: Colors.white.withValues(alpha: 0.62),
       fontSize: 12,
@@ -1589,40 +1829,103 @@ class _ProgressSection extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SliderTheme(
-          data: SliderTheme.of(context).copyWith(
-            trackHeight: 4,
-            trackShape: _GlowSliderTrackShape(
-              glowColor: aurora[0],
-              accentColor: aurora[1],
-            ),
-            activeTrackColor: aurora[0],
-            inactiveTrackColor: Colors.white.withValues(alpha: 0.16),
-            thumbColor: Colors.white,
-            overlayColor: aurora[0].withValues(alpha: 0.20),
-            thumbShape: const RoundSliderThumbShape(
-              enabledThumbRadius: 7,
-              elevation: 6,
-              pressedElevation: 10,
-            ),
-            overlayShape: const RoundSliderOverlayShape(overlayRadius: 18),
-            showValueIndicator: ShowValueIndicator.never,
-          ),
-          child: Slider(
-            key: const ValueKey('player-progress'),
-            min: 0,
-            max: maxMs.toDouble(),
-            value: valueMs.toDouble(),
-            onChanged: (value) =>
-                controller.seek(Duration(milliseconds: value.round())),
-          ),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final width = constraints.maxWidth;
+            return Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.center,
+              children: [
+                SliderTheme(
+                  data: SliderTheme.of(context).copyWith(
+                    trackHeight: 4,
+                    trackShape: _GlowSliderTrackShape(
+                      glowColor: aurora[0],
+                      accentColor: aurora[1],
+                    ),
+                    activeTrackColor: aurora[0],
+                    inactiveTrackColor: Colors.white.withValues(alpha: 0.16),
+                    thumbColor: Colors.white,
+                    overlayColor: aurora[0].withValues(alpha: 0.20),
+                    thumbShape: const RoundSliderThumbShape(
+                      enabledThumbRadius: 7,
+                      elevation: 6,
+                      pressedElevation: 10,
+                    ),
+                    overlayShape: const RoundSliderOverlayShape(
+                      overlayRadius: 18,
+                    ),
+                    showValueIndicator: ShowValueIndicator.never,
+                  ),
+                  child: Slider(
+                    key: const ValueKey('player-progress'),
+                    min: 0,
+                    max: maxMs.toDouble(),
+                    value: valueMs.toDouble(),
+                    onChanged: (value) =>
+                        controller.seek(Duration(milliseconds: value.round())),
+                  ),
+                ),
+                if (chapters.isNotEmpty && durationMs > 0)
+                  for (var i = 0; i < chapters.length; i++)
+                    Positioned(
+                      left:
+                          (chapterPositionFraction(
+                                        chapters[i].startMs,
+                                        durationMs,
+                                      ) *
+                                      width -
+                                  6)
+                              .clamp(0.0, math.max(0.0, width - 12)),
+                      top: 2,
+                      bottom: 2,
+                      child: Tooltip(
+                        message: chapters[i].title,
+                        child: GestureDetector(
+                          key: ValueKey('player-chapter-marker-$i'),
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => controller.seek(
+                            Duration(milliseconds: chapters[i].startMs),
+                          ),
+                          child: SizedBox(
+                            width: 12,
+                            child: Center(
+                              child: Container(
+                                width: 2,
+                                height: 14,
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.78),
+                                  borderRadius: BorderRadius.circular(1),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+              ],
+            );
+          },
         ),
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: OmniSpace.xxs),
           child: Row(
             children: [
               Text(formatDuration(audio.position), style: timeStyle),
-              const Spacer(),
+              Expanded(
+                child: activeChapter == null
+                    ? const SizedBox.shrink()
+                    : Padding(
+                        padding: const EdgeInsets.only(left: 6),
+                        child: Text(
+                          '• ${activeChapter.title}',
+                          key: const ValueKey('player-chapter-label'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: timeStyle,
+                        ),
+                      ),
+              ),
               _SeekChip(
                 key: const ValueKey('player-seek-back'),
                 label: '−15 с',
@@ -1636,8 +1939,12 @@ class _ProgressSection extends StatelessWidget {
                 tooltip: 'Вперёд на 30 секунд',
                 onTap: () => controller.seekBy(const Duration(seconds: 30)),
               ),
-              const Spacer(),
-              Text(formatDuration(audio.duration), style: timeStyle),
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: Text(formatDuration(audio.duration), style: timeStyle),
+                ),
+              ),
             ],
           ),
         ),

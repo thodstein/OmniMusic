@@ -5,10 +5,12 @@ import 'package:go_router/go_router.dart';
 import 'core/app_settings.dart';
 import 'core/artwork_palette.dart';
 import 'core/theme.dart';
+import 'core/theme_preset.dart';
 import 'features/clips/clips_page.dart';
 import 'features/diagnostics/diagnostics_page.dart';
 import 'features/downloads/downloads_page.dart';
 import 'features/dsp/dsp_page.dart';
+import 'features/extensions/extensions_page.dart';
 import 'features/player/hud_page.dart';
 import 'features/player/player_page.dart';
 import 'features/playlists/playlists_page.dart';
@@ -52,6 +54,10 @@ GoRouter createOmniRouter() {
       ),
       GoRoute(path: '/sync', builder: (context, state) => const SyncPage()),
       GoRoute(
+        path: '/extensions',
+        builder: (context, state) => const ExtensionsPage(),
+      ),
+      GoRoute(
         path: '/settings',
         builder: (context, state) => const SettingsPage(),
       ),
@@ -85,24 +91,31 @@ class _OmniMusicAppState extends ConsumerState<OmniMusicApp> {
     final artworkColor = settings.paletteFromArtwork
         ? ref.watch(artworkPaletteProvider)
         : null;
+    // An imported custom theme preset fully overrides the built-in palette, so a
+    // corrupt or missing preset silently falls back to the stock theme (`null`).
+    final preset = tryDecodeThemePreset(settings.customThemePreset);
     final darkTheme = OmniTheme.dark(
       accentPreset: settings.accentPreset,
       amoled: settings.themeMode == 'amoled',
       seedOverride: artworkColor,
       compactDensity: settings.compactDensity,
       animationsEnabled: settings.animationsEnabled,
+      preset: preset,
     );
     final lightTheme = OmniTheme.light(
       accentPreset: settings.accentPreset,
       seedOverride: artworkColor,
       compactDensity: settings.compactDensity,
       animationsEnabled: settings.animationsEnabled,
+      preset: preset,
     );
-    final themeMode = switch (settings.themeMode) {
-      'light' => ThemeMode.light,
-      'system' => ThemeMode.system,
-      _ => ThemeMode.dark,
-    };
+    final themeMode = preset != null
+        ? (preset.isLight ? ThemeMode.light : ThemeMode.dark)
+        : switch (settings.themeMode) {
+            'light' => ThemeMode.light,
+            'system' => ThemeMode.system,
+            _ => ThemeMode.dark,
+          };
     return MaterialApp.router(
       title: 'OmniMusic',
       debugShowCheckedModeBanner: false,

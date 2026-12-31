@@ -88,6 +88,20 @@ pub fn build_mpv_audio_filter(config: &DspConfig) -> String {
         let ratio = 2f32.powf(config.pitch_semitones.clamp(-12.0, 12.0) / 12.0);
         filters.push(format!("rubberband=pitch={ratio:.4}"));
     }
+    if let Some(width) = config.spatial_width {
+        let width = width.clamp(0.0, 1.0);
+        if width > 0.01 {
+            // Stereo widening (spatial/"8D" width): 1.0 = neutral, up to 2.5 = wide.
+            filters.push(format!("extrastereo=m={:.2}", 1.0 + width * 1.5));
+        }
+    }
+    if let Some(mix) = config.reverb_mix {
+        let mix = mix.clamp(0.0, 1.0);
+        if mix > 0.01 {
+            let wet = 0.5 * mix;
+            filters.push(format!("aecho=0.8:0.85:60|120:{wet:.2}|{:.2}", wet * 0.7));
+        }
+    }
     filters.join(",")
 }
 
@@ -496,6 +510,29 @@ mod tests {
         let props = build_mpv_property_list(&cfg);
         assert!(props.iter().any(|p| p == "speed=1.250"));
         assert!(props.iter().any(|p| p == "audio-pitch-correction=yes"));
+    }
+
+    #[test]
+    fn spatial_width_and_reverb_emit_bounded_filters() {
+        let mut cfg = DspConfig {
+            spatial_width: Some(0.4),
+            reverb_mix: Some(0.5),
+            ..DspConfig::default()
+        };
+        let filter = build_mpv_audio_filter(&cfg);
+        assert!(filter.contains("extrastereo=m=1.60"), "got {filter}");
+        assert!(
+            filter.contains("aecho=0.8:0.85:60|120:0.25|0.17"),
+            "got {filter}"
+        );
+        cfg.spatial_width = Some(5.0);
+        cfg.reverb_mix = Some(-2.0);
+        let extreme = build_mpv_audio_filter(&cfg);
+        assert!(extreme.contains("extrastereo=m=2.50"));
+        assert!(!extreme.contains("aecho="));
+        cfg.spatial_width = Some(0.0);
+        cfg.reverb_mix = Some(0.0);
+        assert_eq!(build_mpv_audio_filter(&cfg), "");
     }
 
     #[test]

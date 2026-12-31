@@ -74,6 +74,36 @@ Metrolist, Namida, SimpMusic, OuterTune, MusicPod):
   (tag `v0.3.0`). Внешние ограничения: устройство/DHU/AVRCP, `ffmpeg`/`fpcalc`/AcoustID key,
   бенчмарки 10k, пользовательские ключи Last.fm, упрощённый native OPML/плейлисты.
 
+## 0.8.0 — экосистема и полный плеер: плагины, Cast/Discord/MPD, лирика 2.0, загрузки 2.0 (2027-01-01)
+
+Повод: «Доделывай все полностью, потом проверь на заглушки и все исправь, мне нужно полностью
+готовое приложение».
+
+- **Плагины и расширения:** крейт `plugins` (Boa JS, лимиты, `omni.fetch` через `NetworkClient`,
+  ed25519-подпись, репозиторий, capability), `core_api`/FRB, экран «Расширения» (плагины +
+  доверенные ключи, Cast/DLNA, Discord, MPD).
+- **Cast/Discord/MPD/Clash:** новые крейты `cast` (SSDP/UPnP/DLNA + локальный HTTP Range-сервер
+  с токеном), `discord_rpc` (IPC, reconnect, opt-in), `mpd` (MPD 0.23.5, idle/notify); Clash API
+  sing-box на loopback с секретом, read-only снимок и delay-тест в «Диагностике»; mDNS-анонс
+  `_omnimusic._tcp.local.`, проверка fingerprint, отзыв устройства/ротация пейринга; pinned TLS
+  клиента синхронизации через in-app SOCKS5.
+- **Лирика 2.0:** word-level TTML/YRC + LRC/plain, sidecar `.ttml/.yrc/.lrc`, караоке, романизация
+  (ru/ja/zh), сдвиг ±, opt-in AI-перевод (OpenAI-совместимый endpoint, ключ в secure storage).
+- **Загрузки 2.0:** персистентная очередь `downloads`, альбом/плейлист/избранное, дедуп,
+  параллельность 1–3, пауза/возобновление/отмена/повтор/очистка.
+- **Радио/волна/плеер:** «В этот день», «На репите», «Забытые»; бан-лист UI; маркеры глав; чипы
+  Избранное/История; импорт M3U/PLS; fade-in будильника; живые ICY-титры в `now_playing_log`;
+  фоновый autofill `track_features`; спектральный LRU-кэш PCM; quick-mute; sleep fade; spatial
+  width + реверб в DSP; убран stub `start_stream_recording` из трейта.
+- **UX:** Canvas-арт, Share Card PNG, онбординг, плотный desktop, темы (импорт/экспорт), настройки
+  Windows (трей, close-to-tray, глобальные медиа-клавиши, click-through HUD, C++ runner).
+- **Native Android:** AlarmManager + boot + уведомления/запуск, QS Tile, Android TV (leanback,
+  banner), полный en-перевод строк, JVM-тесты (AlarmScheduler 12, LocalizationParity 3 и др.).
+- **Честные остатки 0.8.0:** Flutter-локаль ru/en не завершена (только native); авто-синк/офлайн-
+  дельта и native TLS/LAN UI; MPD `consume`; отмена активной загрузки помечает и игнорирует
+  результат; Cast — DLNA без DIAL; микрофонное распознавание, native-виджеты, визуальный редактор
+  Smart-playlists; живой device/DHU/AVRCP и C++ Windows-сборка проверяются только CI/вручную.
+
 ## 0.7.0 — экосистема: зеркала YTM, без ffmpeg/fpcalc, TLS/LAN, кроссфейд и кэш (2026-12-31)
 
 Повод: «Выполни ТЗ и план полностью» (P0/P1-хвосты и P2-направление 0.7.0 из `docs/PLAN_0_5.md`).
