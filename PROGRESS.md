@@ -94,6 +94,9 @@ Metrolist, Namida, SimpMusic, OuterTune, MusicPod):
 - **Проверки:** `check-all` 19/19 PASS (Rust 222, Flutter 82), живой `playback-smoke`
   (превью 206 + радио 200; YTM direct BLOCK в РФ), E2E `playback_live_test` Windows PASS,
   native build/JVM. Дорожная карта 0.6/0.7 — `docs/PLAN_0_5.md`.
+- **Релиз:** коммит `fb83126`, подписанный тег `v0.5.0`; CI run `52903892079` и Release run
+  `52903897705` — success; ассеты (APK 45 158 978 байт, ZIP 66 254 622 байт) и хеши — в
+  `docs/VERIFICATION.md` §11.4.
 
 ## 0.4.0 — рабочий плеер, публичные ключи, паритет native (2026-12-31)
 

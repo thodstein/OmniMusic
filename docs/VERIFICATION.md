@@ -407,3 +407,28 @@ build --manifest-path rust_core/Cargo.toml -p uniffi_bridge --release` — ус�
   Windows `app_icon.ico` (16…256 px).
 - Патч `app/packages/smtc_windows`: codegen-версия FRB выровнена 2.11.1 → 2.13.0; лог запуска
   больше не содержит `Windows SMTC unavailable`.
+
+### 11.4. Релиз 0.5.0
+
+- **Версия:** Flutter `0.5.0+7`, native Android versionCode 7 / versionName 0.5.0, Rust workspace
+  `0.5.0`; новых миграций нет (schema v5).
+- **Git:** коммит `fb831267d6f294063da27b681a2504b745cbcec4` в `main`, подписанный тег `v0.5.0`
+  (`Good "git" signature ... ED25519 SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`).
+- **CI:** run `52903892079` на `fb83126` — **success**: job `check-all` success,
+  job `native-android` success.
+- **Release workflow:** run `52903897705` по тегу `v0.5.0` — **success**:
+  verify → android-arm64 + windows-x64 → publish-release.
+  GitHub Release https://github.com/thodstein/OmniMusic/releases/tag/v0.5.0
+  (`latest.json` 39 939 байт, анонимно отдаёт `tag=v0.5.0`, `version=0.5.0`):
+  - `omnimusic-0.5.0-android-arm64-v8a.apk` — 45 158 978 байт (43.1 MiB),
+    SHA-256 `bdec137815f12944760b9a86ddd0aa9c6c6b933990b9b06a029923573bb3d967`;
+  - `omnimusic-0.5.0-windows-x64.zip` — 66 254 622 байт (63.2 MiB),
+    SHA-256 `2f6926447443870631d297a8e98cdd9e5f5e49fc382f6bad83c0940078700ac3`;
+  - `SHA256SUMS` совпадает с `latest.json` (`assets.android_arm64`/`assets.windows_x64`: file, size,
+    sha256) и фактическими хешами анонимно скачанных файлов;
+  - APK проверен `apksigner verify --print-certs`: `CN=OmniMusic, OU=Personal, O=OmniMusic,
+L=Local, ST=Local, C=RU`, SHA-256 сертификата
+    `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5` (тот же релизный ключ);
+  - `cargo xtask apk-size-check --apk … --windows-zip …` по скачанным ассетам: APK 43.1 MiB
+    (88 записей, ABIs: `arm64-v8a`, обязательные libs OK), Windows ZIP 63.2 MiB (37 записей,
+    `omnimusic.exe=true sing-box.exe=true`) — `apk-size-check: OK`.
