@@ -74,6 +74,20 @@ Metrolist, Namida, SimpMusic, OuterTune, MusicPod):
   (tag `v0.3.0`). Внешние ограничения: устройство/DHU/AVRCP, `ffmpeg`/`fpcalc`/AcoustID key,
   бенчмарки 10k, пользовательские ключи Last.fm, упрощённый native OPML/плейлисты.
 
+## 0.5.1 — установка APK на Huawei/HarmonyOS: подпись V1+V2+V3 (2026-12-31)
+
+- **Проблема:** на Huawei P70 Pro APK 0.5.0 не устанавливался — «В ходе анализа в установочном
+  пакете не обнаружены сертификаты»; `apksigner verify` показал `v1=false v2=true v3=false`
+  (AGP при minSdk 26 отключает JAR-подпись, а HarmonyOS читает сертификат из V1).
+- **Исправление:** `enableV1Signing/enableV2Signing/enableV3Signing` в release signingConfig
+  обоих Android-проектов; `apk-size-check` теперь требует V1+V2+V3 (разбор `META-INF` и APK
+  Signing Block, 6 тестов); `release.yml` проверяет все три схемы через `apksigner verify --verbose`.
+- **Версии:** Flutter `0.5.1+8`, native versionCode 8 / 0.5.1, Rust `0.5.1`; schema v5.
+- **Проверки:** `check-all` 19/19 PASS (Rust 225, Flutter 82); старый APK 0.5.0 отклонён
+  гейтом (`v1=false v2=true v3=false`); локальная релизная сборка — `v1=true v2=true v3=true`
+  (сертификат `CN=OmniMusic`, SHA-256 `b7591ce3…35d5`), `apk-size-check: OK`. Релиз — см.
+  `docs/VERIFICATION.md` §12.
+
 ## 0.5.0 — плеер без VPN, единый поиск, «Моя волна» 2.0, редизайн (2026-12-31)
 
 После обращения пользователя («плеер не работает, волна не работает и не настраивается,

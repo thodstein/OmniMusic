@@ -39,6 +39,11 @@ android {
                 keyPassword = keystoreProperties.getProperty("keyPassword")
                 storeFile = file(keystoreProperties.getProperty("storeFile"))
                 storePassword = keystoreProperties.getProperty("storePassword")
+                // Huawei/HarmonyOS package analyzer reads the certificate from the JAR (v1)
+                // signature and rejects APKs that only carry v2. Emit all three schemes.
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }

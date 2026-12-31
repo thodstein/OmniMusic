@@ -1,11 +1,24 @@
 use std::collections::BTreeSet;
 use std::fs::File;
-use std::io::Read;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use clap::Args;
 use zip::ZipArchive;
+
+/// Magic footer of the APK Signing Block (APK Signature Scheme v2/v3 container).
+const APK_SIG_BLOCK_MAGIC: &[u8; 16] = b"APK Sig Block 42";
+/// Block ID of the APK Signature Scheme v2 block.
+const APK_SIG_SCHEME_V2_ID: u32 = 0x7109_871a;
+/// Block ID of the APK Signature Scheme v3 block.
+const APK_SIG_SCHEME_V3_ID: u32 = 0xf053_68c0;
+/// Block ID of the APK Signature Scheme v3.1 block.
+const APK_SIG_SCHEME_V3_1_ID: u32 = 0x1b93_ad61;
+const ZIP_EOCD_SIGNATURE: u32 = 0x0605_4b50;
+const ZIP_EOCD_MIN_LEN: usize = 22;
+const ZIP_EOCD_MAX_COMMENT: usize = 65_535;
+const APK_SIG_BLOCK_MIN_LEN: u64 = 8 + 24;
 
 const REQUIRED_ANDROID_LIBS: &[&str] = &[
     "lib/arm64-v8a/libcore_api.so",
@@ -38,6 +51,31 @@ pub struct ApkSizeCheckArgs {
     pub allow_missing_singbox: bool,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ApkSignatures {
+    /// JAR signing (v1): `META-INF/*.SF` plus `*.RSA`/`*.EC`/`*.DSA`.
+    pub v1: bool,
+    pub v2: bool,
+    pub v3: bool,
+    pub v3_1: bool,
+}
+
+impl ApkSignatures {
+    pub fn missing_required(&self) -> Vec<&'static str> {
+        let mut missing = Vec::new();
+        if !self.v1 {
+            missing.push("v1 (JAR)");
+        }
+        if !self.v2 {
+            missing.push("v2");
+        }
+        if !self.v3 {
+            missing.push("v3");
+        }
+        missing
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct ApkReport {
     pub path: PathBuf,
@@ -47,6 +85,7 @@ pub struct ApkReport {
     pub missing_libs: Vec<String>,
     pub entry_count: usize,
     pub largest_entries: Vec<(String, u64)>,
+    pub signatures: ApkSignatures,
 }
 
 #[derive(Debug, Clone)]
@@ -159,12 +198,20 @@ pub fn check_apk(path: &Path, max_mb: u64, allow_missing_singbox: bool) -> Resul
     let mut required_libs_present = Vec::new();
     let mut has_manifest = false;
     let mut has_dex = false;
+    let mut has_v1_sf = false;
+    let mut has_v1_block = false;
     for idx in 0..archive.len() {
         let entry = archive.by_index(idx)?;
         let name = entry.name().to_string();
         entry_count += 1;
         if name == "AndroidManifest.xml" {
             has_manifest = true;
+        }
+        if let Some(kind) = meta_inf_signature_kind(&name) {
+            match kind {
+                MetaInfSigningFile::SignatureFile => has_v1_sf = true,
+                MetaInfSigningFile::BlockFile => has_v1_block = true,
+            }
         }
         if name.starts_with("classes") && name.ends_with(".dex") {
             has_dex = true;
@@ -207,6 +254,26 @@ pub fn check_apk(path: &Path, max_mb: u64, allow_missing_singbox: bool) -> Resul
             missing_libs.join(", ")
         );
     }
+    let block_ids = apk_signing_block_ids(path)?;
+    let signatures = ApkSignatures {
+        v1: has_v1_sf && has_v1_block,
+        v2: block_ids.contains(&APK_SIG_SCHEME_V2_ID),
+        v3: block_ids.contains(&APK_SIG_SCHEME_V3_ID),
+        v3_1: block_ids.contains(&APK_SIG_SCHEME_V3_1_ID),
+    };
+    let missing_schemes = signatures.missing_required();
+    if !missing_schemes.is_empty() {
+        bail!(
+            "APK is missing required signature scheme(s): {} (found v1={} v2={} v3={} v3.1={}); \
+             Huawei/HarmonyOS package analyzer reads the certificate from the JAR (v1) \
+             signature, so release signing must enable V1 + V2 + V3",
+            missing_schemes.join(", "),
+            signatures.v1,
+            signatures.v2,
+            signatures.v3,
+            signatures.v3_1
+        );
+    }
     entries.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     entries.truncate(6);
     Ok(ApkReport {
@@ -217,7 +284,124 @@ pub fn check_apk(path: &Path, max_mb: u64, allow_missing_singbox: bool) -> Resul
         missing_libs,
         entry_count,
         largest_entries: entries,
+        signatures,
     })
+}
+
+enum MetaInfSigningFile {
+    SignatureFile,
+    BlockFile,
+}
+
+/// Classifies top-level `META-INF/<name>` entries that form the JAR (v1) signature.
+fn meta_inf_signature_kind(name: &str) -> Option<MetaInfSigningFile> {
+    let rest = name
+        .strip_prefix("META-INF/")
+        .or_else(|| name.strip_prefix("meta-inf/"))?;
+    if rest.is_empty() || rest.contains('/') {
+        return None;
+    }
+    let upper = rest.to_ascii_uppercase();
+    if upper.ends_with(".SF") {
+        Some(MetaInfSigningFile::SignatureFile)
+    } else if upper.ends_with(".RSA") || upper.ends_with(".EC") || upper.ends_with(".DSA") {
+        Some(MetaInfSigningFile::BlockFile)
+    } else {
+        None
+    }
+}
+
+/// Returns the block IDs stored in the APK Signing Block (empty if the APK has no block).
+fn apk_signing_block_ids(path: &Path) -> Result<Vec<u32>> {
+    let mut file = File::open(path).with_context(|| format!("cannot open {}", path.display()))?;
+    let file_len = file.metadata()?.len();
+    if file_len < ZIP_EOCD_MIN_LEN as u64 {
+        bail!("file is too small to be a ZIP/APK archive");
+    }
+    let tail_len = file_len.min((ZIP_EOCD_MIN_LEN + ZIP_EOCD_MAX_COMMENT) as u64) as usize;
+    let mut tail = vec![0u8; tail_len];
+    file.seek(SeekFrom::Start(file_len - tail_len as u64))?;
+    file.read_exact(&mut tail)?;
+    let eocd_rel = tail
+        .windows(4)
+        .rposition(|w| w == ZIP_EOCD_SIGNATURE.to_le_bytes())
+        .context("ZIP end-of-central-directory record not found")?;
+    let eocd_len = tail.len() - eocd_rel;
+    if eocd_len < ZIP_EOCD_MIN_LEN {
+        bail!("truncated ZIP end-of-central-directory record");
+    }
+    let eocd = &tail[eocd_rel..];
+    let comment_len = u16::from_le_bytes([eocd[20], eocd[21]]) as usize;
+    if eocd_len != ZIP_EOCD_MIN_LEN + comment_len {
+        bail!("ZIP end-of-central-directory comment length does not match the file size");
+    }
+    let cd_size = u32::from_le_bytes([eocd[12], eocd[13], eocd[14], eocd[15]]) as u64;
+    let cd_offset = u32::from_le_bytes([eocd[16], eocd[17], eocd[18], eocd[19]]) as u64;
+    let eocd_offset = file_len - eocd_len as u64;
+    if cd_offset + cd_size != eocd_offset {
+        // ZIP64 or malformed central directory: cannot locate a signing block safely.
+        return Ok(Vec::new());
+    }
+    if cd_offset < APK_SIG_BLOCK_MIN_LEN {
+        return Ok(Vec::new());
+    }
+    let mut footer = [0u8; 24];
+    file.seek(SeekFrom::Start(cd_offset - 24))?;
+    file.read_exact(&mut footer)?;
+    if &footer[8..24] != APK_SIG_BLOCK_MAGIC {
+        return Ok(Vec::new());
+    }
+    let block_size = u64::from_le_bytes(footer[0..8].try_into().expect("8-byte slice"));
+    let total_len = block_size
+        .checked_add(8)
+        .context("APK Signing Block size overflow")?;
+    if total_len < APK_SIG_BLOCK_MIN_LEN || total_len > cd_offset {
+        bail!("APK Signing Block has an invalid size: {block_size}");
+    }
+    let mut block = vec![0u8; total_len as usize];
+    file.seek(SeekFrom::Start(cd_offset - total_len))?;
+    file.read_exact(&mut block)?;
+    signing_block_ids(&block)
+}
+
+/// Parses block IDs from a complete APK Signing Block (header size + pairs + footer).
+fn signing_block_ids(block: &[u8]) -> Result<Vec<u32>> {
+    if block.len() < APK_SIG_BLOCK_MIN_LEN as usize {
+        bail!("APK Signing Block is truncated");
+    }
+    let header_size = u64::from_le_bytes(block[0..8].try_into().expect("8-byte slice"));
+    let footer_size = u64::from_le_bytes(
+        block[block.len() - 24..block.len() - 16]
+            .try_into()
+            .expect("8-byte slice"),
+    );
+    if header_size != footer_size || header_size + 8 != block.len() as u64 {
+        bail!("APK Signing Block header/footer sizes are inconsistent");
+    }
+    if &block[block.len() - 16..] != APK_SIG_BLOCK_MAGIC {
+        bail!("APK Signing Block magic is missing");
+    }
+    let pairs = &block[8..block.len() - 24];
+    let mut ids = Vec::new();
+    let mut cursor = 0usize;
+    while cursor < pairs.len() {
+        if pairs.len() - cursor < 12 {
+            bail!("APK Signing Block entry is truncated");
+        }
+        let pair_len =
+            u64::from_le_bytes(pairs[cursor..cursor + 8].try_into().expect("8-byte slice"));
+        if pair_len < 4 || pair_len > (pairs.len() - cursor - 8) as u64 {
+            bail!("APK Signing Block entry length is invalid");
+        }
+        let id = u32::from_le_bytes(
+            pairs[cursor + 8..cursor + 12]
+                .try_into()
+                .expect("4-byte slice"),
+        );
+        ids.push(id);
+        cursor += 8 + pair_len as usize;
+    }
+    Ok(ids)
 }
 
 pub fn check_windows_zip(path: &Path, max_mb: u64) -> Result<WindowsZipReport> {
@@ -275,6 +459,10 @@ fn print_apk_report(report: &ApkReport, max_mb: u64) {
         report.abis.iter().cloned().collect::<Vec<_>>().join(", ")
     );
     println!(
+        "  signature schemes: v1(JAR)={} v2={} v3={} v3.1={}",
+        report.signatures.v1, report.signatures.v2, report.signatures.v3, report.signatures.v3_1
+    );
+    println!(
         "  required arm64 libs: {}",
         if report.required_libs_present {
             "OK"
@@ -320,6 +508,57 @@ mod tests {
         writer.finish().unwrap();
     }
 
+    fn signed_base_entries(v1: bool) -> Vec<(&'static str, &'static [u8])> {
+        let mut entries: Vec<(&'static str, &'static [u8])> = vec![
+            ("AndroidManifest.xml", b"m"),
+            ("classes.dex", b"d"),
+            ("lib/arm64-v8a/libcore_api.so", b"r"),
+            ("lib/arm64-v8a/libsingbox.so", b"s"),
+            ("lib/arm64-v8a/libflutter.so", b"f"),
+        ];
+        if v1 {
+            entries.push(("META-INF/MANIFEST.MF", b"Manifest-Version: 1.0\n"));
+            entries.push(("META-INF/CERT.SF", b"Signature-Version: 1.0\n"));
+            entries.push(("META-INF/CERT.RSA", b"binary-pkcs7"));
+        }
+        entries
+    }
+
+    /// Builds an APK Signing Block holding the given block IDs with dummy payloads.
+    fn build_signing_block(ids: &[u32]) -> Vec<u8> {
+        let mut pairs = Vec::new();
+        for id in ids {
+            let value = [0xAAu8; 8];
+            let pair_len = (4 + value.len()) as u64;
+            pairs.extend_from_slice(&pair_len.to_le_bytes());
+            pairs.extend_from_slice(&id.to_le_bytes());
+            pairs.extend_from_slice(&value);
+        }
+        let block_size = (pairs.len() + 8 + 16) as u64;
+        let mut block = Vec::new();
+        block.extend_from_slice(&block_size.to_le_bytes());
+        block.extend_from_slice(&pairs);
+        block.extend_from_slice(&block_size.to_le_bytes());
+        block.extend_from_slice(APK_SIG_BLOCK_MAGIC);
+        block
+    }
+
+    /// Inserts an APK Signing Block right before the central directory (like apksigner does).
+    fn insert_signing_block(path: &Path, ids: &[u32]) {
+        let mut data = std::fs::read(path).unwrap();
+        let eocd = data
+            .windows(4)
+            .rposition(|w| w == ZIP_EOCD_SIGNATURE.to_le_bytes())
+            .expect("EOCD");
+        let cd_offset = u32::from_le_bytes(data[eocd + 16..eocd + 20].try_into().unwrap()) as usize;
+        let block = build_signing_block(ids);
+        let new_cd_offset = (cd_offset + block.len()) as u32;
+        data.splice(cd_offset..cd_offset, block);
+        let eocd = eocd + (new_cd_offset as usize - cd_offset);
+        data[eocd + 16..eocd + 20].copy_from_slice(&new_cd_offset.to_le_bytes());
+        std::fs::write(path, data).unwrap();
+    }
+
     #[test]
     fn apk_check_rejects_extra_abi_and_missing_libs() {
         let dir = tempfile::tempdir().unwrap();
@@ -340,22 +579,83 @@ mod tests {
     }
 
     #[test]
+    fn apk_check_rejects_unsigned_and_v2_only_apks() {
+        let dir = tempfile::tempdir().unwrap();
+        let unsigned = dir.path().join("unsigned.apk");
+        write_zip(&unsigned, &signed_base_entries(false));
+        let err = check_apk(&unsigned, 200, false).unwrap_err();
+        assert!(err.to_string().contains("v1 (JAR)"), "{err}");
+
+        // Reproduces the Huawei 0.5.0 failure: v2 only, no JAR signature.
+        let v2_only = dir.path().join("v2-only.apk");
+        write_zip(&v2_only, &signed_base_entries(false));
+        insert_signing_block(&v2_only, &[APK_SIG_SCHEME_V2_ID]);
+        let err = check_apk(&v2_only, 200, false).unwrap_err();
+        let msg = err.to_string();
+        assert!(msg.contains("v1 (JAR)") && msg.contains("v3"), "{msg}");
+        assert!(!msg.contains("v2,"), "{msg}");
+
+        // v1 + v2 without v3 is still incomplete for the release gate.
+        let no_v3 = dir.path().join("no-v3.apk");
+        write_zip(&no_v3, &signed_base_entries(true));
+        insert_signing_block(&no_v3, &[APK_SIG_SCHEME_V2_ID]);
+        let err = check_apk(&no_v3, 200, false).unwrap_err();
+        assert!(err.to_string().contains("v3"), "{err}");
+    }
+
+    #[test]
     fn apk_check_accepts_arm64_only_archive() {
         let dir = tempfile::tempdir().unwrap();
         let apk = dir.path().join("good.apk");
-        write_zip(
-            &apk,
-            &[
-                ("AndroidManifest.xml", b"m"),
-                ("classes.dex", b"d"),
-                ("lib/arm64-v8a/libcore_api.so", b"r"),
-                ("lib/arm64-v8a/libsingbox.so", b"s"),
-                ("lib/arm64-v8a/libflutter.so", b"f"),
-            ],
-        );
+        write_zip(&apk, &signed_base_entries(true));
+        insert_signing_block(&apk, &[APK_SIG_SCHEME_V2_ID, APK_SIG_SCHEME_V3_ID]);
         let report = check_apk(&apk, 200, false).unwrap();
         assert_eq!(report.abis.len(), 1);
         assert!(report.required_libs_present);
+        assert_eq!(
+            report.signatures,
+            ApkSignatures {
+                v1: true,
+                v2: true,
+                v3: true,
+                v3_1: false,
+            }
+        );
+    }
+
+    #[test]
+    fn signing_block_parser_rejects_corrupt_input() {
+        let block = build_signing_block(&[APK_SIG_SCHEME_V2_ID, APK_SIG_SCHEME_V3_ID]);
+        assert_eq!(
+            signing_block_ids(&block).unwrap(),
+            vec![APK_SIG_SCHEME_V2_ID, APK_SIG_SCHEME_V3_ID]
+        );
+        let mut bad_magic = block.clone();
+        let len = bad_magic.len();
+        bad_magic[len - 1] ^= 0xFF;
+        assert!(signing_block_ids(&bad_magic).is_err());
+        let mut truncated = block.clone();
+        truncated.truncate(block.len() - 4);
+        assert!(signing_block_ids(&truncated).is_err());
+    }
+
+    #[test]
+    fn meta_inf_classification_only_accepts_top_level_signatures() {
+        assert!(matches!(
+            meta_inf_signature_kind("META-INF/CERT.SF"),
+            Some(MetaInfSigningFile::SignatureFile)
+        ));
+        assert!(matches!(
+            meta_inf_signature_kind("META-INF/CERT.RSA"),
+            Some(MetaInfSigningFile::BlockFile)
+        ));
+        assert!(matches!(
+            meta_inf_signature_kind("meta-inf/cert.ec"),
+            Some(MetaInfSigningFile::BlockFile)
+        ));
+        assert!(meta_inf_signature_kind("META-INF/MANIFEST.MF").is_none());
+        assert!(meta_inf_signature_kind("META-INF/sub/CERT.SF").is_none());
+        assert!(meta_inf_signature_kind("assets/CERT.SF").is_none());
     }
 
     #[test]

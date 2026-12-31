@@ -212,7 +212,14 @@ jobs:
         run: |
           APK="$(ls dist/omnimusic-*-android-arm64-v8a.apk | head -n 1)"
           test -n "$APK"
-          "$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/apksigner" verify --print-certs "$APK"
+          # --min-sdk-version 23 forces apksigner to actually verify the JAR (v1) scheme;
+          # with the manifest minSdk (26) apksigner skips v1 and reports it as false.
+          OUT="$("$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS/apksigner" verify --verbose --print-certs --min-sdk-version 23 "$APK")"
+          echo "$OUT"
+          # Huawei/HarmonyOS package analyzer requires the JAR (v1) certificate; keep v1+v2+v3.
+          echo "$OUT" | grep -Fq "Verified using v1 scheme (JAR signing): true"
+          echo "$OUT" | grep -Fq "Verified using v2 scheme (APK Signature Scheme v2): true"
+          echo "$OUT" | grep -Fq "Verified using v3 scheme (APK Signature Scheme v3): true"
 
       - name: APK size and ABI check
         run: cargo xtask apk-size-check --skip-windows

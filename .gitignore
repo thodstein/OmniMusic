@@ -51,6 +51,8 @@ app_android_native/**/*.jks
 app_android_native/**/*.keystore
 # Staged from third_party/sing-box by `cargo xtask codegen`
 app/android/app/src/main/jniLibs/arm64-v8a/libsingbox.so
+# Built by cargokit during `flutter build apk`; never commit local copies
+app/android/app/src/main/jniLibs/arm64-v8a/libcore_api.so
 
 # Local databases / crash dumps / caches
 *.sqlite-wal

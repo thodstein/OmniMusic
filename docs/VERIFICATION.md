@@ -432,3 +432,60 @@ L=Local, ST=Local, C=RU`, SHA-256 сертификата
   - `cargo xtask apk-size-check --apk … --windows-zip …` по скачанным ассетам: APK 43.1 MiB
     (88 записей, ABIs: `arm64-v8a`, обязательные libs OK), Windows ZIP 63.2 MiB (37 записей,
     `omnimusic.exe=true sing-box.exe=true`) — `apk-size-check: OK`.
+
+## 12. Хотфикс 0.5.1 — подпись APK V1+V2+V3 для Huawei/HarmonyOS (2026-12-31)
+
+### 12.1. Диагностика
+
+- Сообщение пользователя: на Huawei P70 Pro APK 0.5.0 не устанавливается, установщик пишет
+  «В ходе анализа в установочном пакете не обнаружены сертификаты».
+- `apksigner verify --verbose --print-certs omnimusic-0.5.0-android-arm64-v8a.apk`:
+  - `Verified using v1 scheme (JAR signing): false`
+  - `Verified using v2 scheme (APK Signature Scheme v2): true`
+  - `Verified using v3 scheme (APK Signature Scheme v3): false`
+  - `Signer #1 certificate DN: CN=OmniMusic, ...`, SHA-256 `b7591ce3…35d5`, RSA 2048.
+    Сертификат и ключ в порядке — APK подписан только схемой V2.
+- Причина: при `minSdk 26` Android Gradle Plugin по умолчанию отключает JAR-подпись (V1),
+  оставляя V2; анализатор пакетов Huawei/HarmonyOS берёт сертификат из V1 (`META-INF/*.SF` +
+  `*.RSA`), поэтому сообщает «сертификаты не обнаружены». Проверка воспроизведена новым гейтом:
+  `cargo xtask apk-size-check --apk …0.5.0….apk` → `FAIL … missing required signature scheme(s):
+v1 (JAR), v3 (found v1=false v2=true v3=false)`.
+- Замечание по устройству: на HarmonyOS 5 (NEXT) установка APK не поддерживается в принципе
+  (только HAP) — исправление решает проблему на EMUI 14 / HarmonyOS 4.x (P70 Pro с Android-совместимостью).
+  Если телефон уже обновлён до HarmonyOS 5, нужен нативный HAP-клиент — вне 0.5.1.
+
+### 12.2. Исправления
+
+- `app/android/app/build.gradle.kts` и `app_android_native/app/build.gradle.kts`: в `release`
+  signingConfig добавлены `enableV1Signing = true`, `enableV2Signing = true`,
+  `enableV3Signing = true` — APK/сборка подписываются V1 (JAR) + V2 + V3.
+- `tools/xtask/src/commands/apk_size_check.rs`: добавлены `ApkSignatures` (V1 по `META-INF`
+  `*.SF` + `*.RSA/*.EC/*.DSA`, V2/V3/V3.1 по ID в APK Signing Block), разбор EOCD и APK
+  Signing Block, обязательность V1+V2+V3 в `check_apk` (используется `build-release`),
+  вывод `signature schemes: v1(JAR)=… v2=… v3=…`; 6 юнит-тестов, включая отказ для V2-only и
+  отсутствия V3, и корректный разбор синтетического signing block.
+- `.github/workflows/release.yml`: шаг `Verify APK signature` вызывает
+  `apksigner verify --verbose --print-certs` и требует `true` для v1 (JAR), v2 и v3.
+- Версии: Flutter `0.5.1+8`, native Android versionCode 8 / versionName 0.5.1, Rust workspace
+  `0.5.1`, `kBackupAppVersion = 0.5.1`; миграций нет (schema v5).
+
+### 12.3. Проверки (до релиза)
+
+- **`cargo xtask check-all`:** **19/19 PASS** (`check-all: ALL PASSED`); Rust — **225 тестов**
+  (включая 20 тестов `xtask`, из них 6 `apk_size_check`), Flutter — **82 теста PASS**
+  (`00:35 +82: All tests passed!`), `flutter analyze` — `No issues found!`.
+- **Гейт подписи на старом APK 0.5.0:** `cargo xtask apk-size-check --apk …0.5.0….apk` →
+  `FAIL … missing required signature scheme(s): v1 (JAR), v3 (found v1=false v2=true v3=false)`
+  — проблема воспроизведена и заблокирована.
+- **Локальная релизная сборка 0.5.1** (`flutter build apk --release --target-platform
+android-arm64 --split-per-abi`, релизный keystore): 43.1 MiB;
+  `apksigner verify --verbose --print-certs --min-sdk-version 23`:
+  - `Verified using v1 scheme (JAR signing): true`
+  - `Verified using v2 scheme (APK Signature Scheme v2): true`
+  - `Verified using v3 scheme (APK Signature Scheme v3): true`
+  - `Signer #1 certificate DN: CN=OmniMusic, ...`, SHA-256 `b7591ce3…35d5` (прежний ключ).
+    Важно: без `--min-sdk-version 23` apksigner при `minSdk 26` пропускает проверку V1 и печатает
+    `v1 ... false`, поэтому в `release.yml` добавлен именно этот флаг.
+- **`cargo xtask apk-size-check` на локальном APK 0.5.1:**
+  `signature schemes: v1(JAR)=true v2=true v3=true v3.1=false`, `required arm64 libs: OK`,
+  `apk-size-check: OK`.

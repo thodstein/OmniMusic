@@ -1,6 +1,27 @@
-# OmniMusic 0.5.0 — релизные заметки
+# OmniMusic 0.5.1 — релизные заметки
 
-Дата подготовки: 2026-12-31. Версия: `0.5.0` (schema SQLite v5).
+Дата подготовки: 2026-12-31. Версия: `0.5.1` (schema SQLite v5).
+
+## 0.5.1 — установка APK на Huawei/HarmonyOS: подпись V1 + V2 + V3
+
+Повод: на Huawei P70 Pro установка APK 0.5.0 завершалась ошибкой «В ходе анализа в установочном
+пакете не обнаружены сертификаты». Причина: `apksigner verify` показывал, что релизный APK
+подписан только схемой V2 (`v1=false, v2=true, v3=false`) — при `minSdk 26` Android Gradle
+Plugin по умолчанию отключает JAR-подпись (V1), а анализатор пакетов Huawei/HarmonyOS читает
+сертификат именно из V1-подписи.
+
+- **Подпись:** в `app/android/app/build.gradle.kts` и `app_android_native/app/build.gradle.kts`
+  для release-конфигурации включены `enableV1Signing`, `enableV2Signing`, `enableV3Signing`.
+- **Гейт качества:** `cargo xtask apk-size-check` теперь разбирает APK Signing Block и
+  `META-INF` и требует наличие V1 (JAR) + V2 + V3 (падает с понятной ошибкой при V2-only);
+  `build-release` вызывает эту проверку автоматически, а шаг `Verify APK signature` в
+  `release.yml` проверяет `apksigner verify --verbose --print-certs` на все три схемы.
+- **Версии:** Flutter `0.5.1+8`, native Android versionCode 8 / versionName 0.5.1, Rust workspace
+  `0.5.1`; новых миграций нет (schema v5).
+- **Проверки:** `check-all` 19/19 PASS, Rust 225 тестов (включая 6 тестов `apk-size-check`,
+  в т.ч. отказ для V2-only APK), Flutter 82 теста; локальная релизная сборка APK (43.1 MiB,
+  91 запись, `apk-size-check: OK`) подтвердила `v1(JAR)=true v2=true v3=true` тем же
+  сертификатом (`CN=OmniMusic`, SHA-256 `b7591ce3…35d5`).
 
 ## 0.5.0 — плеер работает в любой сети, единый поиск, «Моя волна» 2.0, премиальный редизайн
 

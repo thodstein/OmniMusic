@@ -25,8 +25,8 @@ android {
         applicationId = "dev.thodstein.omnimusic.native"
         minSdk = 26
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.5.0"
+        versionCode = 8
+        versionName = "0.5.1"
         ndk {
             // The native client ships arm64-v8a only (matches libsingbox.so and cargo-ndk output).
             abiFilters += listOf("arm64-v8a")
@@ -40,6 +40,11 @@ android {
                 keyPassword = keystoreProperties.getProperty("keyPassword")
                 storeFile = file(keystoreProperties.getProperty("storeFile"))
                 storePassword = keystoreProperties.getProperty("storePassword")
+                // Huawei/HarmonyOS package analyzer reads the certificate from the JAR (v1)
+                // signature and rejects APKs that only carry v2. Emit all three schemes.
+                enableV1Signing = true
+                enableV2Signing = true
+                enableV3Signing = true
             }
         }
     }
