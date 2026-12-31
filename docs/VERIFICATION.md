@@ -684,4 +684,25 @@ android-arm64 --split-per-abi`, релизный keystore): 43.1 MiB;
   `androidx.core.content.FileProvider` с authority `dev.thodstein.omnimusic.updates`;
   `aapt2 dump resources` содержит `xml/update_paths`; `apk-size-check`:
   `signature schemes: v1(JAR)=true v2=true v3=true`, 43.7 MiB, 139 записей, только `arm64-v8a`.
-- Заполняется после релиза (13.4).
+
+### 14.4. Релиз 0.6.1
+
+- **Git:** коммит `31bb29d0b7f52bf53c629a64084e78b75df44df7` в `main`, подписанный тег `v0.6.1`
+  (`Good "git" signature ... ED25519 SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`).
+- **CI:** run `52952142924` на `31bb29d` — **success** (`check-all`, `native-android`).
+- **Release workflow:** run `52952148311` по тегу `v0.6.1` — **success**
+  (verify → android-arm64 + windows-x64 → publish-release).
+  GitHub Release https://github.com/thodstein/OmniMusic/releases/tag/v0.6.1
+  (`latest.json` 49 824 байт, анонимно отдаёт `tag=v0.6.1`, `version=0.6.1`):
+  - `omnimusic-0.6.1-android-arm64-v8a.apk` — 45 846 271 байт (43.7 MiB),
+    SHA-256 `49716e5cbc90348bdc77f847ea6c9b0eeb233ae969168d50b11184ce107c772d`;
+  - `omnimusic-0.6.1-windows-x64.zip` — 66 933 989 байт (63.8 MiB),
+    SHA-256 `1ca60e290ede07d0153ef1b7f60dc63b2513a73ae5202a8f302d4f4d837ab5fe`;
+  - `SHA256SUMS` = `latest.json` = фактические хеши анонимно скачанных файлов;
+  - скачанный APK: `versionCode='2010' versionName='0.6.1'`; в `AndroidManifest` присутствуют
+    `REQUEST_INSTALL_PACKAGES`, `androidx.core.content.FileProvider` с authority
+    `dev.thodstein.omnimusic.updates`, ресурс `xml/update_paths`;
+  - `apksigner verify --verbose --print-certs --min-sdk-version 23`: `v1=true`, `v2=true`,
+    `v3=true`; сертификат `CN=OmniMusic` SHA-256 `b7591ce3…35d5`;
+  - `cargo xtask apk-size-check`: APK 43.7 MiB (139 записей, `arm64-v8a`, libs OK), Windows ZIP
+    63.8 MiB (42 записи, `omnimusic.exe=true sing-box.exe=true`) — `apk-size-check: OK`.
