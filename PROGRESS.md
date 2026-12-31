@@ -97,7 +97,11 @@ Metrolist, Namida, SimpMusic, OuterTune, MusicPod):
   сохранением.
 - **Android:** `MainActivity : AudioServiceActivity`, keep-правила для media-drawable,
   `ic_stat_omni`, неблокирующий кэш обложки, запрос POST_NOTIFICATIONS, `vpn_set_temp_dir`.
-- **Проверки:** см. `docs/VERIFICATION.md` §13; релиз 0.6.0.
+- **Проверки:** `check-all` 19/19 PASS (Rust 229, Flutter 82); release-APK 0.6.0 — v1/v2/v3,
+  media-drawable сохранены, `apk-size-check: OK`; Windows-сборка и визуальная проверка.
+- **Релиз:** коммит `6f6f285`, подписанный тег `v0.6.0`; CI run `52939580564` и Release run
+  `52939585739` — success; APK `45 832 888` байт (SHA-256 `08410275…e7e7`), ZIP `66 918 647`
+  байт (SHA-256 `a9225237…adf8`); детали — `docs/VERIFICATION.md` §13.
 
 ## 0.5.1 — установка APK на Huawei/HarmonyOS: подпись V1+V2+V3 (2026-12-31)
 

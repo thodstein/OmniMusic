@@ -607,3 +607,29 @@ android-arm64 --split-per-abi`, релизный keystore): 43.1 MiB;
   VPN-страница в новом стиле); `integration_test/header_probe_test.dart` на Windows подтвердил
   передачу `http-headers` в libmpv (`user-agent: OmniMusic/probe`, `x-omni-test: 1`).
 - **Релиз:** см. 13.5.
+
+### 13.5. Релиз 0.6.0
+
+- **Git:** коммит `6f6f2850714ad30c6f16a62cbc3dfa5e540bfda7` в `main`, подписанный тег `v0.6.0`
+  (`Good "git" signature ... ED25519 SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`).
+- **CI:** run `52939580564` на `6f6f285` — **success**: job `check-all` success,
+  job `native-android` success.
+- **Release workflow:** run `52939585739` по тегу `v0.6.0` — **success**:
+  verify → android-arm64 + windows-x64 → publish-release.
+  GitHub Release https://github.com/thodstein/OmniMusic/releases/tag/v0.6.0
+  (`latest.json` 46 720 байт, анонимно отдаёт `tag=v0.6.0`, `version=0.6.0`):
+  - `omnimusic-0.6.0-android-arm64-v8a.apk` — 45 832 888 байт (43.7 MiB),
+    SHA-256 `08410275819d7d5225c7a5540606c57700e8dee71eed013b6fb2ee18c60be7e7`;
+  - `omnimusic-0.6.0-windows-x64.zip` — 66 918 647 байт (63.8 MiB),
+    SHA-256 `a9225237e90b031703c93b0a1756749aab5c12ae1708a9c022834bd43b35adf8`;
+  - `SHA256SUMS` совпадает с `latest.json` и фактическими хешами анонимно скачанных файлов;
+  - `apksigner verify --verbose --print-certs --min-sdk-version 23` на скачанном APK:
+    `Verified using v1 scheme (JAR signing): true`, `v2 ...: true`, `v3 ...: true`,
+    `Signer #1 certificate DN: CN=OmniMusic, ...`, SHA-256
+    `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5` (тот же ключ);
+    `aapt2 dump badging`: `versionCode='2009' versionName='0.6.0'`, `sdkVersion:'26'`;
+    в ресурсах APK присутствуют `drawable/audio_service_stop`, `drawable/ic_omni_wave`,
+    `drawable/ic_stat_omni` (keep-правила работают в релизной сборке);
+  - `cargo xtask apk-size-check` по скачанным ассетам: APK 43.7 MiB (138 записей, ABIs:
+    `arm64-v8a`, `signature schemes: v1(JAR)=true v2=true v3=true`, libs OK), Windows ZIP
+    63.8 MiB (42 записи, `omnimusic.exe=true sing-box.exe=true`) — `apk-size-check: OK`.
