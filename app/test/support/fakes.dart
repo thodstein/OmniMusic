@@ -1618,6 +1618,9 @@ class FakePlatformServices implements PlatformServices {
   bool? volumeKeysEnabled;
   bool hudEnabled = false;
   final Map<String, String> artworkCache = {};
+  final List<String> installedUpdates = [];
+  int openInstallPermissionCalls = 0;
+  String installResult = 'started';
   String? initialLink;
   final StreamController<bool> proximityController =
       StreamController<bool>.broadcast();
@@ -1699,6 +1702,17 @@ class FakePlatformServices implements PlatformServices {
   }) async {
     artworkCache[id] = '${bytes.length}';
     return 'content://dev.thodstein.omnimusic.artwork/$id';
+  }
+
+  @override
+  Future<String> installAndroidUpdate(String path) async {
+    installedUpdates.add(path);
+    return installResult;
+  }
+
+  @override
+  Future<void> openInstallPermissionSettings() async {
+    openInstallPermissionCalls += 1;
   }
 
   Future<void> dispose() async {

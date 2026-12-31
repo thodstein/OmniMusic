@@ -19,6 +19,7 @@ import '../../core/secret_store.dart';
 import '../../src/rust/api.dart' as rust;
 import '../backup/backup_controller.dart';
 import '../trackers/tracker_controller.dart';
+import '../updater/update_controller.dart';
 import '../vpn/vpn_controller.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
@@ -29,8 +30,8 @@ class SettingsPage extends ConsumerStatefulWidget {
 }
 
 class _SettingsPageState extends ConsumerState<SettingsPage> {
-  final _repo = TextEditingController(text: 'thodstein/OmniMusic');
-  final _manifest = TextEditingController();
+  final _repo = TextEditingController(text: kUpdateRepo);
+  final _manifest = TextEditingController(text: kUpdateManifestUrl);
   final _endpointsUrl = TextEditingController();
   final _endpointsPath = TextEditingController();
   final _acoustidKey = TextEditingController();
@@ -446,7 +447,42 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       );
       if (!mounted) return;
       setState(() => _download = result);
+      if (result.verified) {
+        await _installDownloaded(result);
+      }
     }, 'Обновление скачано');
+  }
+
+  Future<void> _installDownloaded([rust.UpdateDownload? package]) async {
+    final download = package ?? _download;
+    if (download == null || !download.verified) return;
+    final status = await installUpdatePackage(ref, download);
+    if (!mounted) return;
+    switch (status) {
+      case 'permission_required':
+        setState(
+          () => _info =
+              'Разрешите установку обновлений для OmniMusic в настройках Android — '
+              'после возврата установка продолжится автоматически.',
+        );
+      case 'started':
+        setState(
+          () => _info = 'Открыт системный установщик. Подтвердите обновление.',
+        );
+      case 'windows_restarting':
+        setState(
+          () => _info = 'Обновление установлено. Приложение закроется и перезапустится с новой версией…',
+        );
+      case 'unsupported':
+        setState(
+          () => _error =
+              'Платформа не поддерживает автоматическую установку обновлений',
+        );
+      default:
+        if (status.startsWith('error:')) {
+          setState(() => _error = status);
+        }
+    }
   }
 
   Future<void> _healthCheck() async {
@@ -605,6 +641,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           fontSize: 11.5,
                           color: scheme.onSurfaceVariant,
                         ),
+                      ),
+                      const SizedBox(height: OmniSpace.sm),
+                      FilledButton.icon(
+                        key: const ValueKey('settings-update-install'),
+                        onPressed: _busy || !_download!.verified
+                            ? null
+                            : _installDownloaded,
+                        icon: const Icon(
+                          Icons.install_mobile_rounded,
+                          size: 18,
+                        ),
+                        label: const Text('Установить обновление'),
                       ),
                     ],
                   ],

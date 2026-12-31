@@ -26,6 +26,8 @@ import '../radio/radio_tools_controller.dart';
 import '../search/search_page.dart';
 import '../sync/sync_controller.dart';
 import '../trackers/tracker_controller.dart';
+import '../updater/update_controller.dart';
+import '../updater/update_prompt.dart';
 import '../vpn/vpn_controller.dart';
 import '../wave/wave_controller.dart';
 
@@ -36,7 +38,8 @@ class AppShell extends ConsumerStatefulWidget {
   ConsumerState<AppShell> createState() => _AppShellState();
 }
 
-class _AppShellState extends ConsumerState<AppShell> {
+class _AppShellState extends ConsumerState<AppShell>
+    with WidgetsBindingObserver {
   static const _destinations = [
     (icon: Icons.waves_rounded, label: 'Волна'),
     (icon: Icons.search_rounded, label: 'Поиск'),
@@ -307,6 +310,7 @@ class _AppShellState extends ConsumerState<AppShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       await ref.read(appSettingsProvider.notifier).load();
       if (!mounted) return;
@@ -379,11 +383,25 @@ class _AppShellState extends ConsumerState<AppShell> {
       }
       if (!mounted) return;
       _runStartupIntents();
+      // Automatic update check on every launch (download + verified installer in one tap).
+      if (Platform.environment['FLUTTER_TEST'] != 'true') {
+        unawaited(maybePromptForUpdate(context, ref));
+      }
     });
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(
+        ref.read(updateControllerProvider.notifier).retryPendingInstall(),
+      );
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _proximitySub?.cancel();
     _deepLinkSub?.cancel();
     super.dispose();

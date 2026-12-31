@@ -74,6 +74,21 @@ Metrolist, Namida, SimpMusic, OuterTune, MusicPod):
   (tag `v0.3.0`). Внешние ограничения: устройство/DHU/AVRCP, `ffmpeg`/`fpcalc`/AcoustID key,
   бенчмарки 10k, пользовательские ключи Last.fm, упрощённый native OPML/плейлисты.
 
+## 0.6.1 — автообновления: загрузка → SHA-256 → установка (2026-12-31)
+
+Повод: «Обновления не устанавливаются автоматически».
+
+- Причины: пустой URL latest.json (проверка шла через GitHub API без SHA-256 → скачивание
+  заблокировано), отсутствие шага установки после скачивания на Android и Windows, отсутствие
+  автопроверки при запуске.
+- Исправлено: `UpdateController` + `UpdateSheet` (автопроверка при запуске, скачивание, SHA-256,
+  установка в один тап); Android — `FileProvider` + `installUpdate`/`openInstallPermissionSettings`
+  в `MainActivity`, автопродолжение после выдачи разрешения; Windows — `updaterPrepareWindows` +
+  `updaterLaunchWindowsScript` и автоперезапуск; в настройках latest.json по умолчанию заполнен и
+  добавлена кнопка «Установить обновление»; тест `updater_install_test.dart`.
+- Версии: Flutter `0.6.1+10`, native 10/0.6.1, Rust `0.6.1`; релиз 0.6.1 (см.
+  `docs/VERIFICATION.md` §14).
+
 ## 0.6.0 — полный редизайн, полные треки, настройки волны (2026-12-31)
 
 Повод: «дизайн лет 10 назад», «музыка 30 секунд», «переключение треков не работает», «нужны

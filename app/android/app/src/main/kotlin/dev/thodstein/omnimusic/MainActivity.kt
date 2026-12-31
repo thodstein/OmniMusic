@@ -21,6 +21,8 @@ import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import com.ryanheise.audioservice.AudioServiceActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -234,6 +236,50 @@ class MainActivity : AudioServiceActivity() {
                     } catch (error: Exception) {
                         result.error("artwork", error.message, null)
                     }
+                }
+                "installUpdate" -> {
+                    try {
+                        val path = call.argument<String>("path")
+                        val file = if (path.isNullOrBlank()) null else File(path)
+                        if (file == null || !file.isFile) {
+                            result.error("update", "update package not found: $path", null)
+                        } else if (Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+                            // The system requires the user to allow installing from this app once.
+                            result.success("permission_required")
+                        } else {
+                            val uri =
+                                FileProvider.getUriForFile(
+                                    this,
+                                    "$packageName.updates",
+                                    file,
+                                )
+                            val intent =
+                                Intent(Intent.ACTION_VIEW).apply {
+                                    setDataAndType(uri, "application/vnd.android.package-archive")
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                            startActivity(intent)
+                            result.success("started")
+                        }
+                    } catch (error: Exception) {
+                        result.error("update", error.message, null)
+                    }
+                }
+                "openInstallPermissionSettings" -> {
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        try {
+                            val intent =
+                                Intent(
+                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:$packageName"),
+                                ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+                            startActivity(intent)
+                        } catch (_: Exception) {
+                            // Some OEMs expose a different settings screen; the user can grant it manually.
+                        }
+                    }
+                    result.success(null)
                 }
                 else -> result.notImplemented()
             }

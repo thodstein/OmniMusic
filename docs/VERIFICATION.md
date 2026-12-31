@@ -633,3 +633,55 @@ android-arm64 --split-per-abi`, релизный keystore): 43.1 MiB;
   - `cargo xtask apk-size-check` по скачанным ассетам: APK 43.7 MiB (138 записей, ABIs:
     `arm64-v8a`, `signature schemes: v1(JAR)=true v2=true v3=true`, libs OK), Windows ZIP
     63.8 MiB (42 записи, `omnimusic.exe=true sing-box.exe=true`) — `apk-size-check: OK`.
+
+## 14. Хотфикс 0.6.1 — автоматическая установка обновлений (2026-12-31)
+
+### 14.1. Диагностика
+
+- Сообщение пользователя: «Обновления не устанавливаются автоматически».
+- В `settings_page.dart` поле `latest.json` было пустым: `updaterCheck` шёл через GitHub API
+  (`check_github_release`), где `platform_sha256 = None`; кнопка «Скачать обновление» требовала
+  SHA-256 и оставалась неактивной.
+- После скачивания показывался только путь к файлу: не было шага установки. На Android
+  отсутствовали `FileProvider` и intent установки APK; на Windows методы
+  `updaterPrepareWindows`/`updaterLaunchWindowsScript` не вызывались из UI; автопроверки при
+  запуске не было.
+
+### 14.2. Исправления
+
+- `app/lib/features/updater/update_controller.dart`: `UpdateController`/`updateControllerProvider`
+  — проверка по каноническому `latest.json`
+  (`.../releases/latest/download/latest.json`), скачивание с проверкой SHA-256, установка:
+  Android — `PlatformServices.installAndroidUpdate` (статусы `started`/`permission_required`),
+  Windows — `updaterPrepareWindows` + `updaterLaunchWindowsScript` и автоперезапуск через
+  PowerShell-скрипт; `retryPendingInstall()` для возврата после выдачи разрешения.
+- `app/lib/features/updater/update_prompt.dart`: bottom sheet «Доступно обновление» с changelog,
+  статусом, прогрессом и кнопками «Установить»/«Позже»; вызывается из `AppShell` при запуске
+  (вне `FLUTTER_TEST`).
+- `app/lib/features/shell/app_shell.dart`: `WidgetsBindingObserver` — при `resumed` вызывается
+  `retryPendingInstall()`; автопроверка после стартовой инициализации.
+- `app/lib/core/platform_services.dart`: `installAndroidUpdate`, `openInstallPermissionSettings`
+  (MethodChannel `dev.thodstein.omnimusic/native`); фейки в `app/test/support/fakes.dart`.
+- `app/android/app/src/main/kotlin/.../MainActivity.kt`: методы `installUpdate` (FileProvider
+  `content://dev.thodstein.omnimusic.updates/...`, ACTION_VIEW,
+  `application/vnd.android.package-archive`, проверка `canRequestPackageInstalls()`) и
+  `openInstallPermissionSettings` (`ACTION_MANAGE_UNKNOWN_APP_SOURCES`).
+- `app/android/app/src/main/AndroidManifest.xml`: provider `androidx.core.content.FileProvider`,
+  authority `${applicationId}.updates`, `res/xml/update_paths.xml`.
+- `app/lib/features/settings/settings_page.dart`: `_manifest` по умолчанию = канонический URL;
+  после скачивания автоматически запускается установка; кнопка `settings-update-install`.
+- Версии: Flutter `0.6.1+10`, native 10/0.6.1, Rust `0.6.1`, `kBackupAppVersion = 0.6.1`.
+
+### 14.3. Проверки
+
+- `flutter analyze --no-pub` — `No issues found!`; `flutter test --no-pub` — **84 теста PASS**
+  (включая `updater_install_test.dart`: манифест latest.json + SHA-256 + подготовка установщика;
+  ошибки проверки не роняют приложение и подавляются в silent-режиме).
+- `cargo xtask check-all` — **19/19 PASS** (`check-all: ALL PASSED`); Rust — **229 тестов**,
+  Flutter — 84.
+- Локальная сборка release APK 0.6.1: `versionCode='2010' versionName='0.6.1'`;
+  `aapt2 dump xmltree AndroidManifest.xml` содержит `REQUEST_INSTALL_PACKAGES`,
+  `androidx.core.content.FileProvider` с authority `dev.thodstein.omnimusic.updates`;
+  `aapt2 dump resources` содержит `xml/update_paths`; `apk-size-check`:
+  `signature schemes: v1(JAR)=true v2=true v3=true`, 43.7 MiB, 139 записей, только `arm64-v8a`.
+- Заполняется после релиза (13.4).

@@ -65,6 +65,13 @@ abstract class PlatformServices {
     required Uint8List bytes,
     required String id,
   }) async => null;
+
+  /// Starts the Android package installer for a verified APK.
+  /// Returns `started`, `permission_required` (unknown-sources access missing) or `unsupported`.
+  Future<String> installAndroidUpdate(String path) async => 'unsupported';
+
+  /// Opens the Android "install unknown apps" permission screen for this app.
+  Future<void> openInstallPermissionSettings() async {}
 }
 
 /// Android implementation over the `dev.thodstein.omnimusic/native` MethodChannel and
@@ -203,6 +210,29 @@ class ChannelPlatformServices implements PlatformServices {
       });
     } catch (_) {
       return null;
+    }
+  }
+
+  @override
+  Future<String> installAndroidUpdate(String path) async {
+    if (!Platform.isAndroid) return 'unsupported';
+    try {
+      return await _native.invokeMethod<String>('installUpdate', {
+            'path': path,
+          }) ??
+          'unsupported';
+    } catch (_) {
+      return 'unsupported';
+    }
+  }
+
+  @override
+  Future<void> openInstallPermissionSettings() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _native.invokeMethod<void>('openInstallPermissionSettings');
+    } catch (_) {
+      // Best-effort: the user can open the permission screen manually.
     }
   }
 }
