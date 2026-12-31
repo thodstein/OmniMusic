@@ -26,6 +26,72 @@ String sanitizePlaybackError(String message) {
   });
 }
 
+/// Pure volume-envelope math used by the playback engine for crossfade (track switch) and
+/// micro-fade (pause/resume/seek/switch) transitions. Kept free of any libmpv dependency so the
+/// curve and clamping rules are unit-testable.
+class CrossfadeEnvelope {
+  CrossfadeEnvelope._();
+
+  /// Upper bound for the configured crossfade (0–12 s).
+  static const int maxCrossfadeMs = 12000;
+
+  /// Micro-fades are deliberately very short so they only remove clicks.
+  static const int minMicroFadeMs = 5;
+  static const int maxMicroFadeMs = 30;
+
+  /// Timer tick used by the crossfade ramp.
+  static const int timerStepMs = 20;
+
+  /// Clamps a configured crossfade to 0–12000 ms; 0 means gapless (no fade).
+  static int effectiveCrossfadeMs(int configuredMs) {
+    if (configuredMs <= 0) return 0;
+    return configuredMs > maxCrossfadeMs ? maxCrossfadeMs : configuredMs;
+  }
+
+  /// Clamps a configured micro-fade to 5–30 ms; 0 disables it.
+  static int effectiveMicroFadeMs(int configuredMs) {
+    if (configuredMs <= 0) return 0;
+    if (configuredMs < minMicroFadeMs) return minMicroFadeMs;
+    if (configuredMs > maxMicroFadeMs) return maxMicroFadeMs;
+    return configuredMs;
+  }
+
+  /// Number of equal timer steps for [durationMs] using [stepMs].
+  static int stepsFor(int durationMs, {int stepMs = timerStepMs}) {
+    if (durationMs <= 0) return 0;
+    final safeStep = stepMs <= 0 ? timerStepMs : stepMs;
+    final raw = (durationMs / safeStep).ceil();
+    return raw.clamp(1, 600);
+  }
+
+  /// Linear fade-in multiplier: 0 at 0 ms, 1 at [durationMs] and beyond.
+  static double fadeIn(int elapsedMs, int durationMs) {
+    if (durationMs <= 0) return 1.0;
+    if (elapsedMs <= 0) return 0.0;
+    if (elapsedMs >= durationMs) return 1.0;
+    return elapsedMs / durationMs;
+  }
+
+  /// Linear fade-out multiplier: 1 at 0 ms, 0 at [durationMs] and beyond.
+  static double fadeOut(int elapsedMs, int durationMs) {
+    if (durationMs <= 0) return 0.0;
+    if (elapsedMs <= 0) return 1.0;
+    if (elapsedMs >= durationMs) return 0.0;
+    return 1.0 - (elapsedMs / durationMs);
+  }
+
+  /// Multiplier for discrete step [step] of [totalSteps]; used by the engine timer.
+  static double stepFactor({
+    required int step,
+    required int totalSteps,
+    required bool fadeIn,
+  }) {
+    if (totalSteps <= 0) return fadeIn ? 1.0 : 0.0;
+    final progress = (step / totalSteps).clamp(0.0, 1.0);
+    return fadeIn ? progress : 1.0 - progress;
+  }
+}
+
 /// Immutable playback state surfaced to the UI layer.
 class AudioSnapshot {
   const AudioSnapshot({
@@ -188,9 +254,15 @@ abstract class AudioEngine {
   Future<void> dispose();
 }
 
+/// Optional engine capability: fade the currently playing track out before switching tracks.
+/// Engines without it simply switch immediately (gapless).
+abstract class CrossfadeCapable {
+  Future<void> fadeOutForSwitch();
+}
+
 /// media_kit (libmpv) playback engine with Android MediaSession (`audio_service`) and
 /// Windows System Media Transport Controls (`smtc_windows`).
-class MediaKitAudioEngine implements AudioEngine {
+class MediaKitAudioEngine implements AudioEngine, CrossfadeCapable {
   MediaKitAudioEngine() : _player = Player();
 
   final Player _player;
@@ -208,8 +280,14 @@ class MediaKitAudioEngine implements AudioEngine {
   double? _lastSkipEndMs;
   double _baseVolume = 1.0;
   double _fadeFactor = 1.0;
+  double _microFactor = 1.0;
   double _duckFactor = 1.0;
   Timer? _fadeTimer;
+  Timer? _microTimer;
+  Completer<void>? _fadeCompleter;
+  Completer<bool>? _microCompleter;
+  int _fadeToken = 0;
+  int _microToken = 0;
   bool _initialized = false;
   bool _swallowCompleted = false;
   int _playGeneration = 0;
@@ -342,8 +420,12 @@ class MediaKitAudioEngine implements AudioEngine {
     try {
       await const MethodChannel('dev.thodstein.omnimusic/native')
           .invokeMethod<bool>('requestNotificationPermission');
-    } catch (_) {
+    } catch (error) {
       // Notification permission is optional for playback; the media session still works.
+      debugPrint(
+        'OmniMusic: notification permission request skipped: '
+        '${sanitizePlaybackError(error.toString())}',
+      );
     }
     try {
       final session = await AudioSession.instance;
@@ -369,7 +451,10 @@ class MediaKitAudioEngine implements AudioEngine {
         }),
       );
     } catch (error) {
-      debugPrint('OmniMusic: audio_session configuration skipped: $error');
+      debugPrint(
+        'OmniMusic: audio_session configuration skipped: '
+        '${sanitizePlaybackError(error.toString())}',
+      );
     }
     try {
       _handler = await AudioService.init(
@@ -384,7 +469,10 @@ class MediaKitAudioEngine implements AudioEngine {
       );
       _applyHandlerCallbacks();
     } catch (error) {
-      debugPrint('OmniMusic: audio_service unavailable: $error');
+      debugPrint(
+        'OmniMusic: audio_service unavailable: '
+        '${sanitizePlaybackError(error.toString())}',
+      );
       _handler = null;
     }
   }
@@ -430,7 +518,10 @@ class MediaKitAudioEngine implements AudioEngine {
         }),
       );
     } catch (error) {
-      debugPrint('OmniMusic: Windows SMTC unavailable: $error');
+      debugPrint(
+        'OmniMusic: Windows SMTC unavailable: '
+        '${sanitizePlaybackError(error.toString())}',
+      );
       _smtc = null;
     }
   }
@@ -511,7 +602,10 @@ class MediaKitAudioEngine implements AudioEngine {
           ),
         );
       } catch (error) {
-        debugPrint('OmniMusic: SMTC update failed: $error');
+        debugPrint(
+          'OmniMusic: SMTC update failed: '
+          '${sanitizePlaybackError(error.toString())}',
+        );
       }
     }
   }
@@ -553,15 +647,22 @@ class MediaKitAudioEngine implements AudioEngine {
           ),
         );
       } catch (error) {
-        debugPrint('OmniMusic: SMTC metadata update failed: $error');
+        debugPrint(
+          'OmniMusic: SMTC metadata update failed: '
+          '${sanitizePlaybackError(error.toString())}',
+        );
       }
     }
 
     try {
       try {
         await _audioSession?.setActive(true);
-      } catch (_) {
+      } catch (error) {
         // Audio focus is best-effort; playback continues if the session cannot be activated.
+        debugPrint(
+          'OmniMusic: audio focus activation skipped: '
+          '${sanitizePlaybackError(error.toString())}',
+        );
       }
       final platform = _player.platform;
       final proxyUrl = request.proxyUrl;
@@ -605,8 +706,12 @@ class MediaKitAudioEngine implements AudioEngine {
       } else if (platform is NativePlayer) {
         try {
           await platform.setProperty('http-proxy', '');
-        } catch (_) {
+        } catch (error) {
           // Optional on older libmpv builds.
+          debugPrint(
+            'OmniMusic: clearing libmpv http-proxy skipped: '
+            '${sanitizePlaybackError(error.toString())}',
+          );
         }
       }
       final media = Media(
@@ -639,45 +744,150 @@ class MediaKitAudioEngine implements AudioEngine {
     _handler?.setMediaItem(request);
   }
 
-  @override
-  Future<void> pause() => _player.pause();
+  int _microFadeDurationMs() =>
+      CrossfadeEnvelope.effectiveMicroFadeMs(_dspConfig?.microFadeMs ?? 0);
 
   @override
-  Future<void> resume() => _player.play();
+  Future<void> fadeOutForSwitch() async {
+    final durationMs = CrossfadeEnvelope.effectiveCrossfadeMs(
+      _dspConfig?.crossfadeMs ?? 0,
+    );
+    if (durationMs <= 0 || !_snapshot.playing) return;
+    _cancelCrossfadeTimer();
+    final token = _fadeToken;
+    final completer = Completer<void>();
+    _fadeCompleter = completer;
+    final startFactor = _fadeFactor <= 0 ? 1.0 : _fadeFactor.clamp(0.0, 1.0);
+    final steps = CrossfadeEnvelope.stepsFor(durationMs);
+    var step = 0;
+    _fadeFactor = startFactor;
+    _fadeTimer = Timer.periodic(
+      const Duration(milliseconds: CrossfadeEnvelope.timerStepMs),
+      (timer) {
+        if (token != _fadeToken) {
+          timer.cancel();
+          return;
+        }
+        step++;
+        _fadeFactor =
+            startFactor *
+            CrossfadeEnvelope.stepFactor(
+              step: step,
+              totalSteps: steps,
+              fadeIn: false,
+            );
+        unawaited(_applyVolume());
+        if (step >= steps) {
+          timer.cancel();
+          _fadeTimer = null;
+          _fadeFactor = 0.0;
+          if (identical(_fadeCompleter, completer)) _fadeCompleter = null;
+          if (!completer.isCompleted) completer.complete();
+        }
+      },
+    );
+    await completer.future;
+  }
+
+  @override
+  Future<void> pause() async {
+    final microMs = _microFadeDurationMs();
+    if (microMs > 0 && _snapshot.playing) {
+      final start = _microFactor <= 0 ? 1.0 : _microFactor;
+      final completed = await _runMicroFade(
+        from: start,
+        to: 0.0,
+        durationMs: microMs,
+      );
+      if (!completed) return;
+    }
+    await _player.pause();
+    if (microMs > 0) {
+      _microFactor = 1.0;
+      unawaited(_applyVolume());
+    }
+  }
+
+  @override
+  Future<void> resume() async {
+    final microMs = _microFadeDurationMs();
+    if (microMs > 0) {
+      _cancelMicroFadeTimer();
+      _microFactor = 0.0;
+      await _applyVolume();
+      await _player.play();
+      unawaited(_runMicroFade(from: 0.0, to: 1.0, durationMs: microMs));
+      return;
+    }
+    await _player.play();
+  }
 
   @override
   Future<void> seek(Duration position) async {
+    final microMs = _microFadeDurationMs();
+    final wasPlaying = _snapshot.playing;
+    if (microMs > 0 && wasPlaying) {
+      final start = _microFactor <= 0 ? 1.0 : _microFactor;
+      final completed = await _runMicroFade(
+        from: start,
+        to: 0.0,
+        durationMs: microMs,
+      );
+      if (!completed) return;
+    }
     final end = _cueEnd;
     if (end != null && position >= end) {
       _swallowCompleted = true;
       await _player.pause();
       await _player.seek(end);
+      if (microMs > 0) {
+        _microFactor = 1.0;
+        unawaited(_applyVolume());
+      }
       _emit(_snapshot.copyWith(position: end, playing: false));
       return;
     }
     await _player.seek(position);
+    if (microMs > 0 && wasPlaying) {
+      unawaited(_runMicroFade(from: 0.0, to: 1.0, durationMs: microMs));
+    }
   }
 
   @override
   Future<void> stop() async {
     _cueEnd = null;
+    _cancelCrossfadeTimer();
+    _cancelMicroFadeTimer();
+    _fadeFactor = 1.0;
+    _microFactor = 1.0;
     await _player.stop();
     try {
       await _audioSession?.setActive(false);
-    } catch (_) {}
+    } catch (error) {
+      // Audio focus release is best-effort during stop; playback is already stopped.
+      debugPrint(
+        'OmniMusic: audio session release failed: '
+        '${sanitizePlaybackError(error.toString())}',
+      );
+    }
     _emit(const AudioSnapshot());
     final smtc = _smtc;
     if (smtc != null) {
       try {
         await smtc.setPlaybackStatus(PlaybackStatus.stopped);
-      } catch (_) {
+      } catch (error) {
         // SMTC is best-effort; playback state is already stopped.
+        debugPrint(
+          'OmniMusic: SMTC stop update skipped: '
+          '${sanitizePlaybackError(error.toString())}',
+        );
       }
     }
   }
 
-  Future<void> _applyVolume() =>
-      _player.setVolume(_baseVolume * _fadeFactor * _duckFactor * 100.0);
+  Future<void> _applyVolume() => _player.setVolume(
+    _baseVolume * _fadeFactor * _microFactor * _duckFactor * 100.0,
+  );
 
   @override
   Future<void> setVolume(double volume) {
@@ -691,27 +901,114 @@ class MediaKitAudioEngine implements AudioEngine {
     return _applyVolume();
   }
 
-  void _startFadeIn() {
+  void _cancelCrossfadeTimer() {
     _fadeTimer?.cancel();
-    final ms = _dspConfig?.crossfadeMs ?? 0;
-    if (ms <= 0) {
-      _fadeFactor = 1.0;
-      unawaited(_applyVolume());
-      return;
+    _fadeTimer = null;
+    final pending = _fadeCompleter;
+    _fadeCompleter = null;
+    if (pending != null && !pending.isCompleted) pending.complete();
+    _fadeToken++;
+  }
+
+  void _cancelMicroFadeTimer() {
+    _microTimer?.cancel();
+    _microTimer = null;
+    final pending = _microCompleter;
+    _microCompleter = null;
+    if (pending != null && !pending.isCompleted) pending.complete(false);
+    _microToken++;
+  }
+
+  /// Runs a short linear micro-fade from [from] to [to]. Returns true when the fade ran to
+  /// completion; false when a newer fade/play/pause superseded it.
+  Future<bool> _runMicroFade({
+    required double from,
+    required double to,
+    required int durationMs,
+  }) async {
+    _microTimer?.cancel();
+    _microTimer = null;
+    final pending = _microCompleter;
+    _microCompleter = null;
+    if (pending != null && !pending.isCompleted) pending.complete(false);
+    final token = ++_microToken;
+    if (durationMs <= 0) {
+      _microFactor = to;
+      await _applyVolume();
+      return true;
     }
-    _fadeFactor = 0.0;
-    const stepMs = 40;
-    final steps = (ms / stepMs).ceil().clamp(1, 400);
+    final completer = Completer<bool>();
+    _microCompleter = completer;
+    final stepMs = durationMs <= CrossfadeEnvelope.maxMicroFadeMs ? 5 : 20;
+    final steps = CrossfadeEnvelope.stepsFor(durationMs, stepMs: stepMs);
     var step = 0;
-    _fadeTimer = Timer.periodic(const Duration(milliseconds: stepMs), (timer) {
+    _microFactor = from;
+    unawaited(_applyVolume());
+    _microTimer = Timer.periodic(Duration(milliseconds: stepMs), (timer) {
+      if (token != _microToken) {
+        timer.cancel();
+        return;
+      }
       step++;
-      _fadeFactor = (step / steps).clamp(0.0, 1.0);
+      final t = (step / steps).clamp(0.0, 1.0);
+      _microFactor = from + (to - from) * t;
       unawaited(_applyVolume());
       if (step >= steps) {
         timer.cancel();
-        _fadeFactor = 1.0;
+        _microTimer = null;
+        _microFactor = to;
+        unawaited(_applyVolume());
+        if (identical(_microCompleter, completer)) _microCompleter = null;
+        if (!completer.isCompleted) completer.complete(true);
       }
     });
+    return completer.future;
+  }
+
+  void _startFadeIn() {
+    _cancelCrossfadeTimer();
+    _cancelMicroFadeTimer();
+    _fadeFactor = 1.0;
+    _microFactor = 1.0;
+    final crossfadeMs = CrossfadeEnvelope.effectiveCrossfadeMs(
+      _dspConfig?.crossfadeMs ?? 0,
+    );
+    if (crossfadeMs > 0) {
+      _fadeFactor = 0.0;
+      unawaited(_applyVolume());
+      final token = _fadeToken;
+      final steps = CrossfadeEnvelope.stepsFor(crossfadeMs);
+      var step = 0;
+      _fadeTimer = Timer.periodic(
+        const Duration(milliseconds: CrossfadeEnvelope.timerStepMs),
+        (timer) {
+          if (token != _fadeToken) {
+            timer.cancel();
+            return;
+          }
+          step++;
+          _fadeFactor = CrossfadeEnvelope.stepFactor(
+            step: step,
+            totalSteps: steps,
+            fadeIn: true,
+          );
+          unawaited(_applyVolume());
+          if (step >= steps) {
+            timer.cancel();
+            _fadeTimer = null;
+            _fadeFactor = 1.0;
+            unawaited(_applyVolume());
+          }
+        },
+      );
+      return;
+    }
+    final microMs = _microFadeDurationMs();
+    if (microMs > 0) {
+      unawaited(_runMicroFade(from: 0.0, to: 1.0, durationMs: microMs));
+      return;
+    }
+    unawaited(_applyVolume());
   }
 
   @override
@@ -761,15 +1058,20 @@ class MediaKitAudioEngine implements AudioEngine {
 
   @override
   Future<void> dispose() async {
-    _fadeTimer?.cancel();
+    _cancelCrossfadeTimer();
+    _cancelMicroFadeTimer();
     for (final sub in _subscriptions) {
       await sub.cancel();
     }
     _subscriptions.clear();
     try {
       await _player.dispose();
-    } catch (_) {
+    } catch (error) {
       // Player may already be disposed during hot restart.
+      debugPrint(
+        'OmniMusic: player dispose skipped: '
+        '${sanitizePlaybackError(error.toString())}',
+      );
     }
     _handler?.disposeHandler();
     final smtc = _smtc;
@@ -777,13 +1079,23 @@ class MediaKitAudioEngine implements AudioEngine {
     if (smtc != null) {
       try {
         await smtc.dispose();
-      } catch (_) {
+      } catch (error) {
         // SMTC plugin may already be gone during shutdown.
+        debugPrint(
+          'OmniMusic: SMTC dispose skipped: '
+          '${sanitizePlaybackError(error.toString())}',
+        );
       }
     }
     try {
       await _audioSession?.setActive(false);
-    } catch (_) {}
+    } catch (error) {
+      // Audio focus release on shutdown is best-effort.
+      debugPrint(
+        'OmniMusic: audio session shutdown failed: '
+        '${sanitizePlaybackError(error.toString())}',
+      );
+    }
     await _snapshots.close();
     await _interruptions.close();
   }

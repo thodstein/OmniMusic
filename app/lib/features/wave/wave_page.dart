@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/app_settings.dart';
 import '../../core/artwork_palette.dart';
 import '../../core/omni_tokens.dart';
 import '../../core/providers.dart';
@@ -11,6 +13,7 @@ import '../../widgets/aurora_backdrop.dart';
 import '../../widgets/media_tile.dart';
 import '../../widgets/omni_artwork.dart';
 import '../../widgets/section_shelf.dart';
+import '../dsp/dsp_controller.dart';
 import '../player/player_controller.dart';
 import 'wave_controller.dart';
 
@@ -423,6 +426,8 @@ class _WavePageState extends ConsumerState<WavePage> {
                   );
                 },
               ),
+              const SizedBox(height: 12),
+              const _PlaybackOptionsCard(),
               const SizedBox(height: 4),
               _AdvancedTile(
                 title: 'Итоги прослушиваний',
@@ -1287,6 +1292,100 @@ class _WaveTrackRow extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _PlaybackOptionsCard extends ConsumerWidget {
+  const _PlaybackOptionsCard();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    final settings = ref.watch(appSettingsProvider);
+    final settingsController = ref.read(appSettingsProvider.notifier);
+    final dsp = ref.watch(dspControllerProvider);
+    final dspController = ref.read(dspControllerProvider.notifier);
+    final config = dsp.config;
+    final crossfadeSeconds = config.crossfadeMs.clamp(0, 12000) / 1000.0;
+    final crossfadeLabel = config.crossfadeMs <= 0
+        ? 'Выкл (gapless)'
+        : '${crossfadeSeconds.toStringAsFixed(1)} с';
+    final microFadeMs = config.microFadeMs <= 0
+        ? 0
+        : config.microFadeMs.clamp(5, 30);
+    return _SectionCard(
+      title: 'Воспроизведение',
+      subtitle: 'Плавные переходы, Smart Autoplay и инкогнито',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _FieldLabel('Crossfade: $crossfadeLabel'),
+          Slider(
+            key: const ValueKey('crossfade-slider'),
+            min: 0,
+            max: 12,
+            divisions: 24,
+            label: crossfadeLabel,
+            value: crossfadeSeconds.clamp(0.0, 12.0),
+            onChanged: (value) {
+              final ms = (value * 1000).round().clamp(0, 12000);
+              dspController.update(config.copyDsp(crossfadeMs: ms));
+            },
+            onChangeEnd: (_) => unawaited(dspController.apply()),
+          ),
+          Text(
+            '0–12 с: плавное затухание текущего трека перед переключением и '
+            'плавное появление следующего. 0 — gapless.',
+            style: TextStyle(
+              fontSize: 11.5,
+              height: 1.3,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          const SizedBox(height: 8),
+          _FieldLabel('Микро-фейд: $microFadeMs мс'),
+          Slider(
+            key: const ValueKey('microfade-slider'),
+            min: 5,
+            max: 30,
+            divisions: 25,
+            label: '$microFadeMs мс',
+            value: microFadeMs.clamp(5, 30).toDouble(),
+            onChanged: (value) {
+              dspController.update(
+                config.copyDsp(microFadeMs: value.round().clamp(5, 30)),
+              );
+            },
+            onChangeEnd: (_) => unawaited(dspController.apply()),
+          ),
+          const SizedBox(height: 4),
+          SwitchListTile(
+            key: const ValueKey('incognito-toggle'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Режим инкогнито'),
+            subtitle: const Text(
+              'Не записывать историю прослушиваний, вкусы и скробблинг.',
+            ),
+            value: settings.incognito,
+            onChanged: (value) {
+              unawaited(settingsController.setIncognito(value));
+            },
+          ),
+          SwitchListTile(
+            key: const ValueKey('autoplay-toggle'),
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Smart Autoplay'),
+            subtitle: const Text(
+              'Продолжать волну, когда обычная очередь закончилась.',
+            ),
+            value: settings.smartAutoplay,
+            onChanged: (value) {
+              unawaited(settingsController.setSmartAutoplay(value));
+            },
+          ),
+        ],
       ),
     );
   }

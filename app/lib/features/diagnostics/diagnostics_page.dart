@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
@@ -23,6 +24,7 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
   String? _error;
   bool _loading = false;
   String _coreVersion = '—';
+  Map<String, dynamic> _ytm = const {};
 
   @override
   void initState() {
@@ -39,9 +41,22 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
       final bridge = ref.read(coreBridgeProvider);
       final dir = ref.read(crashLogDirProvider);
       final logs = await bridge.listCrashLogs(dir);
+      var ytm = const <String, dynamic>{};
+      try {
+        final raw = bridge.ytmDiagnosticsJson();
+        if (raw.trim().isNotEmpty) {
+          final decoded = jsonDecode(raw);
+          if (decoded is Map) {
+            ytm = decoded.cast<String, dynamic>();
+          }
+        }
+      } catch (_) {
+        // Diagnostics are best-effort; malformed counters never break the screen.
+      }
       if (!mounted) return;
       setState(() {
         _logs = logs;
+        _ytm = ytm;
         _coreVersion = bridge.coreVersion();
         _loading = false;
       });
@@ -52,6 +67,17 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
         _error = e.toString();
       });
     }
+  }
+
+  Future<void> _resetYtm() async {
+    try {
+      ref.read(coreBridgeProvider).resetYtmDiagnostics();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.toString());
+      return;
+    }
+    await _refresh();
   }
 
   Future<void> _openLog(String name) async {
@@ -226,10 +252,141 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
                     selected: _selectedLog == log,
                     onTap: () => _openLog(log),
                   ),
+              const SizedBox(height: OmniSpace.lg),
+              const _SectionLabel('YouTube Music (InnerTube + зеркала)'),
+              _GlassCard(
+                padding: const EdgeInsets.all(OmniSpace.md),
+                child: _YtmDiagnostics(
+                  data: _ytm,
+                  onReset: _loading ? null : _resetYtm,
+                ),
+              ),
             ],
           );
         },
       ),
+    );
+  }
+}
+
+class _YtmDiagnostics extends StatelessWidget {
+  const _YtmDiagnostics({required this.data, required this.onReset});
+
+  final Map<String, dynamic> data;
+  final VoidCallback? onReset;
+
+  int _int(String key) {
+    final value = data[key];
+    if (value is num) return value.toInt();
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final clients = data['clients'] is List
+        ? (data['clients'] as List).whereType<Map>()
+        : const <Map>[];
+    final mirrors = data['mirrors'] is List
+        ? (data['mirrors'] as List).whereType<Map>()
+        : const <Map>[];
+    final egressAvailable = data['egress_available'] != false;
+    final cooldown = _int('egress_cooldown_remaining_ms');
+    final lastError = (data['last_error'] ?? '').toString();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: OmniSpace.xs,
+          runSpacing: OmniSpace.xs,
+          children: [
+            _InfoPill(
+              label: 'Egress',
+              value: egressAvailable ? 'доступен' : 'пауза $cooldown мс',
+            ),
+            _InfoPill(
+              label: 'InnerTube',
+              value: '${_int('innertube_attempts')}',
+            ),
+            _InfoPill(label: 'OK', value: '${_int('innertube_successes')}'),
+            _InfoPill(label: 'Ошибки', value: '${_int('innertube_failures')}'),
+            _InfoPill(label: 'Зеркала', value: '${_int('mirror_attempts')}'),
+            _InfoPill(label: 'Победы', value: '${_int('mirror_wins')}'),
+            _InfoPill(
+              label: 'Ошибки зеркал',
+              value: '${_int('mirror_failures')}',
+            ),
+            _InfoPill(
+              label: 'Egress ошибки',
+              value: '${_int('egress_failures')}',
+            ),
+          ],
+        ),
+        if (clients.isNotEmpty) ...[
+          const SizedBox(height: OmniSpace.sm),
+          Text(
+            'InnerTube-клиенты',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          for (final client in clients) ...[
+            const SizedBox(height: OmniSpace.xs),
+            Text(
+              '${client['name'] ?? '?'} · попытки ${client['attempts'] ?? 0}'
+              ' · OK ${client['successes'] ?? 0}'
+              ' · ошибки ${client['failures'] ?? 0}'
+              '${(client['cooldown_remaining_ms'] ?? 0) != 0 ? ' · пауза ${client['cooldown_remaining_ms']} мс' : ''}'
+              '${(client['last_error'] ?? '').toString().isNotEmpty ? ' · ${client['last_error']}' : ''}',
+              style: const TextStyle(fontSize: 11, height: 1.35),
+            ),
+          ],
+        ],
+        if (mirrors.isNotEmpty) ...[
+          const SizedBox(height: OmniSpace.sm),
+          Text(
+            'Зеркала Piped/Invidious',
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+          for (final mirror in mirrors) ...[
+            const SizedBox(height: OmniSpace.xs),
+            Text(
+              '${mirror['kind'] ?? '?'} · ${mirror['mirror'] ?? '?'}'
+              ' · попытки ${mirror['attempts'] ?? 0}'
+              ' · победы ${mirror['wins'] ?? 0}'
+              ' · ошибки ${mirror['failures'] ?? 0}',
+              style: const TextStyle(fontSize: 11, height: 1.35),
+            ),
+          ],
+        ],
+        if (lastError.isNotEmpty) ...[
+          const SizedBox(height: OmniSpace.xs),
+          Text(
+            'Последняя ошибка: $lastError',
+            style: TextStyle(fontSize: 11, color: scheme.error),
+          ),
+        ],
+        const SizedBox(height: OmniSpace.sm),
+        Wrap(
+          spacing: OmniSpace.sm,
+          runSpacing: OmniSpace.xs,
+          children: [
+            OutlinedButton.icon(
+              key: const ValueKey('diagnostics-ytm-refresh'),
+              onPressed: onReset == null ? null : () => onReset!(),
+              icon: const Icon(Icons.restart_alt_rounded, size: 16),
+              label: const Text('Сбросить счётчики YTM'),
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

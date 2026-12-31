@@ -1,0 +1,26 @@
+{
+  "title": "Around The World",
+  "uploader": "Daft Punk",
+  "duration": 429,
+  "audioStreams": [
+    {
+      "url": "https://rr1.example.invalid/videoplayback?expire=2000000000&itag=251",
+      "mimeType": "audio/webm; codecs=\"opus\"",
+      "bitrate": 160000,
+      "itag": 251,
+      "audioTrackId": "en"
+    },
+    {
+      "url": "https://rr1.example.invalid/videoplayback?expire=2000000000&itag=140",
+      "mimeType": "audio/mp4; codecs=\"mp4a.40.2\"",
+      "bitrate": 128000,
+      "itag": 140
+    },
+    {
+      "url": "https://rr1.example.invalid/videoplayback?expire=2000000000&itag=249",
+      "mimeType": "audio/webm; codecs=\"opus\"",
+      "bitrate": 48000,
+      "itag": 249
+    }
+  ]
+}

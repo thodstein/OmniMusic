@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/core_bridge.dart';
@@ -22,6 +24,12 @@ class SyncState {
     this.jamActive = false,
     this.backupEnvelope = '',
     this.backupPlain = '',
+    this.tlsMode,
+    this.tlsPin,
+    this.tlsProbe,
+    this.lanPairing,
+    this.peerPairing,
+    this.lanTls = false,
     this.busy = false,
     this.error,
     this.info,
@@ -36,6 +44,24 @@ class SyncState {
   final bool jamActive;
   final String backupEnvelope;
   final String backupPlain;
+
+  /// Sync server TLS mode: null/`system`, `pinned` or `self_signed`.
+  final String? tlsMode;
+
+  /// SPKI SHA-256 pin (hex, colons optional) for `pinned`/`self_signed`.
+  final String? tlsPin;
+
+  /// Last TLS probe result (certificate JSON or `none`).
+  final String? tlsProbe;
+
+  /// Own LAN server pairing payload JSON (peerId, lanToken, certFingerprint).
+  final String? lanPairing;
+
+  /// Pairing payload of the remote LAN host we are connecting to.
+  final String? peerPairing;
+
+  /// Whether the own LAN server was started with TLS.
+  final bool lanTls;
   final bool busy;
   final String? error;
   final String? info;
@@ -50,6 +76,12 @@ class SyncState {
     bool? jamActive,
     String? backupEnvelope,
     String? backupPlain,
+    String? tlsMode,
+    String? tlsPin,
+    String? tlsProbe,
+    String? lanPairing,
+    String? peerPairing,
+    bool? lanTls,
     bool? busy,
     String? error,
     String? info,
@@ -63,6 +95,12 @@ class SyncState {
     jamActive: jamActive ?? this.jamActive,
     backupEnvelope: backupEnvelope ?? this.backupEnvelope,
     backupPlain: backupPlain ?? this.backupPlain,
+    tlsMode: tlsMode ?? this.tlsMode,
+    tlsPin: tlsPin ?? this.tlsPin,
+    tlsProbe: tlsProbe ?? this.tlsProbe,
+    lanPairing: lanPairing ?? this.lanPairing,
+    peerPairing: peerPairing ?? this.peerPairing,
+    lanTls: lanTls ?? this.lanTls,
     busy: busy ?? this.busy,
     error: error,
     info: info ?? this.info,
@@ -111,19 +149,113 @@ class SyncController extends Notifier<SyncState> {
     }
   }
 
+  Future<(String?, String?)> _tlsSettings() async {
+    String? storedMode;
+    String? storedPin;
+    try {
+      storedMode = await _secrets.read('sync.tlsMode');
+      storedPin = await _secrets.read('sync.tlsPin');
+    } catch (_) {
+      // Secure storage is best-effort on platforms without a keystore.
+    }
+    final mode = (state.tlsMode ?? storedMode ?? '').trim();
+    final pin = (state.tlsPin ?? storedPin ?? '').trim();
+    return (
+      mode.isEmpty || mode == 'system' ? null : mode,
+      pin.isEmpty ? null : pin,
+    );
+  }
+
+  /// Restores TLS mode/pin and the LAN server pairing from secure storage into state.
+  Future<void> loadPersistedSecuritySettings() async {
+    try {
+      final mode = await _secrets.read('sync.tlsMode');
+      final pin = await _secrets.read('sync.tlsPin');
+      final lanPairing = await _secrets.read('lan.serverPairing');
+      state = state.copyWith(
+        tlsMode: (mode ?? '').trim(),
+        tlsPin: (pin ?? '').trim(),
+        lanPairing: (lanPairing ?? '').trim(),
+      );
+    } catch (_) {
+      // Secure storage is best-effort on platforms without a keystore.
+    }
+  }
+
+  /// Persists the TLS mode/pin used for HTTPS sync requests in secure storage.
+  Future<void> setTlsSettings({String? mode, String? pin}) async {
+    final normalizedMode = (mode ?? '').trim().isEmpty
+        ? 'system'
+        : mode!.trim();
+    final normalizedPin = (pin ?? '').replaceAll(':', '').trim();
+    state = state.copyWith(
+      tlsMode: normalizedMode == 'system' ? '' : normalizedMode,
+      tlsPin: normalizedPin,
+    );
+    try {
+      await _secrets.write('sync.tlsMode', normalizedMode);
+      if (normalizedPin.isEmpty) {
+        await _secrets.delete('sync.tlsPin');
+      } else {
+        await _secrets.write('sync.tlsPin', normalizedPin);
+      }
+    } catch (_) {
+      // Secure storage is best-effort on platforms without a keystore.
+    }
+  }
+
+  /// Performs a TLS handshake against [serverUrl] using the configured mode/pin.
+  Future<void> probeTls(String serverUrl) async {
+    state = state.copyWith(busy: true, info: null);
+    try {
+      final (tlsMode, tlsPin) = await _tlsSettings();
+      final (vpnMode, proxyPort) = _route();
+      final raw = await _bridge.syncProbeTls(
+        serverUrl: serverUrl.trim(),
+        tlsMode: tlsMode,
+        tlsPinSha256: tlsPin,
+        mode: vpnMode,
+        socksPort: proxyPort,
+      );
+      if (raw.trim() == 'none' || raw.trim().isEmpty) {
+        state = state.copyWith(
+          busy: false,
+          tlsProbe: 'none',
+          info: 'TLS: сервер работает по plain HTTP или режим system',
+        );
+        return;
+      }
+      final json = (jsonDecode(raw) as Map).cast<String, dynamic>();
+      final fingerprint = (json['spki_sha256_hex'] ?? '').toString();
+      final subject = (json['subject'] ?? '').toString();
+      state = state.copyWith(
+        busy: false,
+        tlsProbe: raw,
+        info:
+            'TLS OK · SPKI SHA-256: ${fingerprint.isEmpty ? '—' : fingerprint}'
+            '${subject.isEmpty ? '' : ' · $subject'}',
+      );
+    } catch (error) {
+      state = state.copyWith(busy: false, error: 'TLS: $error');
+    }
+  }
+
   Future<bool> register(
     String serverUrl,
     String username,
     String password,
   ) async {
     state = state.copyWith(busy: true, info: null);
-    final (mode, proxyPort) = _route();
+    final (vpnMode, proxyPort) = _route();
+    final (tlsMode, tlsPin) = await _tlsSettings();
     try {
-      await _bridge.syncRegister(
+      await _bridge.syncRegisterTls(
         serverUrl: serverUrl.trim(),
         username: username.trim(),
         password: password,
-        mode: mode,
+        tlsMode: tlsMode,
+        tlsPinSha256: tlsPin,
+        mode: vpnMode,
         socksPort: proxyPort,
       );
       await _rememberCreds(serverUrl.trim(), username.trim(), password);
@@ -141,13 +273,16 @@ class SyncController extends Notifier<SyncState> {
     String password,
   ) async {
     state = state.copyWith(busy: true, info: null);
-    final (mode, proxyPort) = _route();
+    final (vpnMode, proxyPort) = _route();
+    final (tlsMode, tlsPin) = await _tlsSettings();
     try {
-      final session = await _bridge.syncLogin(
+      final session = await _bridge.syncLoginTls(
         serverUrl: serverUrl.trim(),
         username: username.trim(),
         password: password,
-        mode: mode,
+        tlsMode: tlsMode,
+        tlsPinSha256: tlsPin,
+        mode: vpnMode,
         socksPort: proxyPort,
       );
       await _rememberCreds(serverUrl.trim(), username.trim(), password);
@@ -218,9 +353,12 @@ class SyncController extends Notifier<SyncState> {
         await db.syncDocuments(),
       );
       final (mode, proxyPort) = _route();
-      await _bridge.syncPush(
+      final (tlsMode, tlsPin) = await _tlsSettings();
+      await _bridge.syncPushTls(
         session: session,
         snapshot: snapshot,
+        tlsMode: tlsMode,
+        tlsPinSha256: tlsPin,
         mode: mode,
         socksPort: proxyPort,
       );
@@ -245,8 +383,11 @@ class SyncController extends Notifier<SyncState> {
         if (session == null) return;
       }
       final (mode, proxyPort) = _route();
-      final snapshot = await _bridge.syncPull(
+      final (tlsMode, tlsPin) = await _tlsSettings();
+      final snapshot = await _bridge.syncPullTls(
         session: session,
+        tlsMode: tlsMode,
+        tlsPinSha256: tlsPin,
         mode: mode,
         socksPort: proxyPort,
       );
@@ -273,9 +414,12 @@ class SyncController extends Notifier<SyncState> {
     final session = state.session;
     if (session == null) return;
     final (mode, proxyPort) = _route();
+    final (tlsMode, tlsPin) = await _tlsSettings();
     try {
-      await _bridge.syncLogout(
+      await _bridge.syncLogoutTls(
         session: session,
+        tlsMode: tlsMode,
+        tlsPinSha256: tlsPin,
         mode: mode,
         socksPort: proxyPort,
       );
@@ -499,10 +643,15 @@ class SyncController extends Notifier<SyncState> {
     );
   }
 
+  /// Starts the LAN server with HMAC pairing auth (and optional TLS). A fresh pairing
+  /// payload (peerId, 32-byte lanToken, certificate fingerprint) is generated and persisted
+  /// in secure storage when none is supplied; share it via the pairing QR.
   Future<void> lanStart(
     int port,
     String hostName, {
     bool jamMode = false,
+    bool useTls = false,
+    bool bindLan = true,
   }) async {
     state = state.copyWith(busy: true, info: null);
     try {
@@ -510,7 +659,32 @@ class SyncController extends Notifier<SyncState> {
       _jamTimer = null;
       _jamPeer = null;
       final initial = _buildLanState(hostName: hostName, jamMode: jamMode);
-      final addr = await _bridge.lanServerStart(port: port, initial: initial);
+      var pairing = (state.lanPairing ?? '').trim();
+      if (pairing.isEmpty) {
+        try {
+          pairing = (await _secrets.read('lan.serverPairing'))?.trim() ?? '';
+        } catch (_) {
+          pairing = '';
+        }
+      }
+      if (pairing.isEmpty) {
+        pairing = _bridge.lanPairingGenerate().trim();
+      }
+      final raw = await _bridge.lanServerStartAuth(
+        port: port,
+        initial: initial,
+        pairingJson: pairing.isEmpty ? null : pairing,
+        bindLan: bindLan,
+        useTls: useTls,
+      );
+      var addr = raw.trim();
+      var effectivePairing = pairing;
+      if (raw.trimLeft().startsWith('{')) {
+        final map = (jsonDecode(raw) as Map).cast<String, dynamic>();
+        addr = (map['addr'] ?? '').toString().trim();
+        final returned = (map['pairing'] ?? '').toString().trim();
+        if (returned.isNotEmpty) effectivePairing = returned;
+      }
       var advertise = addr;
       try {
         final interfaces = await NetworkInterface.list(
@@ -531,14 +705,25 @@ class SyncController extends Notifier<SyncState> {
           advertise = '$localIp:$port';
         }
       } catch (_) {
-        // Fall back to the bound loopback address if network interfaces are unavailable.
+        // Fall back to the bound address if network interfaces are unavailable.
+      }
+      if (effectivePairing.isNotEmpty) {
+        try {
+          await _secrets.write('lan.serverPairing', effectivePairing);
+        } catch (_) {
+          // Secure storage is best-effort on platforms without a keystore.
+        }
       }
       state = state.copyWith(
         lanState: initial,
         lanAddress: advertise,
+        lanPairing: effectivePairing,
+        lanTls: useTls,
         jamActive: jamMode,
         busy: false,
-        info: 'LAN-сервер запущен: $advertise',
+        info:
+            'LAN-сервер запущен: $advertise'
+            '${useTls ? ' · TLS' : ''}${effectivePairing.isEmpty ? '' : ' · пейринг включён'}',
       );
       if (jamMode) {
         _startJamTimer();
@@ -546,6 +731,72 @@ class SyncController extends Notifier<SyncState> {
     } catch (error) {
       state = state.copyWith(busy: false, error: 'LAN сервер: $error');
     }
+  }
+
+  /// Validates and stores the pairing payload of a remote LAN host we want to control.
+  bool setPeerPairing(String pairingJson) {
+    final trimmed = pairingJson.trim();
+    if (trimmed.isEmpty) return false;
+    try {
+      final normalized = _bridge.lanPairingParse(pairingJson: trimmed);
+      state = state.copyWith(
+        peerPairing: normalized,
+        info: 'Пейринг LAN принят',
+      );
+      return true;
+    } catch (error) {
+      state = state.copyWith(error: 'Пейринг LAN: $error');
+      return false;
+    }
+  }
+
+  Future<String?> _pairingForPeer(String addr) async {
+    final trimmed = addr.trim();
+    if (state.peerPairing != null &&
+        state.peerPairing!.isNotEmpty &&
+        state.lanAddress != null &&
+        _normalizedPeer(state.lanAddress!) == trimmed) {
+      return state.peerPairing;
+    }
+    try {
+      final stored = await _secrets.read('lan.peerPairings');
+      if (stored == null || stored.trim().isEmpty) return state.peerPairing;
+      final map = jsonDecode(stored);
+      if (map is Map && map[trimmed] is String) {
+        return (map[trimmed] as String).trim();
+      }
+    } catch (_) {
+      // Corrupt or unavailable pairing cache: fall back to the in-memory pairing.
+    }
+    return state.peerPairing;
+  }
+
+  Future<void> _rememberPeerPairing(String addr, String? pairing) async {
+    final trimmed = addr.trim();
+    if (trimmed.isEmpty || pairing == null || pairing.trim().isEmpty) return;
+    try {
+      final stored = await _secrets.read('lan.peerPairings');
+      final map = <String, dynamic>{};
+      if (stored != null && stored.trim().isNotEmpty) {
+        final decoded = jsonDecode(stored);
+        if (decoded is Map) {
+          for (final entry in decoded.entries) {
+            map[entry.key.toString()] = entry.value.toString();
+          }
+        }
+      }
+      map[trimmed] = pairing.trim();
+      await _secrets.write('lan.peerPairings', jsonEncode(map));
+    } catch (_) {
+      // Secure storage is best-effort on platforms without a keystore.
+    }
+  }
+
+  static String _normalizedPeer(String address) {
+    final trimmed = address.trim();
+    return trimmed.endsWith('/')
+        ? trimmed.substring(0, trimmed.length - 1)
+        : trimmed;
   }
 
   void _startJamTimer() {
@@ -564,7 +815,11 @@ class SyncController extends Notifier<SyncState> {
         state = state.copyWith(lanState: next);
         final peer = _jamPeer;
         if (peer != null && peer.isNotEmpty) {
-          await _bridge.lanClientSetState(addr: peer, state: next);
+          await _bridge.lanClientSetStateAuth(
+            addr: peer,
+            state: next,
+            pairingJson: await _pairingForPeer(peer),
+          );
         }
       } catch (_) {
         // Jam sync is best-effort; the next tick retries.
@@ -618,15 +873,21 @@ class SyncController extends Notifier<SyncState> {
         hostName: current?.hostName ?? 'OmniMusic',
         jamMode: jam,
       );
-      final accepted = await _bridge.lanClientSetState(
+      final pairing = await _pairingForPeer(addr);
+      final accepted = await _bridge.lanClientSetStateAuth(
         addr: addr.trim(),
         state: next,
+        pairingJson: pairing,
       );
+      await _rememberPeerPairing(addr, pairing);
       try {
         await ref
             .read(appDatabaseProvider)
             .addSyncPeer(accepted.hostName, address: addr.trim());
-      } catch (_) {}
+      } catch (error) {
+        // Peer history is best-effort; the handoff itself already succeeded.
+        debugPrint('OmniMusic: sync peer remember skipped: $error');
+      }
       _jamPeer = jam ? addr.trim() : null;
       if (jam) {
         _startJamTimer();
@@ -651,7 +912,10 @@ class SyncController extends Notifier<SyncState> {
   Future<void> applyRemoteLan(String addr) async {
     state = state.copyWith(busy: true, info: null);
     try {
-      final remote = await _bridge.lanClientGetState(addr: addr.trim());
+      final remote = await _bridge.lanClientGetStateAuth(
+        addr: addr.trim(),
+        pairingJson: await _pairingForPeer(addr),
+      );
       final db = ref.read(appDatabaseProvider);
       final stations = await db.savedRadioStations();
       Future<PlayerQueueItem> toQueueItem(rust.CanonicalTrack track) async {
@@ -706,7 +970,12 @@ class SyncController extends Notifier<SyncState> {
     }
   }
 
-  void lanSetState(String addr, {required bool isPlaying, int positionMs = 0}) {
+  void lanSetState(
+    String addr, {
+    required bool isPlaying,
+    int positionMs = 0,
+    bool? jamMode,
+  }) {
     try {
       final next = rust.LanPlaybackState(
         trackId: state.lanState?.trackId,
@@ -717,7 +986,7 @@ class SyncController extends Notifier<SyncState> {
         queue: state.lanState?.queue ?? const [],
         updatedAtMs: DateTime.now().millisecondsSinceEpoch,
         hostName: state.lanState?.hostName ?? 'OmniMusic',
-        jamMode: false,
+        jamMode: jamMode ?? state.lanState?.jamMode ?? state.jamActive,
       );
       _bridge.lanServerSetState(state: next);
       state = state.copyWith(lanState: next, info: 'LAN состояние обновлено');
@@ -726,19 +995,33 @@ class SyncController extends Notifier<SyncState> {
     }
   }
 
-  void setPeer(String address) {
+  Future<void> setPeer(String address, {String? pairingJson}) async {
     final trimmed = address.trim();
     if (trimmed.isEmpty) return;
+    String? pairing = state.peerPairing;
+    final rawPairing = pairingJson?.trim() ?? '';
+    if (rawPairing.isNotEmpty) {
+      try {
+        pairing = _bridge.lanPairingParse(pairingJson: rawPairing);
+      } catch (_) {
+        // Keep the previous pairing when the scanned payload is malformed.
+      }
+    }
     state = state.copyWith(
       lanAddress: trimmed,
+      peerPairing: pairing,
       info: 'LAN-адрес из QR: $trimmed',
     );
+    await _rememberPeerPairing(trimmed, pairing);
   }
 
   Future<void> lanGet(String addr) async {
     state = state.copyWith(busy: true, info: null);
     try {
-      final remote = await _bridge.lanClientGetState(addr: addr.trim());
+      final remote = await _bridge.lanClientGetStateAuth(
+        addr: addr.trim(),
+        pairingJson: await _pairingForPeer(addr),
+      );
       state = state.copyWith(
         lanState: remote,
         busy: false,
@@ -751,7 +1034,10 @@ class SyncController extends Notifier<SyncState> {
 
   Future<void> lanPing(String addr) async {
     try {
-      final clock = await _bridge.lanClientPing(addr: addr.trim());
+      final clock = await _bridge.lanClientPingAuth(
+        addr: addr.trim(),
+        pairingJson: await _pairingForPeer(addr),
+      );
       state = state.copyWith(
         clock: clock,
         info: 'RTT: ${clock.rttMs} мс · offset: ${clock.offsetMs} мс',

@@ -4,15 +4,15 @@
 Одно Rust-ядро (`rust_core/`) и два клиента: основной Flutter-клиент (`app/`) и резервный нативный
 Android-клиент (`app_android_native/`, Kotlin + Compose + Media3 + UniFFI).
 
-> Статус: **0.6.1** — полная переработка интерфейса в стиле Яндекс Музыки/Spotify (шрифт Poppins,
-> динамическая палитра из обложки, aurora-фон, glass-карточки, переработаны все экраны и настройки),
-> «Моя волна» с полным набором настроек (настроения, вокал, новизна, окно истории, исключения
-> артистов, пресеты), полные треки: YouTube Music через `VISIONOS 0.1` + `IOS_PRODUCER` фолбэк,
-> SoundCloud с исправленными заголовками/ротацией client_id, Bandcamp, превью 30 с — только
-> последний резерв; единый поиск, очередь из любого списка с рабочими next/prev и автопереходом,
-> «Избранное» в БД, лирика 2.0, бэкап/восстановление, подпись APK V1+V2+V3. Подробности и
+> Статус: **0.7.0** — экосистема и закрытие ограничений: YouTube Music с зеркалами
+> Piped/Invidious (`YtmSettings`, таймауты, cooldown, счётчики клиентов в «Диагностике»),
+> мастер скробблинга (Last.fm web-auth + парольный fallback, ListenBrainz, AcoustID user key),
+> без внешних `ffmpeg`/`fpcalc` (чистый Rust: FLAC→Opus, декод, Chromaprint), TLS `sync_server`
+> (`pem`/`self-signed`, HSTS) и SPKI-пиннинг клиентов, LAN-пейринг HMAC + TLS + QR,
+> кроссфейд 0–12 с, micro-fade, Smart Pre-cache, Incognito, Smart Autoplay, TTL-кэш поиска,
+> бенчмарки 10k и CI-job `bench`, аудит пустых `catch`, автообновления с 0.6.1. Подробности и
 > доказательства — в [docs/VERIFICATION.md](docs/VERIFICATION.md),
-> [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md), [docs/MAX_PLAN.md](docs/MAX_PLAN.md) и
+> [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md), [docs/PERFORMANCE.md](docs/PERFORMANCE.md),
 > [docs/PLAN_0_5.md](docs/PLAN_0_5.md); честный список ограничений — в [PROGRESS.md](PROGRESS.md).
 
 ## Быстрый старт
@@ -27,9 +27,10 @@ cargo xtask health-smoke
 # 2a. Живой smoke воспроизведения: search -> resolve -> первые байты аудиопотока (YTM, каскад, радио)
 cargo xtask playback-smoke
 
-# 3. Аудит GMS-free Android и миграций SQLite
+# 3. Аудит GMS-free Android и миграций SQLite + офлайн-бенчмарки (10k, бюджеты в docs/PERFORMANCE.md)
 cargo xtask gms-audit
 cargo xtask db-migration-test
+cargo xtask bench --out target/bench-report.json
 
 # 4. Клиенты
 cd app; flutter run -d windows
@@ -42,18 +43,19 @@ cargo xtask apk-size-check
 
 ## Структура
 
-| Путь                    | Назначение                                                                                                                                                      |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rust_core/`            | Cargo Workspace: `core_models`, `plugin_traits`, `network`, `vpn_engine`, `sources`, `resolver`, `core_api`, `uniffi_bridge`, а также модули следующих спринтов |
-| `app/`                  | Flutter-клиент (Android API 26+, Windows 10/11 x64), `flutter_rust_bridge` v2, `media_kit`, Drift, `audio_service`                                              |
-| `app_android_native/`   | Резервный нативный Android-клиент (Kotlin, Compose, Media3, UniFFI)                                                                                             |
-| `tools/xtask/`          | Единый Rust CLI автоматизации: `codegen`, `check-all`, `health-smoke`, `playback-smoke`, `gms-audit`, `build-release`, `db-migration-test`, `apk-size-check`    |
-| `shared/db_migrations/` | Единые SQL-миграции SQLite (WAL + FTS5) для Flutter и нативного клиента                                                                                         |
-| `.agents/skills/`       | 8 специализированных навыков агента                                                                                                                             |
-| `config/`, `assets/`    | Горячие override-эндпоинты и fallback-каталог радиостанций                                                                                                      |
-| `third_party/sing-box/` | Прекомпилированный sing-box с закреплённой версией и SHA-256                                                                                                    |
-| `docs/`                 | Аудит, архитектура, ADR, отчёты спринтов, план остатка, верификация, релизные заметки, деплой sync-server                                                       |
-| `donors/`, `reference/` | Только для чтения; исключены из Git                                                                                                                             |
+| Путь                    | Назначение                                                                                                                                                            |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rust_core/`            | Cargo Workspace: `core_models`, `plugin_traits`, `network`, `vpn_engine`, `sources`, `resolver`, `core_api`, `uniffi_bridge`, а также модули следующих спринтов       |
+| `app/`                  | Flutter-клиент (Android API 26+, Windows 10/11 x64), `flutter_rust_bridge` v2, `media_kit`, Drift, `audio_service`                                                    |
+| `app_android_native/`   | Резервный нативный Android-клиент (Kotlin, Compose, Media3, UniFFI)                                                                                                   |
+| `tools/xtask/`          | Единый Rust CLI автоматизации: `codegen`, `check-all`, `health-smoke`, `playback-smoke`, `gms-audit`, `build-release`, `db-migration-test`, `apk-size-check`, `bench` |
+| `benches/`              | Отдельный Cargo-workspace офлайн-бенчмарков ядра и SQLite (`cargo xtask bench`, бюджеты в `docs/PERFORMANCE.md`)                                                      |
+| `shared/db_migrations/` | Единые SQL-миграции SQLite (WAL + FTS5) для Flutter и нативного клиента                                                                                               |
+| `.agents/skills/`       | 8 специализированных навыков агента                                                                                                                                   |
+| `config/`, `assets/`    | Горячие override-эндпоинты и fallback-каталог радиостанций                                                                                                            |
+| `third_party/sing-box/` | Прекомпилированный sing-box с закреплённой версией и SHA-256                                                                                                          |
+| `docs/`                 | Аудит, архитектура, ADR, отчёты спринтов, план остатка, верификация, релизные заметки, деплой sync-server                                                             |
+| `donors/`, `reference/` | Только для чтения; исключены из Git                                                                                                                                   |
 
 ## Жёсткие инварианты
 

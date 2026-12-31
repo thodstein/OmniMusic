@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'database/app_database_repo.dart';
@@ -34,6 +35,8 @@ class AppSettingsState {
     this.waveVocalMode = 'any',
     this.waveDiscoveryRatio = 0.3,
     this.waveHistoryHours = 72,
+    this.incognito = false,
+    this.smartAutoplay = true,
   });
 
   final bool ecoMode;
@@ -82,6 +85,12 @@ class AppSettingsState {
   final double waveDiscoveryRatio; // 0.0 .. 0.8
   final int waveHistoryHours; // 12 .. 168
 
+  /// Incognito playback: no play history, radio history, taste updates or scrobbles.
+  final bool incognito;
+
+  /// Smart Autoplay: continue a finished non-radio queue with a generated wave.
+  final bool smartAutoplay;
+
   bool get lowPower => ecoMode || travelMode;
 
   AppSettingsState copyWith({
@@ -110,6 +119,8 @@ class AppSettingsState {
     String? waveVocalMode,
     double? waveDiscoveryRatio,
     int? waveHistoryHours,
+    bool? incognito,
+    bool? smartAutoplay,
   }) => AppSettingsState(
     ecoMode: ecoMode ?? this.ecoMode,
     travelMode: travelMode ?? this.travelMode,
@@ -136,6 +147,8 @@ class AppSettingsState {
     waveVocalMode: waveVocalMode ?? this.waveVocalMode,
     waveDiscoveryRatio: waveDiscoveryRatio ?? this.waveDiscoveryRatio,
     waveHistoryHours: waveHistoryHours ?? this.waveHistoryHours,
+    incognito: incognito ?? this.incognito,
+    smartAutoplay: smartAutoplay ?? this.smartAutoplay,
   );
 
   Map<String, dynamic> toJson() => {
@@ -164,6 +177,8 @@ class AppSettingsState {
     'waveVocalMode': waveVocalMode,
     'waveDiscoveryRatio': waveDiscoveryRatio,
     'waveHistoryHours': waveHistoryHours,
+    'incognito': incognito,
+    'smartAutoplay': smartAutoplay,
   };
 
   static AppSettingsState fromJson(Map<String, dynamic> json) =>
@@ -200,6 +215,8 @@ class AppSettingsState {
             ),
         waveHistoryHours: ((json['waveHistoryHours'] as num?)?.toInt() ?? 72)
             .clamp(12, 168),
+        incognito: json['incognito'] == true,
+        smartAutoplay: json['smartAutoplay'] != false,
       );
 }
 
@@ -217,8 +234,9 @@ class AppSettingsController extends Notifier<AppSettingsState> {
       if (decoded is Map<String, dynamic>) {
         state = AppSettingsState.fromJson(decoded);
       }
-    } catch (_) {
+    } catch (error) {
       // Corrupt settings fall back to defaults without blocking startup.
+      debugPrint('OmniMusic: app settings load failed (${error.runtimeType})');
     }
   }
 
@@ -228,8 +246,9 @@ class AppSettingsController extends Notifier<AppSettingsState> {
       await ref
           .read(appDatabaseProvider)
           .setSetting(settingsKey, jsonEncode(next.toJson()));
-    } catch (_) {
+    } catch (error) {
       // Persistence is best-effort; the in-memory setting still applies.
+      debugPrint('OmniMusic: app settings save failed (${error.runtimeType})');
     }
   }
 
@@ -328,6 +347,12 @@ class AppSettingsController extends Notifier<AppSettingsState> {
       ),
     );
   }
+
+  Future<void> setIncognito(bool enabled) =>
+      update(state.copyWith(incognito: enabled));
+
+  Future<void> setSmartAutoplay(bool enabled) =>
+      update(state.copyWith(smartAutoplay: enabled));
 }
 
 final appSettingsProvider =

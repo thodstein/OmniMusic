@@ -1,0 +1,34 @@
+{
+  "title": "Around The World",
+  "lengthSeconds": 429,
+  "adaptiveFormats": [
+    {
+      "itag": 140,
+      "url": "https://rr1.googlevideo.com/videoplayback?expire=2000000000&itag=140",
+      "type": "audio/mp4; codecs=\"mp4a.40.2\"",
+      "bitrate": "128000",
+      "approxDurationMs": "429000",
+      "audioQuality": "AUDIO_QUALITY_MEDIUM"
+    },
+    {
+      "itag": 251,
+      "type": "audio/webm; codecs=\"opus\"",
+      "bitrate": "160000",
+      "approxDurationMs": "429000",
+      "audioQuality": "AUDIO_QUALITY_MEDIUM"
+    },
+    {
+      "itag": 137,
+      "url": "https://rr1.googlevideo.com/videoplayback?expire=2000000000&itag=137",
+      "type": "video/mp4; codecs=\"avc1.640028\"",
+      "bitrate": "4000000",
+      "approxDurationMs": "429000"
+    },
+    {
+      "itag": 249,
+      "type": "audio/webm; codecs=\"opus\"",
+      "bitrate": "48000",
+      "approxDurationMs": "429000"
+    }
+  ]
+}

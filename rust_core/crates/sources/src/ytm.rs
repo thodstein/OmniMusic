@@ -1,11 +1,15 @@
-﻿//! Real YouTube Music InnerTube client: anonymous WEB_REMIX search plus player resolution across
+//! Real YouTube Music InnerTube client: anonymous WEB_REMIX search plus player resolution across
 //! several public clients. No account, cookie or paid API key is required.
 //!
 //! Player requests use the same visitor session that YouTube issues on its web pages and the
-//! current client contracts (`IOS`, `VISIONOS`, `TVHTML5`, `ANDROID_VR`) that return direct
-//! `googlevideo` audio URLs without requiring a proof-of-origin token. If YouTube only returns
-//! ciphered `signatureCipher` formats (no direct `url`), resolution fails with an explicit
-//! `Unsupported` error instead of returning a fake stream.
+//! current client contracts (`VISIONOS 0.1`, `IOS_PRODUCER`, `IOS`, `ANDROID_VR`, `TVHTML5`)
+//! that return direct `googlevideo` audio URLs without requiring a proof-of-origin token. Client
+//! order and timeout come from `meta.ytm.innertube_clients` / `meta.ytm.timeout_ms` in
+//! `config/endpoints_override.json` (with the built-in list as a safe fallback).
+//!
+//! If YouTube only returns ciphered `signatureCipher` formats (no direct `url`), returns a
+//! bot-check, or the egress is blocked, resolution falls back to Piped/Invidious mirrors
+//! (`meta.piped.mirrors`, `meta.invidious.mirrors`) before failing with an explicit error.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -18,22 +22,41 @@ use core_models::{
 };
 use network::{NetworkClient, NetworkError};
 use plugin_traits::{MusicSource, SourceError};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+
+use crate::ytm_mirrors::{resolve_via_mirrors, MirrorConfig};
 
 pub const YTM_DEFAULT_BASE_URL: &str = "https://music.youtube.com";
 const WEB_REMIX_VERSION: &str = "1.20260707.12.00";
 const VISITOR_DATA_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const CONSENT_COOKIE: &str = "SOCS=CAISAiAD";
-/// Transport timeout for a single InnerTube call. Kept short so a blocked/unreachable YouTube
-/// (typical in RF without VPN) fails over to the preview/cascade sources quickly instead of
-/// stalling playback for tens of seconds.
-const INNERTUBE_TIMEOUT: Duration = Duration::from_secs(8);
+/// Fallback transport timeout for a single InnerTube call when the endpoints config has no
+/// valid `meta.ytm.timeout_ms`. Kept short so a blocked/unreachable YouTube (typical in RF
+/// without VPN) fails over to mirrors/previews quickly instead of stalling playback.
+const DEFAULT_INNERTUBE_TIMEOUT_MS: u64 = 8_000;
 /// After a transport-level failure (timeout/TLS/connection reset) YouTube is considered
 /// unreachable directly for this many milliseconds; all InnerTube calls fail fast during it.
 const EGRESS_COOLDOWN_MS: u64 = 3 * 60 * 1000;
 /// Shorter pause after Google's HTML "automated queries" block page (recovers faster).
 const BLOCK_COOLDOWN_MS: u64 = 30 * 1000;
+/// Consecutive playability failures after which a single InnerTube client is skipped for a while.
+const CLIENT_FAILURE_COOLDOWN_THRESHOLD: u32 = 2;
+const CLIENT_FAILURE_COOLDOWN_MS: u64 = 2 * 60 * 1000;
+/// Diagnostics keep only short error strings (never raw HTML block pages).
+const MAX_ERROR_TEXT_CHARS: usize = 160;
+/// Built-in tokenless-capable client order used when the config has no valid client list.
+const DEFAULT_INNERTUBE_CLIENTS: &[&str] = &[
+    "VISIONOS_0_1",
+    "IOS_PRODUCER",
+    "ANDROID_VR",
+    "IOS",
+    "VISIONOS",
+    "TVHTML5",
+];
+const EMBEDDED_ENDPOINTS: &str = include_str!("../../../../config/endpoints_override.json");
+const YTM_UNREACHABLE_MESSAGE: &str = "YouTube Music недоступен напрямую (таймаут/блокировка сети) — включите встроенный VPN или используется резервный источник (превью Deezer/iTunes)";
 
 static YTM_EGRESS_DOWN_UNTIL_MS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
@@ -56,23 +79,448 @@ fn mark_ytm_egress_down() {
 fn mark_ytm_egress_down_for(cooldown_ms: u64) {
     let until = (now_ms().max(0) as u64).saturating_add(cooldown_ms);
     YTM_EGRESS_DOWN_UNTIL_MS.store(until, std::sync::atomic::Ordering::Relaxed);
+    if let Ok(mut state) = diagnostics_state().lock() {
+        state.egress_failures = state.egress_failures.saturating_add(1);
+    }
 }
 
 fn mark_ytm_egress_ok() {
     YTM_EGRESS_DOWN_UNTIL_MS.store(0, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Clears the egress cooldown (used after the user enables a VPN or by diagnostics/tests).
+/// Clears the egress cooldown and all YTM diagnostics counters (used after the user enables a
+/// VPN or by diagnostics/tests).
 pub fn reset_ytm_egress_cooldown() {
     mark_ytm_egress_ok();
+    reset_ytm_diagnostics();
+}
+
+/// Clears the per-client cooldowns and YTM diagnostics counters (keeps the egress cooldown).
+pub fn reset_ytm_diagnostics() {
+    if let Ok(mut state) = diagnostics_state().lock() {
+        *state = YtmState::default();
+    }
 }
 
 fn ytm_unreachable_error() -> SourceError {
-    SourceError::Network(
-        "YouTube Music недоступен напрямую (таймаут/блокировка сети) — включите встроенный VPN \
-         или используется резервный источник (превью Deezer/iTunes)"
-            .into(),
-    )
+    SourceError::Network(YTM_UNREACHABLE_MESSAGE.into())
+}
+
+// ---------------------------------------------------------------------------------------------
+// YTM settings (config-driven clients / timeout / mirrors)
+// ---------------------------------------------------------------------------------------------
+
+/// Runtime YTM settings parsed from `config/endpoints_override.json`.
+///
+/// Supported keys: `meta.ytm.innertube_clients` (or `audio.ytm.innertube_clients`),
+/// `meta.ytm.timeout_ms`, `meta.piped.mirrors`, `meta.invidious.mirrors`,
+/// `audio.ytm_mirrors.enabled`, `audio.ytm_mirrors.budget_ms`. Unknown/invalid client names are
+/// ignored; when no valid client name remains the built-in tokenless list is used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct YtmSettings {
+    pub innertube_clients: Vec<String>,
+    pub timeout_ms: u64,
+    pub mirrors: MirrorConfig,
+}
+
+impl Default for YtmSettings {
+    fn default() -> Self {
+        Self {
+            innertube_clients: DEFAULT_INNERTUBE_CLIENTS
+                .iter()
+                .map(|name| (*name).to_string())
+                .collect(),
+            timeout_ms: DEFAULT_INNERTUBE_TIMEOUT_MS,
+            mirrors: MirrorConfig::default(),
+        }
+    }
+}
+
+impl YtmSettings {
+    /// Parses settings from a full or partial `endpoints_override.json` document.
+    pub fn from_json(json: &str) -> Self {
+        match serde_json::from_str::<Value>(json) {
+            Ok(value) => Self::from_value(&value),
+            Err(_) => Self::default(),
+        }
+    }
+
+    /// Parses settings from a validated endpoints config.
+    pub fn from_endpoints_config(config: &network::EndpointsConfig) -> Self {
+        serde_json::to_value(config)
+            .map(|value| Self::from_value(&value))
+            .unwrap_or_default()
+    }
+
+    /// Parses settings from an already-parsed JSON document; never fails (falls back to defaults).
+    pub fn from_value(value: &Value) -> Self {
+        let client_values = value
+            .pointer("/meta/ytm/innertube_clients")
+            .and_then(Value::as_array)
+            .or_else(|| {
+                value
+                    .pointer("/audio/ytm/innertube_clients")
+                    .and_then(Value::as_array)
+            });
+        let mut clients: Vec<String> = Vec::new();
+        if let Some(items) = client_values {
+            for item in items {
+                let Some(raw) = item.as_str() else {
+                    continue;
+                };
+                let normalized = normalize_client_name(raw);
+                if find_client_spec(&normalized).is_some() && !clients.contains(&normalized) {
+                    clients.push(normalized);
+                }
+            }
+        }
+        if clients.is_empty() {
+            clients = DEFAULT_INNERTUBE_CLIENTS
+                .iter()
+                .map(|name| (*name).to_string())
+                .collect();
+        }
+        let timeout_ms = value
+            .pointer("/meta/ytm/timeout_ms")
+            .or_else(|| value.pointer("/audio/ytm/timeout_ms"))
+            .and_then(parse_positive_u64)
+            .unwrap_or(DEFAULT_INNERTUBE_TIMEOUT_MS);
+        Self {
+            innertube_clients: clients,
+            timeout_ms,
+            mirrors: MirrorConfig::from_endpoints_value(value),
+        }
+    }
+
+    /// Per-request InnerTube timeout bounded to a sane range.
+    pub fn timeout(&self) -> Duration {
+        Duration::from_millis(self.timeout_ms.clamp(1, 60_000))
+    }
+}
+
+fn default_ytm_settings() -> &'static YtmSettings {
+    static SETTINGS: OnceLock<YtmSettings> = OnceLock::new();
+    SETTINGS.get_or_init(|| YtmSettings::from_json(EMBEDDED_ENDPOINTS))
+}
+
+fn parse_positive_u64(value: &Value) -> Option<u64> {
+    value
+        .as_u64()
+        .or_else(|| {
+            value
+                .as_str()
+                .and_then(|text| text.trim().parse::<u64>().ok())
+        })
+        .filter(|parsed| *parsed > 0)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Diagnostics & per-client backoff
+// ---------------------------------------------------------------------------------------------
+
+/// Per-client InnerTube counters for the Diagnostics screen.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct YtmClientDiagnostics {
+    pub name: String,
+    pub attempts: u64,
+    pub successes: u64,
+    pub failures: u64,
+    pub consecutive_failures: u32,
+    pub cooldown_remaining_ms: u64,
+    pub last_error: Option<String>,
+}
+
+/// Per-mirror Piped/Invidious counters for the Diagnostics screen.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct YtmMirrorDiagnostics {
+    pub kind: String,
+    pub mirror: String,
+    pub attempts: u64,
+    pub wins: u64,
+    pub failures: u64,
+    pub last_error: Option<String>,
+}
+
+/// Process-wide YTM diagnostics snapshot (short messages only, no raw HTML pages).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct YtmDiagnostics {
+    pub egress_available: bool,
+    pub egress_cooldown_remaining_ms: u64,
+    pub egress_failures: u64,
+    pub innertube_attempts: u64,
+    pub innertube_successes: u64,
+    pub innertube_failures: u64,
+    pub mirror_attempts: u64,
+    pub mirror_wins: u64,
+    pub mirror_failures: u64,
+    pub clients: Vec<YtmClientDiagnostics>,
+    pub mirrors: Vec<YtmMirrorDiagnostics>,
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct YtmState {
+    egress_failures: u64,
+    innertube_attempts: u64,
+    innertube_successes: u64,
+    innertube_failures: u64,
+    mirror_attempts: u64,
+    mirror_wins: u64,
+    mirror_failures: u64,
+    clients: HashMap<String, ClientCounter>,
+    mirrors: HashMap<String, MirrorCounter>,
+    last_error: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct ClientCounter {
+    attempts: u64,
+    successes: u64,
+    failures: u64,
+    consecutive_failures: u32,
+    cooldown_until_ms: u64,
+    last_error: Option<String>,
+}
+
+#[derive(Debug, Default)]
+struct MirrorCounter {
+    kind: String,
+    mirror: String,
+    attempts: u64,
+    wins: u64,
+    failures: u64,
+    last_error: Option<String>,
+}
+
+fn diagnostics_state() -> &'static Mutex<YtmState> {
+    static STATE: OnceLock<Mutex<YtmState>> = OnceLock::new();
+    STATE.get_or_init(|| Mutex::new(YtmState::default()))
+}
+
+fn now_epoch_ms_u64() -> u64 {
+    now_ms().max(0) as u64
+}
+
+/// Returns the bare message of a `SourceError` without the enum's Display prefix.
+pub(crate) fn source_error_text(err: &SourceError) -> String {
+    match err {
+        SourceError::Network(message)
+        | SourceError::Parse(message)
+        | SourceError::Unsupported(message) => message.clone(),
+        SourceError::NotFound => "no matching stream found".into(),
+        SourceError::Expired => "stream URL expired and must be re-resolved".into(),
+        SourceError::ProxyUnavailable => {
+            "proxy is required for this route but is not running".into()
+        }
+    }
+}
+
+/// Collapses whitespace, strips HTML tags and caps the length of a diagnostic error message.
+pub(crate) fn short_error_text(message: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    let mut chars = 0usize;
+    for ch in message.chars() {
+        if chars >= MAX_ERROR_TEXT_CHARS {
+            break;
+        }
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            _ if in_tag => {}
+            '\n' | '\r' | '\t' => {
+                if !out.ends_with(' ') {
+                    out.push(' ');
+                    chars += 1;
+                }
+            }
+            ch if ch.is_control() => {}
+            ch => {
+                out.push(ch);
+                chars += 1;
+            }
+        }
+    }
+    let trimmed = out.trim();
+    if trimmed.is_empty() {
+        return "unknown error".into();
+    }
+    let truncated: String = trimmed.chars().take(MAX_ERROR_TEXT_CHARS).collect();
+    if trimmed.chars().count() > MAX_ERROR_TEXT_CHARS {
+        let mut tail: String = truncated
+            .chars()
+            .take(MAX_ERROR_TEXT_CHARS.saturating_sub(1))
+            .collect();
+        tail.push('…');
+        tail
+    } else {
+        truncated
+    }
+}
+
+fn record_client_attempt(name: &str) {
+    if let Ok(mut state) = diagnostics_state().lock() {
+        state.innertube_attempts = state.innertube_attempts.saturating_add(1);
+        let entry = state.clients.entry(name.to_string()).or_default();
+        entry.attempts = entry.attempts.saturating_add(1);
+    }
+}
+
+fn record_client_success(name: &str) {
+    if let Ok(mut state) = diagnostics_state().lock() {
+        state.innertube_successes = state.innertube_successes.saturating_add(1);
+        let entry = state.clients.entry(name.to_string()).or_default();
+        entry.successes = entry.successes.saturating_add(1);
+        entry.consecutive_failures = 0;
+        entry.cooldown_until_ms = 0;
+        entry.last_error = None;
+    }
+}
+
+fn record_client_failure(name: &str, error: &str) {
+    let short = short_error_text(error);
+    let now = now_epoch_ms_u64();
+    if let Ok(mut state) = diagnostics_state().lock() {
+        state.innertube_failures = state.innertube_failures.saturating_add(1);
+        state.last_error = Some(short.clone());
+        let entry = state.clients.entry(name.to_string()).or_default();
+        entry.failures = entry.failures.saturating_add(1);
+        entry.consecutive_failures = entry.consecutive_failures.saturating_add(1);
+        entry.last_error = Some(short);
+        if entry.consecutive_failures >= CLIENT_FAILURE_COOLDOWN_THRESHOLD {
+            entry.cooldown_until_ms = now.saturating_add(CLIENT_FAILURE_COOLDOWN_MS);
+        }
+    }
+}
+
+fn client_cooldown_remaining_ms(name: &str) -> u64 {
+    let Ok(state) = diagnostics_state().lock() else {
+        return 0;
+    };
+    state
+        .clients
+        .get(name)
+        .map(|entry| entry.cooldown_until_ms.saturating_sub(now_epoch_ms_u64()))
+        .unwrap_or(0)
+}
+
+pub(crate) fn record_mirror_attempt(kind: &str, mirror: &str) {
+    if let Ok(mut state) = diagnostics_state().lock() {
+        state.mirror_attempts = state.mirror_attempts.saturating_add(1);
+        let key = format!("{kind}:{mirror}");
+        let entry = state.mirrors.entry(key).or_insert_with(|| MirrorCounter {
+            kind: kind.to_string(),
+            mirror: mirror.to_string(),
+            ..Default::default()
+        });
+        entry.attempts = entry.attempts.saturating_add(1);
+    }
+}
+
+pub(crate) fn record_mirror_win(kind: &str, mirror: &str) {
+    if let Ok(mut state) = diagnostics_state().lock() {
+        state.mirror_wins = state.mirror_wins.saturating_add(1);
+        let key = format!("{kind}:{mirror}");
+        let entry = state.mirrors.entry(key).or_insert_with(|| MirrorCounter {
+            kind: kind.to_string(),
+            mirror: mirror.to_string(),
+            ..Default::default()
+        });
+        entry.wins = entry.wins.saturating_add(1);
+    }
+}
+
+pub(crate) fn record_mirror_failure(kind: &str, mirror: &str, error: &str) {
+    let short = short_error_text(error);
+    if let Ok(mut state) = diagnostics_state().lock() {
+        state.mirror_failures = state.mirror_failures.saturating_add(1);
+        state.last_error = Some(short.clone());
+        let key = format!("{kind}:{mirror}");
+        let entry = state.mirrors.entry(key).or_insert_with(|| MirrorCounter {
+            kind: kind.to_string(),
+            mirror: mirror.to_string(),
+            ..Default::default()
+        });
+        entry.failures = entry.failures.saturating_add(1);
+        entry.last_error = Some(short);
+    }
+}
+
+/// Snapshot of the process-wide YTM counters (for the Diagnostics UI).
+pub fn ytm_diagnostics() -> YtmDiagnostics {
+    let now = now_epoch_ms_u64();
+    let (
+        egress_failures,
+        innertube_attempts,
+        innertube_successes,
+        innertube_failures,
+        mirror_attempts,
+        mirror_wins,
+        mirror_failures,
+        clients,
+        mirrors,
+        last_error,
+    ) = {
+        let state = diagnostics_state()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let mut clients: Vec<YtmClientDiagnostics> = state
+            .clients
+            .iter()
+            .map(|(name, entry)| YtmClientDiagnostics {
+                name: name.clone(),
+                attempts: entry.attempts,
+                successes: entry.successes,
+                failures: entry.failures,
+                consecutive_failures: entry.consecutive_failures,
+                cooldown_remaining_ms: entry.cooldown_until_ms.saturating_sub(now),
+                last_error: entry.last_error.clone(),
+            })
+            .collect();
+        clients.sort_by(|left, right| left.name.cmp(&right.name));
+        let mut mirrors: Vec<YtmMirrorDiagnostics> = state
+            .mirrors
+            .values()
+            .map(|entry| YtmMirrorDiagnostics {
+                kind: entry.kind.clone(),
+                mirror: entry.mirror.clone(),
+                attempts: entry.attempts,
+                wins: entry.wins,
+                failures: entry.failures,
+                last_error: entry.last_error.clone(),
+            })
+            .collect();
+        mirrors.sort_by(|left, right| {
+            (left.kind.as_str(), left.mirror.as_str())
+                .cmp(&(right.kind.as_str(), right.mirror.as_str()))
+        });
+        (
+            state.egress_failures,
+            state.innertube_attempts,
+            state.innertube_successes,
+            state.innertube_failures,
+            state.mirror_attempts,
+            state.mirror_wins,
+            state.mirror_failures,
+            clients,
+            mirrors,
+            state.last_error.clone(),
+        )
+    };
+    YtmDiagnostics {
+        egress_available: ytm_egress_available(),
+        egress_cooldown_remaining_ms: ytm_cooldown_remaining_ms(),
+        egress_failures,
+        innertube_attempts,
+        innertube_successes,
+        innertube_failures,
+        mirror_attempts,
+        mirror_wins,
+        mirror_failures,
+        clients,
+        mirrors,
+        last_error,
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -94,6 +542,7 @@ fn global_visitor_cache() -> &'static Mutex<HashMap<String, CachedVisitor>> {
 pub struct YtmSource {
     network: NetworkClient,
     base_url: String,
+    settings: YtmSettings,
 }
 
 impl YtmSource {
@@ -101,15 +550,31 @@ impl YtmSource {
         Self::with_base_url(network, YTM_DEFAULT_BASE_URL)
     }
 
+    /// Uses the embedded `config/endpoints_override.json` defaults (client list, timeout,
+    /// Piped/Invidious mirrors).
     pub fn with_base_url(network: NetworkClient, base_url: impl Into<String>) -> Self {
+        Self::with_settings(network, base_url, default_ytm_settings().clone())
+    }
+
+    /// Builds a source with explicit settings (used by hot-reload wiring and tests).
+    pub fn with_settings(
+        network: NetworkClient,
+        base_url: impl Into<String>,
+        settings: YtmSettings,
+    ) -> Self {
         Self {
             network,
             base_url: base_url.into().trim_end_matches('/').to_string(),
+            settings,
         }
     }
 
     pub fn base_url(&self) -> &str {
         &self.base_url
+    }
+
+    pub fn settings(&self) -> &YtmSettings {
+        &self.settings
     }
 
     /// Player API host for the configured base URL. YouTube Music search lives on
@@ -175,6 +640,7 @@ impl YtmSource {
     async fn fetch_visitor_data(&self, url: &str) -> Option<String> {
         // Preferred source (donor protocol): `sw.js_data` returns a JSON array whose first
         // visitorData string matches `Cg[ts]...`; falls back to scanning the HTML page.
+        let timeout = self.settings.timeout();
         let origin = self.base_url.trim_end_matches('/').to_string();
         let sw_url = format!("{origin}/sw.js_data");
         let (client, _) = self.network.client_for_url(&sw_url).ok()?;
@@ -183,7 +649,7 @@ impl YtmSource {
             .header(reqwest::header::USER_AGENT, BROWSER_UA)
             .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
             .header(reqwest::header::COOKIE, CONSENT_COOKIE)
-            .timeout(INNERTUBE_TIMEOUT)
+            .timeout(timeout)
             .send()
             .await
         {
@@ -209,7 +675,7 @@ impl YtmSource {
             .header(reqwest::header::USER_AGENT, BROWSER_UA)
             .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
             .header(reqwest::header::COOKIE, CONSENT_COOKIE)
-            .timeout(INNERTUBE_TIMEOUT)
+            .timeout(timeout)
             .send()
             .await
             .ok()?;
@@ -256,7 +722,15 @@ impl YtmSource {
                 "params": "EgWKAQIIAWoKEAkQBRAKEAMQBA%3D%3D"
             });
             let headers = search_headers(visitor.as_deref());
-            match post_inner_tube(&self.network, &url, &body, &headers).await {
+            match post_inner_tube(
+                &self.network,
+                &url,
+                &body,
+                &headers,
+                self.settings.timeout(),
+            )
+            .await
+            {
                 Ok(response) => {
                     if let Some(err) = response.get("error") {
                         last_err = Some(SourceError::Network(format!("InnerTube error: {err}")));
@@ -290,7 +764,8 @@ impl YtmSource {
         Ok(tracks)
     }
 
-    /// Resolves an audio-only stream for a YouTube video id, trying several public clients.
+    /// Resolves an audio-only stream for a YouTube video id: tries the configured tokenless
+    /// InnerTube clients first, then falls back to Piped/Invidious mirrors.
     pub async fn resolve_video(
         &self,
         video_id: &str,
@@ -299,90 +774,148 @@ impl YtmSource {
         if video_id.trim().is_empty() {
             return Err(SourceError::Unsupported("empty YouTube video id".into()));
         }
-        if !ytm_egress_available() {
-            return Err(ytm_unreachable_error());
-        }
+        let timeout = self.settings.timeout();
         let url = format!(
             "{}/youtubei/v1/player?key={}&prettyPrint=false",
             self.player_base_url(),
             core_models::public_keys::innertube_web_key()
         );
-        let mut last_errors = Vec::new();
-        // Round 0 fetches a visitor id (donor protocol: VISIONOS 0.1 works best with a visitor);
-        // round 1 refreshes it and retries only after a bot-check response. A transport error
-        // aborts immediately (egress is blocked) so the cascade falls over to previews quickly.
-        for round in 0..2 {
-            let visitor = if round == 0 {
-                match self.cached_visitor() {
-                    Some(cached) => Some(cached),
-                    None => self.visitor_data().await,
-                }
-            } else {
-                self.clear_visitor();
-                tokio::time::sleep(Duration::from_millis(400)).await;
-                self.visitor_data().await
-            };
-            let mut errors = Vec::new();
-            let mut transport_failed = false;
-            for client in player_clients(visitor.as_deref()) {
-                let body = player_request_body(&client, video_id);
-                let headers = player_headers(&client, visitor.as_deref());
-                let response = match post_inner_tube(&self.network, &url, &body, &headers).await {
-                    Ok(value) => value,
-                    Err(err) => {
-                        let is_network = matches!(err, SourceError::Network(_));
-                        errors.push(format!("{}: {err}", client.name));
-                        if is_network {
-                            transport_failed = true;
-                            break;
-                        }
+        let mut last_errors: Vec<String> = Vec::new();
+        let mut unreachable = false;
+        if !ytm_egress_available() {
+            unreachable = true;
+            last_errors.push(format!(
+                "InnerTube egress cooldown active ({}s remaining)",
+                ytm_cooldown_remaining_ms() / 1000
+            ));
+        } else {
+            // Round 0 fetches a visitor id (donor protocol: VISIONOS 0.1 works best with a
+            // visitor); round 1 refreshes it and retries only after a bot-check response. A
+            // transport error aborts the InnerTube loop immediately (egress is blocked) so the
+            // mirror fallback / cascade takes over quickly.
+            for round in 0..2 {
+                let visitor = if round == 0 {
+                    match self.cached_visitor() {
+                        Some(cached) => Some(cached),
+                        None => self.visitor_data().await,
+                    }
+                } else {
+                    self.clear_visitor();
+                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    self.visitor_data().await
+                };
+                let mut errors = Vec::new();
+                let mut transport_failed = false;
+                let mut skipped_cooldown = 0usize;
+                for client in
+                    player_clients_for_names(visitor.as_deref(), &self.settings.innertube_clients)
+                {
+                    if client_cooldown_remaining_ms(client.name) > 0 {
+                        skipped_cooldown += 1;
                         continue;
                     }
-                };
-                if let Some(fresh) = response_visitor_data(&response) {
-                    self.store_visitor(&fresh);
-                }
-                match parse_player_response(&response, client.user_agent, quality) {
-                    Ok(mut stream) => {
-                        stream.source_id = "youtube".into();
-                        stream.url_or_path =
-                            patch_client_version(&stream.url_or_path, client.client_version);
-                        stream
-                            .headers
-                            .entry("User-Agent".into())
-                            .or_insert_with(|| client.user_agent.to_string());
-                        // Native clients play without Origin/Referer; web-like clients need both.
-                        if let Some(origin) = client.origin {
-                            stream
-                                .headers
-                                .entry("Origin".into())
-                                .or_insert_with(|| origin.to_string());
+                    record_client_attempt(client.name);
+                    let body = player_request_body(&client, video_id);
+                    let headers = player_headers(&client, visitor.as_deref());
+                    let response = match post_inner_tube(
+                        &self.network,
+                        &url,
+                        &body,
+                        &headers,
+                        timeout,
+                    )
+                    .await
+                    {
+                        Ok(value) => value,
+                        Err(err) => {
+                            let is_network = matches!(err, SourceError::Network(_));
+                            let message = format!("{}: {err}", client.name);
+                            record_client_failure(client.name, &message);
+                            errors.push(message);
+                            if is_network {
+                                transport_failed = true;
+                                break;
+                            }
+                            continue;
                         }
-                        if let Some(referer) = client.referer {
-                            stream
-                                .headers
-                                .entry("Referer".into())
-                                .or_insert_with(|| referer.to_string());
-                        }
-                        return Ok(stream);
+                    };
+                    if let Some(fresh) = response_visitor_data(&response) {
+                        self.store_visitor(&fresh);
                     }
-                    Err(err) => errors.push(format!("{}: {err}", client.name)),
+                    match parse_player_response(&response, client.user_agent, quality) {
+                        Ok(mut stream) => {
+                            record_client_success(client.name);
+                            stream.source_id = "youtube".into();
+                            stream.url_or_path =
+                                patch_client_version(&stream.url_or_path, client.client_version);
+                            stream
+                                .headers
+                                .entry("User-Agent".into())
+                                .or_insert_with(|| client.user_agent.to_string());
+                            // Native clients play without Origin/Referer; web-like clients need both.
+                            if let Some(origin) = client.origin {
+                                stream
+                                    .headers
+                                    .entry("Origin".into())
+                                    .or_insert_with(|| origin.to_string());
+                            }
+                            if let Some(referer) = client.referer {
+                                stream
+                                    .headers
+                                    .entry("Referer".into())
+                                    .or_insert_with(|| referer.to_string());
+                            }
+                            return Ok(stream);
+                        }
+                        Err(err) => {
+                            let message = format!("{}: {err}", client.name);
+                            record_client_failure(client.name, &message);
+                            errors.push(message);
+                        }
+                    }
+                }
+                if transport_failed {
+                    unreachable = true;
+                    break;
+                }
+                let bot_checked = errors.iter().any(|error| {
+                    let lower = error.to_ascii_lowercase();
+                    error.contains("LOGIN_REQUIRED")
+                        || lower.contains("unusual traffic")
+                        || lower.contains("not a bot")
+                        || lower.contains("automated")
+                });
+                if errors.is_empty() && skipped_cooldown > 0 {
+                    errors.push(format!(
+                        "all tokenless InnerTube clients are in cooldown ({skipped_cooldown} skipped)"
+                    ));
+                }
+                last_errors = errors;
+                if !bot_checked {
+                    break;
                 }
             }
-            if transport_failed {
-                return Err(ytm_unreachable_error());
+        }
+
+        // InnerTube failed or its egress is blocked: mirror hosts may still be reachable.
+        let mirror_suffix = if self.settings.mirrors.has_mirrors() {
+            match resolve_via_mirrors(video_id, &self.settings.mirrors, &self.network, quality)
+                .await
+            {
+                Ok(mirror) => return Ok(mirror.stream),
+                Err(err) => format!(
+                    "; Piped/Invidious mirrors: {}",
+                    short_error_text(&source_error_text(&err))
+                ),
             }
-            let bot_checked = errors.iter().any(|error| {
-                let lower = error.to_ascii_lowercase();
-                error.contains("LOGIN_REQUIRED")
-                    || lower.contains("unusual traffic")
-                    || lower.contains("not a bot")
-                    || lower.contains("automated")
-            });
-            last_errors = errors;
-            if !bot_checked {
-                break;
-            }
+        } else {
+            String::new()
+        };
+
+        if unreachable {
+            return Err(SourceError::Network(format!(
+                "{YTM_UNREACHABLE_MESSAGE}{mirror_suffix}"
+            )));
         }
         let hint = if last_errors
             .iter()
@@ -393,7 +926,7 @@ impl YtmSource {
             ""
         };
         Err(SourceError::Unsupported(format!(
-            "no direct playable audio format returned by InnerTube ({}){hint}",
+            "no direct playable audio format returned by InnerTube ({}){hint}{mirror_suffix}",
             last_errors.join("; ")
         )))
     }
@@ -537,145 +1070,602 @@ fn client_context(mut context: Value, visitor_data: Option<&str>) -> Value {
     context
 }
 
+const UA_IOS: &str =
+    "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_0 like Mac OS X;)";
+const UA_IOS_PRODUCER: &str =
+    "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+const UA_VISIONOS_0_1: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
+const UA_VISIONOS: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+const UA_TVHTML5: &str = "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1";
+const UA_ANDROID_VR: &str = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
+const UA_ANDROID_VR_1_61: &str = "com.google.android.apps.youtube.vr.oculus/1.61.48 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/132.0.6808.3)";
+const UA_ANDROID_VR_1_43: &str = "com.google.android.apps.youtube.vr.oculus/1.43.32 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)";
+const UA_ANDROID_VR_1_37: &str = "com.google.android.apps.youtube.vr.oculus/1.37 (Linux; U; Android 12; en_US; Quest 3; Build/SQ3A.220605.009.A1; Cronet/107.0.5284.2)";
+// Donor table (donors/YumaPlayer/.../YouTubeClient.kt) for web/Android/iOS variants.
+const UA_WEB: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36";
+const UA_WEB_REMIX: &str =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0";
+const UA_MWEB: &str = "Mozilla/5.0 (Linux; Android 15; Pixel 9 Pro) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Mobile Safari/537.36";
+const UA_TVHTML5_EMBEDDED: &str = "Mozilla/5.0 (PlayStation; PlayStation 4/12.02) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15";
+const UA_ANDROID: &str = "com.google.android.youtube/21.10.38 (Linux; U; Android 15; en_US; Pixel 9 Pro; Build/AP4A.250205.002; Cronet/132.0.6834.79) gzip";
+const UA_ANDROID_MUSIC: &str = "com.google.android.apps.youtube.music/7.27.52 (Linux; U; Android 15; en_US; Pixel 9 Pro; Build/AP4A.250205.002; Cronet/132.0.6834.79) gzip";
+const UA_ANDROID_CREATOR: &str = "com.google.android.apps.youtube.creator/23.47.101 (Linux; U; Android 15; en_US; Pixel 9 Pro Fold; Build/AP3A.241005.015.A2; Cronet/132.0.6779.0)";
+const UA_ANDROID_TESTSUITE: &str = "com.google.android.youtube/1.9 (Linux; U; Android 15; en_US; Pixel 9 Pro; Build/AP4A.250205.002) gzip";
+const UA_ANDROID_UNPLUGGED: &str = "com.google.android.apps.youtube.unplugged/8.49.0 (Linux; U; Android 15; en_US; Pixel 9 Pro; Build/AP4A.250205.002; Cronet/132.0.6834.79) gzip";
+const UA_IOS_MUSIC: &str =
+    "com.google.ios.youtubemusic/7.27.0 (iPhone16,2; U; CPU iOS 17_5_1 like Mac OS X;)";
+const UA_IPADOS: &str =
+    "com.google.ios.youtube/19.22.3 (iPad7,6; U; CPU iPadOS 17_7_10 like Mac OS X; en-US)";
+
+#[derive(Clone, Copy)]
+struct ClientSpec {
+    name: &'static str,
+    /// Value for `X-YouTube-Client-Name`.
+    header_name: &'static str,
+    /// Value for `X-YouTube-Client-Version`.
+    client_version: &'static str,
+    user_agent: &'static str,
+    /// `Origin` / `X-Origin` for web-like clients; native clients send none.
+    origin: Option<&'static str>,
+    referer: Option<&'static str>,
+    context: fn() -> Value,
+}
+
+fn visionos_0_1_context() -> Value {
+    json!({
+        "clientName": "VISIONOS",
+        "clientVersion": "0.1",
+        "deviceMake": "Apple",
+        "deviceModel": "RealityDevice14,1",
+        "osName": "visionOS",
+        "osVersion": "1.3.21O771",
+        "userAgent": UA_VISIONOS_0_1
+    })
+}
+
+fn ios_producer_context() -> Value {
+    json!({
+        "clientName": "IOS_PRODUCER",
+        "clientVersion": "0.147.945",
+        "deviceMake": "Apple",
+        "deviceModel": "iPhone16,2",
+        "osName": "iPhone",
+        "osVersion": "18.3.2.22D82",
+        "platform": "MOBILE",
+        "userAgent": UA_IOS_PRODUCER
+    })
+}
+
+fn android_vr_context() -> Value {
+    json!({
+        "clientName": "ANDROID_VR",
+        "clientVersion": "1.65.10",
+        "deviceMake": "Oculus",
+        "deviceModel": "Quest 3",
+        "androidSdkVersion": 32,
+        "osName": "Android",
+        "osVersion": "12L",
+        "platform": "MOBILE",
+        "userAgent": UA_ANDROID_VR
+    })
+}
+
+fn android_vr_1_61_context() -> Value {
+    json!({
+        "clientName": "ANDROID_VR",
+        "clientVersion": "1.61.48",
+        "deviceMake": "Oculus",
+        "deviceModel": "Quest 3",
+        "androidSdkVersion": 32,
+        "buildId": "SQ3A.220605.009.A1",
+        "cronetVersion": "132.0.6808.3",
+        "osName": "Android",
+        "osVersion": "12",
+        "platform": "MOBILE",
+        "userAgent": UA_ANDROID_VR_1_61
+    })
+}
+
+fn android_vr_1_43_context() -> Value {
+    json!({
+        "clientName": "ANDROID_VR",
+        "clientVersion": "1.43.32",
+        "deviceMake": "Oculus",
+        "deviceModel": "Quest 3",
+        "androidSdkVersion": 32,
+        "buildId": "SQ3A.220605.009.A1",
+        "cronetVersion": "107.0.5284.2",
+        "osName": "Android",
+        "osVersion": "12",
+        "platform": "MOBILE",
+        "userAgent": UA_ANDROID_VR_1_43
+    })
+}
+
+fn android_vr_1_37_context() -> Value {
+    json!({
+        "clientName": "ANDROID_VR",
+        "clientVersion": "1.37",
+        "deviceMake": "Oculus",
+        "deviceModel": "Quest 3",
+        "androidSdkVersion": 32,
+        "osName": "Android",
+        "osVersion": "12",
+        "platform": "MOBILE",
+        "userAgent": UA_ANDROID_VR_1_37
+    })
+}
+
+fn ios_context() -> Value {
+    json!({
+        "clientName": "IOS",
+        "clientVersion": "20.10.4",
+        "deviceMake": "Apple",
+        "deviceModel": "iPhone16,2",
+        "osName": "iPhone",
+        "osVersion": "18.3.0.22D72",
+        "platform": "MOBILE",
+        "userAgent": UA_IOS
+    })
+}
+
+fn visionos_context() -> Value {
+    json!({
+        "clientName": "VISIONOS",
+        "clientVersion": "1.02",
+        "deviceMake": "Apple",
+        "deviceModel": "RealityDevice17,1",
+        "osName": "visionOS",
+        "osVersion": "26.5.23O471",
+        "userAgent": UA_VISIONOS
+    })
+}
+
+fn tvhtml5_context() -> Value {
+    json!({
+        "clientName": "TVHTML5",
+        "clientVersion": "5.20260707",
+        "deviceMake": "Samsung",
+        "deviceModel": "UKS9800",
+        "osName": "Tizen",
+        "osVersion": "2.4.0",
+        "userAgent": UA_TVHTML5
+    })
+}
+
+fn web_context(client_name: &str, client_version: &str, user_agent: &str) -> Value {
+    json!({
+        "clientName": client_name,
+        "clientVersion": client_version,
+        "browserName": "Chrome",
+        "browserVersion": "141.0.0.0",
+        "osName": "Windows",
+        "osVersion": "10.0",
+        "platform": "DESKTOP",
+        "userAgent": user_agent
+    })
+}
+
+fn web_remix_client_context() -> Value {
+    json!({
+        "clientName": "WEB_REMIX",
+        "clientVersion": "1.20261213.16.00",
+        "browserName": "Firefox",
+        "browserVersion": "140.0",
+        "osName": "Windows",
+        "osVersion": "10.0",
+        "platform": "DESKTOP",
+        "userAgent": UA_WEB_REMIX
+    })
+}
+
+fn web_context_web() -> Value {
+    web_context("WEB", "2.20260708.00.00", UA_WEB)
+}
+
+fn web_creator_context() -> Value {
+    web_context("WEB_CREATOR", "1.20260114.00.00", UA_WEB)
+}
+
+fn web_embedded_context() -> Value {
+    web_context("WEB_EMBEDDED_PLAYER", "1.20260114.00.00", UA_WEB)
+}
+
+fn mweb_context() -> Value {
+    json!({
+        "clientName": "MWEB",
+        "clientVersion": "2.20260114.00.00",
+        "browserName": "Chrome",
+        "browserVersion": "141.0.0.0",
+        "osName": "Android",
+        "osVersion": "15",
+        "platform": "MOBILE",
+        "userAgent": UA_MWEB
+    })
+}
+
+fn tvhtml5_embedded_context() -> Value {
+    json!({
+        "clientName": "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+        "clientVersion": "2.0",
+        "deviceMake": "Sony",
+        "deviceModel": "PlayStation 4",
+        "osName": "PlayStation",
+        "osVersion": "12.02",
+        "userAgent": UA_TVHTML5_EMBEDDED
+    })
+}
+
+fn android_context() -> Value {
+    json!({
+        "clientName": "ANDROID",
+        "clientVersion": "21.10.38",
+        "androidSdkVersion": 35,
+        "osName": "Android",
+        "osVersion": "15",
+        "deviceMake": "Google",
+        "deviceModel": "Pixel 9 Pro",
+        "platform": "MOBILE",
+        "userAgent": UA_ANDROID
+    })
+}
+
+fn android_music_context() -> Value {
+    json!({
+        "clientName": "ANDROID_MUSIC",
+        "clientVersion": "7.27.52",
+        "androidSdkVersion": 35,
+        "osName": "Android",
+        "osVersion": "15",
+        "deviceMake": "Google",
+        "deviceModel": "Pixel 9 Pro",
+        "buildId": "AP4A.250205.002",
+        "cronetVersion": "132.0.6834.79",
+        "platform": "MOBILE",
+        "userAgent": UA_ANDROID_MUSIC
+    })
+}
+
+fn android_creator_context() -> Value {
+    json!({
+        "clientName": "ANDROID_CREATOR",
+        "clientVersion": "23.47.101",
+        "androidSdkVersion": 35,
+        "osName": "Android",
+        "osVersion": "15",
+        "deviceMake": "Google",
+        "deviceModel": "Pixel 9 Pro Fold",
+        "buildId": "AP3A.241005.015.A2",
+        "cronetVersion": "132.0.6779.0",
+        "platform": "MOBILE",
+        "userAgent": UA_ANDROID_CREATOR
+    })
+}
+
+fn android_testsuite_context() -> Value {
+    json!({
+        "clientName": "ANDROID_TESTSUITE",
+        "clientVersion": "1.9",
+        "androidSdkVersion": 35,
+        "osName": "Android",
+        "osVersion": "15",
+        "deviceMake": "Google",
+        "deviceModel": "Pixel 9 Pro",
+        "platform": "MOBILE",
+        "userAgent": UA_ANDROID_TESTSUITE
+    })
+}
+
+fn android_unplugged_context() -> Value {
+    json!({
+        "clientName": "ANDROID_UNPLUGGED",
+        "clientVersion": "8.49.0",
+        "androidSdkVersion": 35,
+        "osName": "Android",
+        "osVersion": "15",
+        "deviceMake": "Google",
+        "deviceModel": "Pixel 9 Pro",
+        "cronetVersion": "132.0.6834.79",
+        "platform": "MOBILE",
+        "userAgent": UA_ANDROID_UNPLUGGED
+    })
+}
+
+fn ios_music_context() -> Value {
+    json!({
+        "clientName": "IOS_MUSIC",
+        "clientVersion": "7.27.0",
+        "osName": "iOS",
+        "osVersion": "17.5.1.21F90",
+        "deviceMake": "Apple",
+        "deviceModel": "iPhone16,2",
+        "platform": "MOBILE",
+        "userAgent": UA_IOS_MUSIC
+    })
+}
+
+fn ipados_context() -> Value {
+    json!({
+        "clientName": "IOS",
+        "clientVersion": "19.22.3",
+        "osName": "iPadOS",
+        "osVersion": "17.7.10.21H450",
+        "deviceMake": "Apple",
+        "deviceModel": "iPad7,6",
+        "platform": "MOBILE",
+        "userAgent": UA_IPADOS
+    })
+}
+
+/// Built-in client definitions. Values for existing clients are preserved; additional clients
+/// come from the YumaPlayer donor table (`YouTubeClient.kt`) and can be selected through
+/// `meta.ytm.innertube_clients`.
+const CLIENT_SPECS: &[ClientSpec] = &[
+    ClientSpec {
+        name: "VISIONOS_0_1",
+        header_name: "101",
+        client_version: "0.1",
+        user_agent: UA_VISIONOS_0_1,
+        origin: None,
+        referer: None,
+        context: visionos_0_1_context,
+    },
+    ClientSpec {
+        name: "IOS_PRODUCER",
+        header_name: "92",
+        client_version: "0.147.945",
+        user_agent: UA_IOS_PRODUCER,
+        origin: None,
+        referer: None,
+        context: ios_producer_context,
+    },
+    ClientSpec {
+        name: "ANDROID_VR",
+        header_name: "28",
+        client_version: "1.65.10",
+        user_agent: UA_ANDROID_VR,
+        origin: None,
+        referer: None,
+        context: android_vr_context,
+    },
+    ClientSpec {
+        name: "IOS",
+        header_name: "5",
+        client_version: "20.10.4",
+        user_agent: UA_IOS,
+        origin: None,
+        referer: None,
+        context: ios_context,
+    },
+    ClientSpec {
+        name: "VISIONOS",
+        header_name: "101",
+        client_version: "1.02",
+        user_agent: UA_VISIONOS,
+        origin: None,
+        referer: None,
+        context: visionos_context,
+    },
+    ClientSpec {
+        name: "TVHTML5",
+        header_name: "7",
+        client_version: "5.20260707",
+        user_agent: UA_TVHTML5,
+        origin: Some("https://www.youtube.com"),
+        referer: Some("https://www.youtube.com/tv"),
+        context: tvhtml5_context,
+    },
+    ClientSpec {
+        name: "WEB_REMIX",
+        header_name: "67",
+        client_version: "1.20261213.16.00",
+        user_agent: UA_WEB_REMIX,
+        origin: Some("https://music.youtube.com"),
+        referer: Some("https://music.youtube.com/"),
+        context: web_remix_client_context,
+    },
+    ClientSpec {
+        name: "WEB",
+        header_name: "1",
+        client_version: "2.20260708.00.00",
+        user_agent: UA_WEB,
+        origin: Some("https://www.youtube.com"),
+        referer: Some("https://www.youtube.com/"),
+        context: web_context_web,
+    },
+    ClientSpec {
+        name: "WEB_CREATOR",
+        header_name: "62",
+        client_version: "1.20260114.00.00",
+        user_agent: UA_WEB,
+        origin: Some("https://www.youtube.com"),
+        referer: Some("https://www.youtube.com/"),
+        context: web_creator_context,
+    },
+    ClientSpec {
+        name: "WEB_EMBEDDED_PLAYER",
+        header_name: "56",
+        client_version: "1.20260114.00.00",
+        user_agent: UA_WEB,
+        origin: Some("https://www.youtube.com"),
+        referer: Some("https://www.youtube.com/"),
+        context: web_embedded_context,
+    },
+    ClientSpec {
+        name: "MWEB",
+        header_name: "2",
+        client_version: "2.20260114.00.00",
+        user_agent: UA_MWEB,
+        origin: Some("https://www.youtube.com"),
+        referer: Some("https://www.youtube.com/"),
+        context: mweb_context,
+    },
+    ClientSpec {
+        name: "TVHTML5_SIMPLY_EMBEDDED_PLAYER",
+        header_name: "85",
+        client_version: "2.0",
+        user_agent: UA_TVHTML5_EMBEDDED,
+        origin: Some("https://www.youtube.com"),
+        referer: Some("https://www.youtube.com/tv"),
+        context: tvhtml5_embedded_context,
+    },
+    ClientSpec {
+        name: "ANDROID",
+        header_name: "3",
+        client_version: "21.10.38",
+        user_agent: UA_ANDROID,
+        origin: None,
+        referer: None,
+        context: android_context,
+    },
+    ClientSpec {
+        name: "ANDROID_MUSIC",
+        header_name: "21",
+        client_version: "7.27.52",
+        user_agent: UA_ANDROID_MUSIC,
+        origin: None,
+        referer: None,
+        context: android_music_context,
+    },
+    ClientSpec {
+        name: "ANDROID_CREATOR",
+        header_name: "14",
+        client_version: "23.47.101",
+        user_agent: UA_ANDROID_CREATOR,
+        origin: None,
+        referer: None,
+        context: android_creator_context,
+    },
+    ClientSpec {
+        name: "ANDROID_TESTSUITE",
+        header_name: "30",
+        client_version: "1.9",
+        user_agent: UA_ANDROID_TESTSUITE,
+        origin: None,
+        referer: None,
+        context: android_testsuite_context,
+    },
+    ClientSpec {
+        name: "ANDROID_UNPLUGGED",
+        header_name: "29",
+        client_version: "8.49.0",
+        user_agent: UA_ANDROID_UNPLUGGED,
+        origin: None,
+        referer: None,
+        context: android_unplugged_context,
+    },
+    ClientSpec {
+        name: "IOS_MUSIC",
+        header_name: "26",
+        client_version: "7.27.0",
+        user_agent: UA_IOS_MUSIC,
+        origin: None,
+        referer: None,
+        context: ios_music_context,
+    },
+    ClientSpec {
+        name: "IPADOS",
+        header_name: "5",
+        client_version: "19.22.3",
+        user_agent: UA_IPADOS,
+        origin: None,
+        referer: None,
+        context: ipados_context,
+    },
+    ClientSpec {
+        name: "ANDROID_VR_1_61_48",
+        header_name: "28",
+        client_version: "1.61.48",
+        user_agent: UA_ANDROID_VR_1_61,
+        origin: None,
+        referer: None,
+        context: android_vr_1_61_context,
+    },
+    ClientSpec {
+        name: "ANDROID_VR_1_43_32",
+        header_name: "28",
+        client_version: "1.43.32",
+        user_agent: UA_ANDROID_VR_1_43,
+        origin: None,
+        referer: None,
+        context: android_vr_1_43_context,
+    },
+    ClientSpec {
+        name: "ANDROID_VR_NO_AUTH",
+        header_name: "28",
+        client_version: "1.37",
+        user_agent: UA_ANDROID_VR_1_37,
+        origin: None,
+        referer: None,
+        context: android_vr_1_37_context,
+    },
+];
+
+fn normalize_client_name(raw: &str) -> String {
+    let mut out = String::new();
+    let mut last_underscore = false;
+    for ch in raw.trim().chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_uppercase());
+            last_underscore = false;
+        } else if !last_underscore && !out.is_empty() {
+            out.push('_');
+            last_underscore = true;
+        }
+    }
+    while out.ends_with('_') {
+        out.pop();
+    }
+    out
+}
+
+fn find_client_spec(name: &str) -> Option<&'static ClientSpec> {
+    let normalized = normalize_client_name(name);
+    let canonical = match normalized.as_str() {
+        "MOBILE" => "ANDROID",
+        "WEB_SAFARI" => "WEB",
+        "WEB_MUSIC" => "WEB_REMIX",
+        other => other,
+    };
+    CLIENT_SPECS.iter().find(|spec| spec.name == canonical)
+}
+
+fn build_player_client(spec: &'static ClientSpec, visitor_data: Option<&str>) -> PlayerClient {
+    PlayerClient {
+        name: spec.name,
+        header_name: spec.header_name,
+        client_version: spec.client_version,
+        user_agent: spec.user_agent,
+        origin: spec.origin,
+        referer: spec.referer,
+        context: client_context((spec.context)(), visitor_data),
+    }
+}
+
+fn player_clients_for_names(visitor_data: Option<&str>, names: &[String]) -> Vec<PlayerClient> {
+    let mut clients = Vec::new();
+    for name in names {
+        if let Some(spec) = find_client_spec(name) {
+            clients.push(build_player_client(spec, visitor_data));
+        }
+    }
+    if clients.is_empty() {
+        for name in DEFAULT_INNERTUBE_CLIENTS {
+            if let Some(spec) = find_client_spec(name) {
+                clients.push(build_player_client(spec, visitor_data));
+            }
+        }
+    }
+    clients
+}
+
+#[cfg(test)]
 fn player_clients(visitor_data: Option<&str>) -> Vec<PlayerClient> {
-    // Donor protocol (Metrolist docs/innertube.md, YumaPlayer YouTubeClient.kt):
-    //  1. VISIONOS 0.1 serves complete songs without a PO token (tokenless fast path).
-    //  2. IOS_PRODUCER returns a full-length muxed 360p MP4 (itag 18) without a token.
-    //  3. ANDROID_VR / IOS / VISIONOS 1.02 are additional tokenless fallbacks.
-    //  4. TVHTML5 is a web-like fallback (sends Origin/Referer).
-    let ios_ua = "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_0 like Mac OS X;)";
-    let ios_producer_ua =
-        "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
-    let vision_v01_ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15";
-    let vision_ua = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
-    let tv_ua = "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1";
-    let vr_ua = "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip";
-    vec![
-        PlayerClient {
-            name: "VISIONOS_0_1",
-            header_name: "101",
-            client_version: "0.1",
-            user_agent: vision_v01_ua,
-            origin: None,
-            referer: None,
-            context: client_context(
-                json!({
-                    "clientName": "VISIONOS",
-                    "clientVersion": "0.1",
-                    "deviceMake": "Apple",
-                    "deviceModel": "RealityDevice14,1",
-                    "osName": "visionOS",
-                    "osVersion": "1.3.21O771",
-                    "userAgent": vision_v01_ua
-                }),
-                visitor_data,
-            ),
-        },
-        PlayerClient {
-            name: "IOS_PRODUCER",
-            header_name: "92",
-            client_version: "0.147.945",
-            user_agent: ios_producer_ua,
-            origin: None,
-            referer: None,
-            context: client_context(
-                json!({
-                    "clientName": "IOS_PRODUCER",
-                    "clientVersion": "0.147.945",
-                    "deviceMake": "Apple",
-                    "deviceModel": "iPhone16,2",
-                    "osName": "iPhone",
-                    "osVersion": "18.3.2.22D82",
-                    "platform": "MOBILE",
-                    "userAgent": ios_producer_ua
-                }),
-                visitor_data,
-            ),
-        },
-        PlayerClient {
-            name: "ANDROID_VR",
-            header_name: "28",
-            client_version: "1.65.10",
-            user_agent: vr_ua,
-            origin: None,
-            referer: None,
-            context: client_context(
-                json!({
-                    "clientName": "ANDROID_VR",
-                    "clientVersion": "1.65.10",
-                    "deviceMake": "Oculus",
-                    "deviceModel": "Quest 3",
-                    "androidSdkVersion": 32,
-                    "osName": "Android",
-                    "osVersion": "12L",
-                    "platform": "MOBILE",
-                    "userAgent": vr_ua
-                }),
-                visitor_data,
-            ),
-        },
-        PlayerClient {
-            name: "IOS",
-            header_name: "5",
-            client_version: "20.10.4",
-            user_agent: ios_ua,
-            origin: None,
-            referer: None,
-            context: client_context(
-                json!({
-                    "clientName": "IOS",
-                    "clientVersion": "20.10.4",
-                    "deviceMake": "Apple",
-                    "deviceModel": "iPhone16,2",
-                    "osName": "iPhone",
-                    "osVersion": "18.3.0.22D72",
-                    "platform": "MOBILE",
-                    "userAgent": ios_ua
-                }),
-                visitor_data,
-            ),
-        },
-        PlayerClient {
-            name: "VISIONOS",
-            header_name: "101",
-            client_version: "1.02",
-            user_agent: vision_ua,
-            origin: None,
-            referer: None,
-            context: client_context(
-                json!({
-                    "clientName": "VISIONOS",
-                    "clientVersion": "1.02",
-                    "deviceMake": "Apple",
-                    "deviceModel": "RealityDevice17,1",
-                    "osName": "visionOS",
-                    "osVersion": "26.5.23O471",
-                    "userAgent": vision_ua
-                }),
-                visitor_data,
-            ),
-        },
-        PlayerClient {
-            name: "TVHTML5",
-            header_name: "7",
-            client_version: "5.20260707",
-            user_agent: tv_ua,
-            origin: Some("https://www.youtube.com"),
-            referer: Some("https://www.youtube.com/tv"),
-            context: client_context(
-                json!({
-                    "clientName": "TVHTML5",
-                    "clientVersion": "5.20260707",
-                    "deviceMake": "Samsung",
-                    "deviceModel": "UKS9800",
-                    "osName": "Tizen",
-                    "osVersion": "2.4.0",
-                    "userAgent": tv_ua
-                }),
-                visitor_data,
-            ),
-        },
-    ]
+    let names: Vec<String> = DEFAULT_INNERTUBE_CLIENTS
+        .iter()
+        .map(|name| (*name).to_string())
+        .collect();
+    player_clients_for_names(visitor_data, &names)
 }
 
 fn search_headers(visitor_data: Option<&str>) -> Vec<(String, String)> {
@@ -841,11 +1831,12 @@ async fn post_inner_tube(
     url: &str,
     body: &Value,
     headers: &[(String, String)],
+    timeout: Duration,
 ) -> Result<Value, SourceError> {
     let (client, _decision) = network
         .client_for_url(url)
         .map_err(|e| SourceError::Network(e.to_string()))?;
-    let mut request = client.post(url).timeout(INNERTUBE_TIMEOUT).json(body);
+    let mut request = client.post(url).timeout(timeout).json(body);
     for (name, value) in headers {
         request = request.header(name.as_str(), value.as_str());
     }
@@ -1340,6 +2331,10 @@ mod tests {
     const ALBUM_FIXTURE: &str = include_str!("../tests/fixtures/ytm_album_response.json");
     const PLAYER_FIXTURE: &str = include_str!("../tests/fixtures/ytm_player_response.json");
     const PLAYER_CIPHERED: &str = include_str!("../tests/fixtures/ytm_player_ciphered.json");
+    const PIPED_FIXTURE: &str = include_str!("../tests/fixtures/ytm_piped_streams.json");
+
+    /// Serializes network-backed tests that share process-wide YTM diagnostics/cooldown state.
+    static NETWORK_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     #[test]
     fn parses_search_fixture_with_artists_album_and_duration() {
@@ -1619,6 +2614,7 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::TcpListener;
 
+        let _guard = NETWORK_TEST_LOCK.lock().await;
         reset_ytm_egress_cooldown();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1724,6 +2720,7 @@ mod tests {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         use tokio::net::TcpListener;
 
+        let _guard = NETWORK_TEST_LOCK.lock().await;
         reset_ytm_egress_cooldown();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
@@ -1838,5 +2835,647 @@ mod tests {
                 .contains("x-goog-visitor-id: cgtvisitor2abcdefgh1234567890"),
             "{last}"
         );
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Config-driven clients, mirror fallback, diagnostics
+    // -----------------------------------------------------------------------------------------
+
+    fn test_network_client() -> NetworkClient {
+        NetworkClient::new(
+            core_models::VpnMode::DirectOnly,
+            None,
+            network::SplitRouter::default(),
+            "OmniMusic/test",
+        )
+        .unwrap()
+    }
+
+    fn disabled_mirrors() -> MirrorConfig {
+        MirrorConfig {
+            enabled: false,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn ytm_settings_read_clients_order_timeout_and_fallback() {
+        let custom = json!({
+            "meta": {
+                "ytm": {
+                    "innertube_clients": ["IOS", "VISIONOS_0_1", "WEB_REMIX", "NOT_A_CLIENT"],
+                    "timeout_ms": 1234
+                }
+            }
+        });
+        let settings = YtmSettings::from_value(&custom);
+        assert_eq!(
+            settings.innertube_clients,
+            vec!["IOS", "VISIONOS_0_1", "WEB_REMIX"]
+        );
+        assert_eq!(settings.timeout_ms, 1234);
+        let clients = player_clients_for_names(Some("visitor-1"), &settings.innertube_clients);
+        let names: Vec<_> = clients.iter().map(|c| c.name).collect();
+        assert_eq!(names, ["IOS", "VISIONOS_0_1", "WEB_REMIX"]);
+        assert_eq!(clients[2].header_name, "67");
+        assert_eq!(clients[2].context["clientName"], "WEB_REMIX");
+        assert_eq!(clients[2].context["visitorData"], "visitor-1");
+        assert_eq!(clients[2].origin, Some("https://music.youtube.com"));
+
+        // `audio.ytm.innertube_clients` is supported when `meta.ytm` has no client list.
+        let audio_key = json!({
+            "audio": {
+                "ytm": {
+                    "innertube_clients": ["MWEB", "WEB_EMBEDDED_PLAYER"],
+                    "timeout_ms": 2500
+                }
+            }
+        });
+        let settings = YtmSettings::from_value(&audio_key);
+        assert_eq!(
+            settings.innertube_clients,
+            vec!["MWEB", "WEB_EMBEDDED_PLAYER"]
+        );
+        assert_eq!(settings.timeout_ms, 2500);
+        let clients = player_clients_for_names(None, &settings.innertube_clients);
+        assert_eq!(clients[0].name, "MWEB");
+        assert_eq!(clients[0].header_name, "2");
+        assert_eq!(clients[1].name, "WEB_EMBEDDED_PLAYER");
+        assert_eq!(clients[1].header_name, "56");
+        assert_eq!(clients[1].origin, Some("https://www.youtube.com"));
+
+        // Missing/invalid keys fall back to the current built-in list and timeout.
+        let fallback_names: Vec<String> = DEFAULT_INNERTUBE_CLIENTS
+            .iter()
+            .map(|name| (*name).to_string())
+            .collect();
+        for bad in [
+            json!({}),
+            json!({"meta": {"ytm": {"innertube_clients": "IOS", "timeout_ms": 0}}}),
+            json!({"meta": {"ytm": {"innertube_clients": ["NOPE", 7]}}}),
+        ] {
+            let settings = YtmSettings::from_value(&bad);
+            assert_eq!(settings.innertube_clients, fallback_names);
+            assert_eq!(settings.timeout_ms, DEFAULT_INNERTUBE_TIMEOUT_MS);
+        }
+        assert_eq!(
+            YtmSettings::from_json("not json").innertube_clients,
+            fallback_names
+        );
+    }
+
+    #[test]
+    fn embedded_endpoints_config_defines_valid_ytm_clients_and_mirrors() {
+        let parsed = network::EndpointsConfig::from_json(EMBEDDED_ENDPOINTS);
+        assert!(parsed.is_ok(), "{parsed:?}");
+        let settings = YtmSettings::from_json(EMBEDDED_ENDPOINTS);
+        assert_eq!(
+            settings.innertube_clients,
+            vec![
+                "VISIONOS_0_1",
+                "IOS_PRODUCER",
+                "ANDROID_VR",
+                "IOS",
+                "VISIONOS",
+                "TVHTML5"
+            ]
+        );
+        for name in &settings.innertube_clients {
+            assert!(find_client_spec(name).is_some(), "unknown client {name}");
+        }
+        assert_eq!(settings.timeout_ms, 8000);
+        assert!(settings.mirrors.enabled);
+        assert!(settings.mirrors.has_mirrors());
+        assert!(!settings.mirrors.piped.is_empty());
+        assert!(!settings.mirrors.invidious.is_empty());
+        assert!(settings
+            .mirrors
+            .piped
+            .iter()
+            .all(|mirror| mirror.starts_with("https://")));
+        assert!(settings
+            .mirrors
+            .invidious
+            .iter()
+            .all(|mirror| mirror.starts_with("https://")));
+    }
+
+    #[test]
+    fn client_name_normalization_supports_aliases_and_donor_variants() {
+        assert_eq!(
+            find_client_spec("visionos 0.1").map(|s| s.name),
+            Some("VISIONOS_0_1")
+        );
+        assert_eq!(
+            find_client_spec("web_music").map(|s| s.name),
+            Some("WEB_REMIX")
+        );
+        assert_eq!(find_client_spec("mobile").map(|s| s.name), Some("ANDROID"));
+        assert_eq!(
+            find_client_spec("android_vr_1_61_48").map(|s| s.name),
+            Some("ANDROID_VR_1_61_48")
+        );
+        assert_eq!(
+            find_client_spec("WEB_EMBEDDED_PLAYER").map(|s| s.name),
+            Some("WEB_EMBEDDED_PLAYER")
+        );
+        assert!(find_client_spec("definitely_unknown").is_none());
+    }
+
+    async fn read_http_request(socket: &mut tokio::net::TcpStream) -> Option<String> {
+        use tokio::io::AsyncReadExt;
+        let mut buf = Vec::new();
+        let mut tmp = [0u8; 4096];
+        let header_end = loop {
+            let n = socket.read(&mut tmp).await.ok()?;
+            if n == 0 {
+                return None;
+            }
+            buf.extend_from_slice(&tmp[..n]);
+            if let Some(pos) = find_subslice(&buf, b"\r\n\r\n") {
+                break pos;
+            }
+        };
+        let head = String::from_utf8_lossy(&buf[..header_end]).to_string();
+        let content_length = head
+            .lines()
+            .find_map(|line| {
+                let (key, value) = line.split_once(':')?;
+                key.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().ok())
+                    .flatten()
+            })
+            .unwrap_or(0);
+        while buf.len() < header_end + 4 + content_length {
+            let n = socket.read(&mut tmp).await.ok()?;
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&tmp[..n]);
+        }
+        Some(String::from_utf8_lossy(&buf).to_string())
+    }
+
+    async fn write_http_response(
+        socket: &mut tokio::net::TcpStream,
+        status_line: &str,
+        content_type: &str,
+        body: &str,
+    ) {
+        use tokio::io::AsyncWriteExt;
+        let response = format!(
+            "HTTP/1.1 {status_line}\r\nContent-Type: {content_type}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = socket.write_all(response.as_bytes()).await;
+        let _ = socket.shutdown().await;
+    }
+
+    async fn spawn_innertube_sequence_mock(
+        responses: Vec<String>,
+    ) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+        use tokio::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let counter = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let responses = responses.clone();
+                let counter = counter.clone();
+                tokio::spawn(async move {
+                    let Some(request) = read_http_request(&mut socket).await else {
+                        return;
+                    };
+                    let head = request.lines().next().unwrap_or("");
+                    if head.starts_with("GET ") && !head.starts_with("GET /youtubei") {
+                        write_http_response(
+                            &mut socket,
+                            "200 OK",
+                            "application/json",
+                            ")]}'\n[[{\"v\":\"CgtVISITORmockABCDEFGH1234567890\"}]]",
+                        )
+                        .await;
+                    } else {
+                        let index = counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let body = responses
+                            .get(index)
+                            .or_else(|| responses.last())
+                            .cloned()
+                            .unwrap_or_else(|| "{}".to_string());
+                        write_http_response(&mut socket, "200 OK", "application/json", &body).await;
+                    }
+                });
+            }
+        });
+        (addr, handle)
+    }
+
+    async fn spawn_innertube_mock(
+        player_body: String,
+    ) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+        spawn_innertube_sequence_mock(vec![player_body]).await
+    }
+
+    async fn spawn_json_mock(
+        body: String,
+        status_line: &'static str,
+    ) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+        use tokio::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let body = body.clone();
+                tokio::spawn(async move {
+                    let Some(_request) = read_http_request(&mut socket).await else {
+                        return;
+                    };
+                    write_http_response(&mut socket, status_line, "application/json", &body).await;
+                });
+            }
+        });
+        (addr, handle)
+    }
+
+    async fn spawn_hanging_server() -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
+        use tokio::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = tokio::spawn(async move {
+            let mut held = Vec::new();
+            while let Ok((socket, _)) = listener.accept().await {
+                held.push(socket);
+            }
+        });
+        (addr, handle)
+    }
+
+    #[tokio::test]
+    async fn resolve_video_falls_back_to_piped_mirror_when_innertube_fails() {
+        let _guard = NETWORK_TEST_LOCK.lock().await;
+        reset_ytm_egress_cooldown();
+        let (ytm_addr, ytm_task) = spawn_innertube_mock(
+            json!({"playabilityStatus": {"status": "UNPLAYABLE", "reason": "Video unavailable"}})
+                .to_string(),
+        )
+        .await;
+        let (piped_addr, piped_task) = spawn_json_mock(PIPED_FIXTURE.to_string(), "200 OK").await;
+        let settings = YtmSettings {
+            innertube_clients: vec!["IOS".into()],
+            timeout_ms: 2000,
+            mirrors: MirrorConfig {
+                enabled: true,
+                piped: vec![format!("http://{piped_addr}")],
+                invidious: vec![],
+                piped_timeout_ms: 1000,
+                invidious_timeout_ms: 1000,
+                budget_ms: 3000,
+            },
+        };
+        let source = YtmSource::with_settings(
+            test_network_client(),
+            format!("http://{ytm_addr}"),
+            settings,
+        );
+        let stream = source
+            .resolve_video("K0HSD_i2DvA", &QualityProfile::default())
+            .await
+            .unwrap();
+        assert_eq!(stream.codec, AudioCodec::Opus);
+        assert_eq!(stream.container, "webm");
+        assert_eq!(stream.bitrate_kbps, 160);
+        assert_eq!(stream.source_id, "youtube");
+        assert_eq!(
+            stream.url_or_path,
+            "https://rr1.example.invalid/videoplayback?expire=2000000000&itag=251"
+        );
+        ytm_task.abort();
+        piped_task.abort();
+
+        let diagnostics = ytm_diagnostics();
+        assert_eq!(diagnostics.innertube_attempts, 1);
+        assert_eq!(diagnostics.innertube_failures, 1);
+        assert_eq!(diagnostics.mirror_attempts, 1);
+        assert_eq!(diagnostics.mirror_wins, 1);
+        assert_eq!(diagnostics.mirror_failures, 0);
+        let ios = diagnostics
+            .clients
+            .iter()
+            .find(|client| client.name == "IOS")
+            .expect("IOS diagnostics");
+        assert_eq!(ios.attempts, 1);
+        assert_eq!(ios.failures, 1);
+        let piped = diagnostics
+            .mirrors
+            .iter()
+            .find(|mirror| mirror.kind == "piped")
+            .expect("piped diagnostics");
+        assert_eq!(piped.wins, 1);
+        assert_eq!(piped.failures, 0);
+        let last_error = diagnostics.last_error.unwrap_or_default();
+        assert!(
+            last_error.chars().count() <= MAX_ERROR_TEXT_CHARS,
+            "{last_error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_video_mirror_timeout_falls_back_to_next_mirror() {
+        let _guard = NETWORK_TEST_LOCK.lock().await;
+        reset_ytm_egress_cooldown();
+        let (ytm_addr, ytm_task) = spawn_innertube_mock(
+            json!({"playabilityStatus": {"status": "UNPLAYABLE", "reason": "Video unavailable"}})
+                .to_string(),
+        )
+        .await;
+        let (hanging_addr, hanging_task) = spawn_hanging_server().await;
+        let (piped_addr, piped_task) = spawn_json_mock(PIPED_FIXTURE.to_string(), "200 OK").await;
+        let settings = YtmSettings {
+            innertube_clients: vec!["IOS".into()],
+            timeout_ms: 2000,
+            mirrors: MirrorConfig {
+                enabled: true,
+                piped: vec![
+                    format!("http://{hanging_addr}"),
+                    format!("http://{piped_addr}"),
+                ],
+                invidious: vec![],
+                piped_timeout_ms: 250,
+                invidious_timeout_ms: 250,
+                budget_ms: 5000,
+            },
+        };
+        let source = YtmSource::with_settings(
+            test_network_client(),
+            format!("http://{ytm_addr}"),
+            settings,
+        );
+        let started = Instant::now();
+        let stream = source
+            .resolve_video("K0HSD_i2DvA", &QualityProfile::default())
+            .await
+            .unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(4),
+            "mirror fallback took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(stream.bitrate_kbps, 160);
+        ytm_task.abort();
+        hanging_task.abort();
+        piped_task.abort();
+
+        let diagnostics = ytm_diagnostics();
+        assert_eq!(diagnostics.mirror_attempts, 2);
+        assert_eq!(diagnostics.mirror_wins, 1);
+        assert_eq!(diagnostics.mirror_failures, 1);
+        let failed = diagnostics
+            .mirrors
+            .iter()
+            .find(|mirror| mirror.failures == 1)
+            .expect("failed mirror diagnostics");
+        assert_eq!(failed.kind, "piped");
+        assert!(
+            failed
+                .last_error
+                .as_deref()
+                .unwrap_or("")
+                .contains("timeout"),
+            "{:?}",
+            failed.last_error
+        );
+    }
+
+    #[tokio::test]
+    async fn resolve_video_reports_clear_error_when_innertube_and_mirrors_fail() {
+        let _guard = NETWORK_TEST_LOCK.lock().await;
+        reset_ytm_egress_cooldown();
+        let (ytm_addr, ytm_task) = spawn_innertube_mock(
+            json!({"playabilityStatus": {"status": "UNPLAYABLE", "reason": "Video unavailable"}})
+                .to_string(),
+        )
+        .await;
+        let (piped_addr, piped_task) = spawn_json_mock(
+            json!({"error": "piped upstream down"}).to_string(),
+            "200 OK",
+        )
+        .await;
+        let (inv_addr, inv_task) =
+            spawn_json_mock("{}".to_string(), "500 Internal Server Error").await;
+        let settings = YtmSettings {
+            innertube_clients: vec!["IOS".into()],
+            timeout_ms: 2000,
+            mirrors: MirrorConfig {
+                enabled: true,
+                piped: vec![format!("http://{piped_addr}")],
+                invidious: vec![format!("http://{inv_addr}")],
+                piped_timeout_ms: 1000,
+                invidious_timeout_ms: 1000,
+                budget_ms: 4000,
+            },
+        };
+        let source = YtmSource::with_settings(
+            test_network_client(),
+            format!("http://{ytm_addr}"),
+            settings,
+        );
+        let err = source
+            .resolve_video("K0HSD_i2DvA", &QualityProfile::default())
+            .await
+            .unwrap_err();
+        let text = err.to_string();
+        assert!(
+            text.contains("no direct playable audio format returned by InnerTube"),
+            "{text}"
+        );
+        assert!(text.contains("Piped/Invidious mirrors"), "{text}");
+        assert!(text.contains("piped upstream down"), "{text}");
+        ytm_task.abort();
+        piped_task.abort();
+        inv_task.abort();
+
+        let diagnostics = ytm_diagnostics();
+        assert_eq!(diagnostics.mirror_attempts, 2);
+        assert_eq!(diagnostics.mirror_wins, 0);
+        assert_eq!(diagnostics.mirror_failures, 2);
+    }
+
+    #[tokio::test]
+    async fn diagnostics_count_client_failures_and_skip_client_during_cooldown() {
+        let _guard = NETWORK_TEST_LOCK.lock().await;
+        reset_ytm_egress_cooldown();
+        let (ytm_addr, ytm_task) = spawn_innertube_mock(
+            json!({"playabilityStatus": {"status": "UNPLAYABLE", "reason": "Video unavailable"}})
+                .to_string(),
+        )
+        .await;
+        let settings = YtmSettings {
+            innertube_clients: vec!["IOS".into()],
+            timeout_ms: 2000,
+            mirrors: disabled_mirrors(),
+        };
+        let source = YtmSource::with_settings(
+            test_network_client(),
+            format!("http://{ytm_addr}"),
+            settings,
+        );
+        let err1 = source
+            .resolve_video("vid1", &QualityProfile::default())
+            .await
+            .unwrap_err();
+        assert!(err1.to_string().contains("UNPLAYABLE"), "{err1}");
+        let err2 = source
+            .resolve_video("vid2", &QualityProfile::default())
+            .await
+            .unwrap_err();
+        assert!(err2.to_string().contains("UNPLAYABLE"), "{err2}");
+
+        let diagnostics = ytm_diagnostics();
+        assert_eq!(diagnostics.innertube_attempts, 2);
+        assert_eq!(diagnostics.innertube_failures, 2);
+        assert_eq!(diagnostics.innertube_successes, 0);
+        let ios = diagnostics
+            .clients
+            .iter()
+            .find(|client| client.name == "IOS")
+            .expect("IOS diagnostics");
+        assert_eq!(ios.attempts, 2);
+        assert_eq!(ios.failures, 2);
+        assert_eq!(ios.consecutive_failures, 2);
+        assert!(ios.cooldown_remaining_ms > 0);
+        assert!(ios.cooldown_remaining_ms <= CLIENT_FAILURE_COOLDOWN_MS);
+        assert!(ios
+            .last_error
+            .as_deref()
+            .unwrap_or("")
+            .contains("UNPLAYABLE"));
+        assert!(ios.last_error.as_deref().unwrap_or("").chars().count() <= MAX_ERROR_TEXT_CHARS);
+
+        // Third call skips the cooled-down client: no new InnerTube attempt is recorded.
+        let err3 = source
+            .resolve_video("vid3", &QualityProfile::default())
+            .await
+            .unwrap_err();
+        assert!(err3.to_string().contains("cooldown"), "{err3}");
+        let diagnostics = ytm_diagnostics();
+        assert_eq!(diagnostics.innertube_attempts, 2);
+        let ios = diagnostics
+            .clients
+            .iter()
+            .find(|client| client.name == "IOS")
+            .expect("IOS diagnostics");
+        assert_eq!(ios.attempts, 2);
+
+        // VPN start / diagnostics reset clears both the counters and cooldowns.
+        reset_ytm_egress_cooldown();
+        let cleared = ytm_diagnostics();
+        assert_eq!(cleared.innertube_attempts, 0);
+        assert_eq!(cleared.innertube_failures, 0);
+        assert!(cleared.clients.is_empty());
+        assert!(cleared.mirrors.is_empty());
+        ytm_task.abort();
+    }
+
+    #[tokio::test]
+    async fn successful_resolution_resets_client_consecutive_failures() {
+        let _guard = NETWORK_TEST_LOCK.lock().await;
+        reset_ytm_egress_cooldown();
+        let (ytm_addr, ytm_task) = spawn_innertube_sequence_mock(vec![
+            json!({"playabilityStatus": {"status": "UNPLAYABLE", "reason": "Video unavailable"}})
+                .to_string(),
+            PLAYER_FIXTURE.to_string(),
+        ])
+        .await;
+        let settings = YtmSettings {
+            innertube_clients: vec!["IOS".into()],
+            timeout_ms: 2000,
+            mirrors: disabled_mirrors(),
+        };
+        let source = YtmSource::with_settings(
+            test_network_client(),
+            format!("http://{ytm_addr}"),
+            settings,
+        );
+        let first = source
+            .resolve_video("vid-fail", &QualityProfile::default())
+            .await
+            .unwrap_err();
+        assert!(first.to_string().contains("UNPLAYABLE"), "{first}");
+        let after_failure = ytm_diagnostics();
+        let ios = after_failure
+            .clients
+            .iter()
+            .find(|client| client.name == "IOS")
+            .unwrap();
+        assert_eq!(ios.consecutive_failures, 1);
+        assert_eq!(ios.cooldown_remaining_ms, 0);
+
+        let stream = source
+            .resolve_video("vid-ok", &QualityProfile::default())
+            .await
+            .unwrap();
+        assert_eq!(stream.codec, AudioCodec::Opus);
+        let after_success = ytm_diagnostics();
+        let ios = after_success
+            .clients
+            .iter()
+            .find(|client| client.name == "IOS")
+            .unwrap();
+        assert_eq!(ios.attempts, 2);
+        assert_eq!(ios.successes, 1);
+        assert_eq!(ios.failures, 1);
+        assert_eq!(ios.consecutive_failures, 0);
+        assert_eq!(ios.cooldown_remaining_ms, 0);
+        assert!(ios.last_error.is_none());
+        ytm_task.abort();
+    }
+
+    #[tokio::test]
+    async fn resolve_video_uses_mirrors_when_egress_cooldown_is_active() {
+        let _guard = NETWORK_TEST_LOCK.lock().await;
+        reset_ytm_egress_cooldown();
+        mark_ytm_egress_down_for(60_000);
+        let (piped_addr, piped_task) = spawn_json_mock(PIPED_FIXTURE.to_string(), "200 OK").await;
+        let settings = YtmSettings {
+            innertube_clients: vec!["IOS".into()],
+            timeout_ms: 2000,
+            mirrors: MirrorConfig {
+                enabled: true,
+                piped: vec![format!("http://{piped_addr}")],
+                invidious: vec![],
+                piped_timeout_ms: 1000,
+                invidious_timeout_ms: 1000,
+                budget_ms: 3000,
+            },
+        };
+        let source =
+            YtmSource::with_settings(test_network_client(), "http://127.0.0.1:9", settings);
+        let stream = source
+            .resolve_video("K0HSD_i2DvA", &QualityProfile::default())
+            .await
+            .unwrap();
+        assert_eq!(stream.bitrate_kbps, 160);
+        let diagnostics = ytm_diagnostics();
+        assert!(!diagnostics.egress_available);
+        assert_eq!(diagnostics.innertube_attempts, 0);
+        assert_eq!(diagnostics.mirror_wins, 1);
+        piped_task.abort();
+        reset_ytm_egress_cooldown();
+    }
+
+    #[test]
+    fn short_error_text_strips_html_and_caps_length() {
+        let html = format!("<html><body>{}</body></html>", "A".repeat(500));
+        let short = short_error_text(&html);
+        assert!(short.chars().count() <= MAX_ERROR_TEXT_CHARS);
+        assert!(!short.contains('<'));
+        assert!(!short.contains('>'));
+        assert_eq!(short_error_text("  \n\t "), "unknown error");
     }
 }

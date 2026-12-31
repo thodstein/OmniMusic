@@ -20,10 +20,112 @@ class TrackerSecretKeys {
   static const lastfmUsername = 'trackers.lastfm.username';
   static const listenbrainzToken = 'trackers.listenbrainz.token';
   static const listenbrainzUser = 'trackers.listenbrainz.username';
+  static const acoustidUserKey = 'acoustid.user_key';
+
+  /// Legacy Settings field key, kept in sync with [acoustidUserKey] for older lookups.
+  static const acoustidLegacyKey = 'acoustid.key';
 }
 
 const String kScrobbleLastfmAction = 'scrobble.lastfm';
 const String kScrobbleListenbrainzAction = 'scrobble.listenbrainz';
+
+int? _trackerErrorCode(String text) {
+  final apiMatch = RegExp(r'api error\s+(\d+)').firstMatch(text);
+  if (apiMatch != null) return int.tryParse(apiMatch.group(1)!);
+  final codeMatch = RegExp(r'\(code\s+(\d+)\)').firstMatch(text);
+  if (codeMatch != null) return int.tryParse(codeMatch.group(1)!);
+  final errorMatch = RegExp(r'error\s+(\d+)').firstMatch(text);
+  return errorMatch == null ? null : int.tryParse(errorMatch.group(1)!);
+}
+
+/// True when Last.fm refused `auth.getSession` only because the user has not confirmed the
+/// authorization page yet (API error 14: token has not been authorized).
+bool isLastFmAuthPending(Object error) {
+  final text = '$error';
+  return _trackerErrorCode(text) == 14 ||
+      text.toLowerCase().contains('not been authorized');
+}
+
+/// Converts raw Rust/bridge error strings into clear Russian user-facing messages.
+String describeTrackerError(Object error) {
+  final text = '$error';
+  final lower = text.toLowerCase();
+  final code = _trackerErrorCode(text);
+  if (isLastFmAuthPending(error)) {
+    return 'Доступ ещё не подтверждён на сайте Last.fm — завершите вход в браузере и повторите';
+  }
+  if (code == 4 || lower.contains('authentication failed')) {
+    return 'Last.fm отклонил авторизацию: проверьте API key/secret и логин/пароль';
+  }
+  if (code == 9 || lower.contains('session key is invalid')) {
+    return 'Сессия Last.fm недействительна или истекла — войдите заново';
+  }
+  if (code == 15 || lower.contains('token has expired')) {
+    return 'Токен Last.fm истёк — начните вход заново';
+  }
+  if (code == 21 || lower.contains('user_key_required')) {
+    return 'AcoustID требует персональный ключ (ошибка 21, user_key_required) — укажите ключ с acoustid.org/api-keys';
+  }
+  if (code == 401 || lower.contains('token is invalid')) {
+    return 'Токен ListenBrainz недействителен или отозван — создайте новый в настройках ListenBrainz';
+  }
+  if (code == 429) {
+    return 'Слишком частые запросы ListenBrainz (лимит 1 запрос/с) — повторите через секунду';
+  }
+  if (code == 29 || code == 33) {
+    return 'Превышен лимит запросов Last.fm — повторите попытку позже';
+  }
+  if (lower.contains('rate limit')) {
+    return 'Слишком частые запросы (лимит сервиса) — повторите попытку через секунду';
+  }
+  return text;
+}
+
+/// A started Last.fm web authorization flow (token + browser URL).
+class LastFmWebAuthStart {
+  const LastFmWebAuthStart({
+    required this.apiKey,
+    required this.apiSecret,
+    required this.token,
+    required this.authUrl,
+  });
+
+  final String apiKey;
+  final String apiSecret;
+  final String token;
+  final String authUrl;
+}
+
+enum LastFmWebAuthStatus { authorized, pending, failed }
+
+/// Result of polling `auth.getSession` for a web token.
+class LastFmWebAuthOutcome {
+  const LastFmWebAuthOutcome._({
+    required this.status,
+    this.username = '',
+    this.message,
+  });
+
+  const LastFmWebAuthOutcome.authorized(String username)
+    : this._(
+        status: LastFmWebAuthStatus.authorized,
+        username: username,
+        message: 'Last.fm подключён: $username',
+      );
+
+  const LastFmWebAuthOutcome.pending()
+    : this._(
+        status: LastFmWebAuthStatus.pending,
+        message: 'Ожидаем подтверждение на сайте Last.fm…',
+      );
+
+  const LastFmWebAuthOutcome.failed(String message)
+    : this._(status: LastFmWebAuthStatus.failed, message: message);
+
+  final LastFmWebAuthStatus status;
+  final String username;
+  final String? message;
+}
 
 /// Last.fm / ListenBrainz scrobbling rule: tracks must be longer than 30 s and either played for
 /// at least half their duration or completed. Unknown-length tracks scrobble after 4 minutes.
@@ -219,7 +321,104 @@ class TrackerController extends Notifier<TrackerState> {
         info: 'Last.fm подключён: $cleanUser',
       );
     } catch (error) {
-      state = state.copyWith(busy: false, error: 'Last.fm: $error');
+      state = state.copyWith(
+        busy: false,
+        error: 'Last.fm: ${describeTrackerError(error)}',
+      );
+    }
+  }
+
+  /// Step 1 of Last.fm web onboarding: requests a signed `auth.getToken` and returns the URL
+  /// the user must open in the browser.
+  Future<LastFmWebAuthStart> startLastFmWebAuth({
+    String? apiKey,
+    String? apiSecret,
+  }) async {
+    final (cleanKey, cleanSecret) = await _lastfmCredentials(
+      apiKey: apiKey,
+      apiSecret: apiSecret,
+    );
+    state = state.copyWith(busy: true, clearMessages: true);
+    try {
+      final (mode, proxyPort) = _route();
+      final token = await _bridge.lastfmAuthToken(
+        apiKey: cleanKey,
+        apiSecret: cleanSecret,
+        mode: mode,
+        socksPort: proxyPort,
+      );
+      final cleanToken = token.trim();
+      if (cleanToken.isEmpty) {
+        throw StateError('Last.fm не вернул токен авторизации');
+      }
+      final url = _bridge.lastfmAuthUrl(apiKey: cleanKey, token: cleanToken);
+      state = state.copyWith(
+        busy: false,
+        info: 'Откройте страницу Last.fm и подтвердите доступ, затем нажмите «Я подтвердил»',
+      );
+      return LastFmWebAuthStart(
+        apiKey: cleanKey,
+        apiSecret: cleanSecret,
+        token: cleanToken,
+        authUrl: url,
+      );
+    } catch (error) {
+      final message = describeTrackerError(error);
+      state = state.copyWith(busy: false, error: 'Last.fm: $message');
+      throw StateError(message);
+    }
+  }
+
+  /// Step 2/3 of Last.fm web onboarding: polls `auth.getSession` for the token and stores the
+  /// resulting session key in the secure store. Returns `pending` while the user has not
+  /// confirmed the authorization page yet (Last.fm API error 14).
+  Future<LastFmWebAuthOutcome> completeLastFmWebAuth({
+    required String token,
+    String? apiKey,
+    String? apiSecret,
+  }) async {
+    final cleanToken = token.trim();
+    if (cleanToken.isEmpty) {
+      return const LastFmWebAuthOutcome.failed(
+        'Last.fm: отсутствует токен авторизации',
+      );
+    }
+    final (cleanKey, cleanSecret) = await _lastfmCredentials(
+      apiKey: apiKey,
+      apiSecret: apiSecret,
+    );
+    try {
+      final (mode, proxyPort) = _route();
+      final session = await _bridge.lastfmAuthSession(
+        apiKey: cleanKey,
+        apiSecret: cleanSecret,
+        token: cleanToken,
+        mode: mode,
+        socksPort: proxyPort,
+      );
+      final sessionKey = session.sessionKey.trim();
+      if (sessionKey.isEmpty) {
+        return const LastFmWebAuthOutcome.failed(
+          'Last.fm не вернул session key',
+        );
+      }
+      final username = session.username.trim().isEmpty
+          ? 'Last.fm'
+          : session.username.trim();
+      await configureLastfmSession(
+        apiKey: cleanKey,
+        apiSecret: cleanSecret,
+        sessionKey: sessionKey,
+        username: username,
+      );
+      return LastFmWebAuthOutcome.authorized(username);
+    } catch (error) {
+      if (isLastFmAuthPending(error)) {
+        return const LastFmWebAuthOutcome.pending();
+      }
+      final message = describeTrackerError(error);
+      state = state.copyWith(error: 'Last.fm: $message');
+      return LastFmWebAuthOutcome.failed(message);
     }
   }
 
@@ -248,6 +447,9 @@ class TrackerController extends Notifier<TrackerState> {
     await store.write(TrackerSecretKeys.lastfmSessionKey, cleanSession);
     await store.write(TrackerSecretKeys.lastfmUsername, cleanUser);
     await ref.read(appSettingsProvider.notifier).setLastfmEnabled(true);
+    if (!ref.read(appSettingsProvider).scrobbleEnabled) {
+      await ref.read(appSettingsProvider.notifier).setScrobbleEnabled(true);
+    }
     state = state.copyWith(
       lastfmConfigured: true,
       lastfmUsername: cleanUser,
@@ -272,22 +474,34 @@ class TrackerController extends Notifier<TrackerState> {
   }
 
   Future<void> configureListenbrainz(String token) async {
+    await connectListenBrainz(token);
+  }
+
+  /// Validates the ListenBrainz token once (`validate-token`), stores it in the secure store
+  /// and enables ListenBrainz scrobbling. Returns a typed result for the onboarding wizard.
+  Future<({bool ok, String message})> connectListenBrainz(String token) async {
     final cleanToken = token.trim();
     if (cleanToken.isEmpty) {
-      state = state.copyWith(
-        error: 'ListenBrainz: введите токен',
-        clearMessages: true,
-      );
-      return;
+      const message = 'ListenBrainz: введите токен';
+      state = state.copyWith(error: message, clearMessages: true);
+      return (ok: false, message: message);
     }
     state = state.copyWith(busy: true, clearMessages: true);
     try {
       final (mode, proxyPort) = _route();
-      final username = await _bridge.listenbrainzValidateToken(
+      final result = await _bridge.listenbrainzValidateTokenInfo(
         token: cleanToken,
         mode: mode,
         socksPort: proxyPort,
       );
+      final username = result.username.trim();
+      if (!result.valid || username.isEmpty) {
+        final detail = result.message?.trim();
+        final message =
+            'ListenBrainz: ${describeTrackerError(detail == null || detail.isEmpty ? 'токен недействителен' : detail)}';
+        state = state.copyWith(busy: false, error: message);
+        return (ok: false, message: message);
+      }
       final store = ref.read(secretStoreProvider);
       await store.write(TrackerSecretKeys.listenbrainzToken, cleanToken);
       await store.write(TrackerSecretKeys.listenbrainzUser, username);
@@ -295,15 +509,132 @@ class TrackerController extends Notifier<TrackerState> {
       if (!ref.read(appSettingsProvider).scrobbleEnabled) {
         await ref.read(appSettingsProvider.notifier).setScrobbleEnabled(true);
       }
+      final message = 'ListenBrainz подключён: $username';
       state = state.copyWith(
         busy: false,
         listenbrainzConfigured: true,
         listenbrainzUsername: username,
         listenbrainzEnabled: true,
-        info: 'ListenBrainz подключён: $username',
+        info: message,
+      );
+      return (ok: true, message: message);
+    } catch (error) {
+      final message = 'ListenBrainz: ${describeTrackerError(error)}';
+      state = state.copyWith(busy: false, error: message);
+      return (ok: false, message: message);
+    }
+  }
+
+  /// Validates a ListenBrainz token without saving it (one `validate-token` request).
+  Future<({bool valid, String username, String? message})>
+  validateListenBrainzToken(String token) async {
+    final cleanToken = token.trim();
+    if (cleanToken.isEmpty) {
+      return (
+        valid: false,
+        username: '',
+        message: 'Введите токен ListenBrainz',
+      );
+    }
+    try {
+      final (mode, proxyPort) = _route();
+      final result = await _bridge.listenbrainzValidateTokenInfo(
+        token: cleanToken,
+        mode: mode,
+        socksPort: proxyPort,
+      );
+      final username = result.username.trim();
+      if (!result.valid || username.isEmpty) {
+        return (
+          valid: false,
+          username: username,
+          message: result.message ?? 'Токен ListenBrainz недействителен',
+        );
+      }
+      return (
+        valid: true,
+        username: username,
+        message: result.message ?? 'Токен действителен',
       );
     } catch (error) {
-      state = state.copyWith(busy: false, error: 'ListenBrainz: $error');
+      return (valid: false, username: '', message: describeTrackerError(error));
+    }
+  }
+
+  /// Reads the saved AcoustID personal user key (new key, legacy key or custom app key).
+  Future<String> loadAcoustidUserKey() async {
+    final store = ref.read(secretStoreProvider);
+    final userKey =
+        (await store.read(TrackerSecretKeys.acoustidUserKey))?.trim() ?? '';
+    if (userKey.isNotEmpty) return userKey;
+    final legacy =
+        (await store.read(TrackerSecretKeys.acoustidLegacyKey))?.trim() ?? '';
+    if (legacy.isNotEmpty && legacy != PublicKeys.acoustidApplicationKey) {
+      return legacy;
+    }
+    final settingsKey = ref.read(appSettingsProvider).acoustidKey.trim();
+    if (settingsKey.isNotEmpty &&
+        settingsKey != PublicKeys.acoustidApplicationKey) {
+      return settingsKey;
+    }
+    return '';
+  }
+
+  /// Stores the AcoustID personal user key and mirrors the legacy Settings field.
+  Future<void> saveAcoustidUserKey(String userKey) async {
+    final clean = userKey.trim();
+    final store = ref.read(secretStoreProvider);
+    final settings = ref.read(appSettingsProvider);
+    if (clean.isEmpty) {
+      await store.delete(TrackerSecretKeys.acoustidUserKey);
+      await store.delete(TrackerSecretKeys.acoustidLegacyKey);
+      await ref
+          .read(appSettingsProvider.notifier)
+          .update(settings.copyWith(acoustidKey: ''));
+      state = state.copyWith(info: 'Ключ AcoustID очищен');
+      return;
+    }
+    await store.write(TrackerSecretKeys.acoustidUserKey, clean);
+    await store.write(TrackerSecretKeys.acoustidLegacyKey, clean);
+    await ref
+        .read(appSettingsProvider.notifier)
+        .update(settings.copyWith(acoustidKey: clean));
+    state = state.copyWith(
+      info: 'Ключ AcoustID сохранён в защищённом хранилище',
+    );
+  }
+
+  /// AcoustID lookup that sends the saved personal key as `user=<key>` (error 21 gets a clear
+  /// explanation). An empty key keeps the legacy app-key-only lookup for backward compatibility.
+  Future<String> acoustidLookup({
+    required String fingerprint,
+    required int durationS,
+    String clientKey = '',
+    String? userKey,
+  }) async {
+    final store = ref.read(secretStoreProvider);
+    final storedKey =
+        userKey ?? (await store.read(TrackerSecretKeys.acoustidUserKey)) ?? '';
+    final cleanClientKey = clientKey.trim().isNotEmpty
+        ? clientKey.trim()
+        : ((await store.read(TrackerSecretKeys.acoustidLegacyKey))?.trim() ??
+              '');
+    final (mode, proxyPort) = _route();
+    try {
+      return await _bridge.acoustidLookupJsonWithUserKey(
+        fingerprint: fingerprint,
+        durationS: durationS,
+        clientKey: cleanClientKey.isEmpty
+            ? PublicKeys.acoustidApplicationKey
+            : cleanClientKey,
+        userKey: storedKey.trim(),
+        mode: mode,
+        socksPort: proxyPort,
+      );
+    } catch (error) {
+      final message = describeTrackerError(error);
+      state = state.copyWith(error: message);
+      throw StateError(message);
     }
   }
 

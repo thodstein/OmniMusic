@@ -996,9 +996,35 @@ impl RadioProvider for RadioEngine {
 }
 
 // ---------------------------------------------------------------------------------------------
-// AcoustID / Chromaprint helpers (external `fpcalc` produces the fingerprint; lookups are real
-// AcoustID API calls, and fail explicitly when the tool/key is absent — no fake recognition).
+// AcoustID / Chromaprint helpers. Fingerprints are computed in-process by the built-in
+// `fingerprint` crate (pure-Rust Chromaprint port, no `fpcalc` binary required); lookups are
+// real AcoustID API calls and fail explicitly when the application key is absent — no fake
+// recognition. `parse_fpcalc_output` is kept for legacy external-tool callers.
 // ---------------------------------------------------------------------------------------------
+
+/// Computes a Chromaprint fingerprint in-process (no external `fpcalc` binary) and returns
+/// `(compressed base64 fingerprint, rounded duration in seconds)`.
+pub fn fingerprint_file(path: &std::path::Path) -> Result<(String, u32), String> {
+    let result = fingerprint::fingerprint_file_with_meta(path)?;
+    Ok((result.fingerprint, result.duration_s))
+}
+
+/// Computes a fingerprint in-process and returns the same JSON shape as `fpcalc -json`:
+/// `{"fingerprint":"...","duration":N}` with duration in whole seconds.
+pub fn fingerprint_file_json(path: &std::path::Path) -> Result<String, String> {
+    let (fingerprint, duration) = fingerprint_file(path)?;
+    Ok(serde_json::json!({"fingerprint": fingerprint, "duration": duration}).to_string())
+}
+
+/// Computes a Chromaprint fingerprint from mono 16-bit PCM samples.
+pub fn fingerprint_pcm_i16(samples: &[i16], sample_rate: u32) -> Result<String, String> {
+    fingerprint::fingerprint_pcm_i16(samples, sample_rate)
+}
+
+/// Compares two encoded Chromaprint fingerprints and returns a similarity score in `0.0..=1.0`.
+pub fn fingerprint_similarity(first: &str, second: &str) -> Result<f32, String> {
+    fingerprint::match_fingerprints(first, second).map(|result| result.similarity)
+}
 
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AcoustIdMatch {
@@ -1317,5 +1343,59 @@ mod tests {
         assert_eq!(matches[0].artists, vec!["Daft Punk"]);
         assert_eq!(matches[0].release.as_deref(), Some("Homework"));
         assert!(parse_acoustid_response(r#"{"error":{"message":"bad key"}}"#).is_err());
+    }
+
+    fn write_test_wav_i16(path: &std::path::Path, samples: &[i16], rate: u32) {
+        let mut data = Vec::with_capacity(samples.len() * 2);
+        for &s in samples {
+            data.extend_from_slice(&s.to_le_bytes());
+        }
+        let data_size = data.len() as u32;
+        let mut out = Vec::with_capacity(44 + data.len());
+        out.extend_from_slice(b"RIFF");
+        out.extend_from_slice(&(36 + data_size).to_le_bytes());
+        out.extend_from_slice(b"WAVEfmt ");
+        out.extend_from_slice(&16u32.to_le_bytes());
+        out.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        out.extend_from_slice(&1u16.to_le_bytes()); // mono
+        out.extend_from_slice(&rate.to_le_bytes());
+        out.extend_from_slice(&(rate * 2).to_le_bytes());
+        out.extend_from_slice(&2u16.to_le_bytes());
+        out.extend_from_slice(&16u16.to_le_bytes());
+        out.extend_from_slice(b"data");
+        out.extend_from_slice(&data_size.to_le_bytes());
+        out.extend_from_slice(&data);
+        std::fs::write(path, out).unwrap();
+    }
+
+    #[test]
+    fn computes_fingerprint_in_process_without_fpcalc() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("recording.wav");
+        let rate = 44_100u32;
+        let frames = rate as usize * 5;
+        let samples: Vec<i16> = (0..frames)
+            .map(|i| {
+                let t = i as f32 / rate as f32;
+                let v = 0.4 * (t * 261.63 * std::f32::consts::TAU).sin()
+                    + 0.25 * (t * 392.0 * std::f32::consts::TAU).sin()
+                    + 0.15 * (t * 523.25 * std::f32::consts::TAU).sin();
+                (v * 28000.0) as i16
+            })
+            .collect();
+        write_test_wav_i16(&wav, &samples, rate);
+
+        let json = fingerprint_file_json(&wav).expect("fingerprint without fpcalc");
+        let value: Value = serde_json::from_str(&json).unwrap();
+        let fp = value["fingerprint"].as_str().unwrap();
+        assert!(!fp.is_empty());
+        assert_eq!(value["duration"].as_u64(), Some(5));
+        let (fp_direct, duration) = fingerprint_file(&wav).unwrap();
+        assert_eq!(fp_direct, fp);
+        assert_eq!(duration, 5);
+        assert_eq!(fingerprint_similarity(fp, fp).unwrap(), 1.0);
+        assert!(fingerprint_file_json(&dir.path().join("missing.wav")).is_err());
+        assert!(fingerprint_pcm_i16(&[], rate).is_err());
+        assert!(!fingerprint_pcm_i16(&samples, rate).unwrap().is_empty());
     }
 }

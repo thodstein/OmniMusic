@@ -1,5 +1,6 @@
 ﻿import 'dart:math' as math;
 
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -32,15 +33,25 @@ class _SyncPageState extends ConsumerState<SyncPage> {
   final _lanPort = TextEditingController(text: '8765');
   final _lanHost = TextEditingController(text: 'OmniMusic');
   final _lanAddr = TextEditingController(text: 'http://127.0.0.1:8765');
+  final _tlsPin = TextEditingController();
+  final _peerPairing = TextEditingController();
+  bool _lanUseTls = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final session = ref.read(syncControllerProvider).session;
+      final controller = ref.read(syncControllerProvider.notifier);
+      await controller.loadPersistedSecuritySettings();
+      if (!mounted) return;
+      final current = ref.read(syncControllerProvider);
+      final session = current.session;
       if (session != null) {
         _server.text = session.serverUrl;
         _user.text = session.username;
+      }
+      if ((current.tlsPin ?? '').isNotEmpty && _tlsPin.text.isEmpty) {
+        _tlsPin.text = current.tlsPin!;
       }
     });
   }
@@ -65,6 +76,8 @@ class _SyncPageState extends ConsumerState<SyncPage> {
       _lanPort,
       _lanHost,
       _lanAddr,
+      _tlsPin,
+      _peerPairing,
     ]) {
       c.dispose();
     }
@@ -76,6 +89,12 @@ class _SyncPageState extends ConsumerState<SyncPage> {
     final state = ref.watch(syncControllerProvider);
     final controller = ref.read(syncControllerProvider.notifier);
     final scheme = Theme.of(context).colorScheme;
+    final tlsSelected =
+        (state.tlsMode == null ||
+            state.tlsMode!.isEmpty ||
+            state.tlsMode == 'system')
+        ? 'system'
+        : state.tlsMode!;
 
     return Scaffold(
       appBar: AppBar(
@@ -133,10 +152,89 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                       controller: _server,
                       decoration: const InputDecoration(
                         isDense: true,
-                        labelText: 'URL сервера (http://host:8787)',
+                        labelText: 'URL сервера (https://host:8787)',
                         prefixIcon: Icon(Icons.dns_outlined, size: 18),
                       ),
                     ),
+                    const SizedBox(height: OmniSpace.sm),
+                    Wrap(
+                      spacing: OmniSpace.sm,
+                      runSpacing: OmniSpace.xs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        SegmentedButton<String>(
+                          key: const ValueKey('sync-tls-mode'),
+                          showSelectedIcon: false,
+                          style: const ButtonStyle(
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          segments: const [
+                            ButtonSegment(
+                              value: 'system',
+                              label: Text('System CA'),
+                            ),
+                            ButtonSegment(
+                              value: 'pinned',
+                              label: Text('Pinned (SPKI)'),
+                            ),
+                            ButtonSegment(
+                              value: 'self_signed',
+                              label: Text('Self-signed'),
+                            ),
+                          ],
+                          selected: {tlsSelected},
+                          onSelectionChanged: (selection) {
+                            if (selection.isEmpty) return;
+                            controller.setTlsSettings(
+                              mode: selection.first,
+                              pin: _tlsPin.text,
+                            );
+                          },
+                        ),
+                        OutlinedButton.icon(
+                          key: const ValueKey('sync-tls-probe'),
+                          onPressed: state.busy
+                              ? null
+                              : () => controller.probeTls(_server.text),
+                          icon: const Icon(
+                            Icons.verified_user_outlined,
+                            size: 18,
+                          ),
+                          label: const Text('Проверить TLS'),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: OmniSpace.sm),
+                    TextField(
+                      key: const ValueKey('sync-tls-pin'),
+                      controller: _tlsPin,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        labelText:
+                            'SPKI SHA-256 отпечаток (для Pinned / Self-signed)',
+                        prefixIcon: Icon(Icons.fingerprint_rounded, size: 18),
+                      ),
+                      onChanged: (value) => controller.setTlsSettings(
+                        mode: tlsSelected,
+                        pin: value,
+                      ),
+                    ),
+                    if (state.tlsProbe != null) ...[
+                      const SizedBox(height: OmniSpace.xs),
+                      _InfoBox(
+                        icon: Icons.lock_outline_rounded,
+                        color: scheme.secondary,
+                        child: SelectableText(
+                          state.tlsProbe == 'none'
+                              ? 'TLS: plain HTTP / системный режим'
+                              : state.tlsProbe!,
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: OmniSpace.sm),
                     Row(
                       children: [
@@ -575,7 +673,15 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: OmniSpace.md),
+                    const SizedBox(height: OmniSpace.xs),
+                    FilterChip(
+                      key: const ValueKey('sync-lan-tls'),
+                      selected: _lanUseTls,
+                      onSelected: (value) => setState(() => _lanUseTls = value),
+                      avatar: const Icon(Icons.https_rounded, size: 16),
+                      label: const Text('TLS (rustls + pin из пейринга)'),
+                    ),
+                    const SizedBox(height: OmniSpace.sm),
                     Wrap(
                       spacing: OmniSpace.sm,
                       runSpacing: OmniSpace.xs,
@@ -587,6 +693,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                               : () => controller.lanStart(
                                   int.tryParse(_lanPort.text) ?? 8765,
                                   _lanHost.text,
+                                  useTls: _lanUseTls,
                                 ),
                           icon: const Icon(Icons.wifi_rounded, size: 18),
                           label: const Text('Запустить LAN-сервер'),
@@ -599,6 +706,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                                   int.tryParse(_lanPort.text) ?? 8765,
                                   _lanHost.text,
                                   jamMode: true,
+                                  useTls: _lanUseTls,
                                 ),
                           icon: const Icon(Icons.groups_rounded, size: 18),
                           label: const Text('Jam-хост'),
@@ -635,12 +743,53 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                         color: scheme.secondary,
                         child: Text(
                           '${state.lanAddress == null ? '' : 'Адрес: ${state.lanAddress} · '}'
+                          '${state.lanTls ? 'TLS · ' : ''}'
                           '${state.jamActive ? 'Jam активен' : ''}',
                           style: const TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w600,
                           ),
                         ),
+                      ),
+                    ],
+                    if ((state.lanPairing ?? '').isNotEmpty) ...[
+                      const SizedBox(height: OmniSpace.sm),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _InfoBox(
+                              icon: Icons.key_rounded,
+                              color: scheme.primary,
+                              child: SelectableText(
+                                'Пейринг (QR): ${state.lanPairing}',
+                                maxLines: 3,
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: OmniSpace.xs),
+                          IconButton(
+                            key: const ValueKey('sync-lan-pairing-copy'),
+                            tooltip: 'Скопировать пейринг',
+                            icon: const Icon(Icons.copy_rounded, size: 18),
+                            onPressed: () async {
+                              await Clipboard.setData(
+                                ClipboardData(text: state.lanPairing ?? ''),
+                              );
+                              if (!context.mounted) return;
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                const SnackBar(
+                                  content: Text(
+                                    'Пейринг LAN скопирован в буфер обмена',
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ],
                       ),
                     ],
                     if (state.discoveredPeers.isNotEmpty) ...[
@@ -670,6 +819,33 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                         labelText: 'Адрес хоста для клиента',
                         prefixIcon: Icon(Icons.link_rounded, size: 18),
                       ),
+                    ),
+                    const SizedBox(height: OmniSpace.sm),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            key: const ValueKey('sync-lan-peer-pairing'),
+                            controller: _peerPairing,
+                            decoration: const InputDecoration(
+                              isDense: true,
+                              labelText: 'Пейринг хоста (JSON из QR)',
+                              prefixIcon: Icon(Icons.key_rounded, size: 18),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: OmniSpace.xs),
+                        OutlinedButton(
+                          key: const ValueKey('sync-lan-pairing-apply'),
+                          onPressed: state.busy
+                              ? null
+                              : () => controller.setPeer(
+                                  _lanAddr.text,
+                                  pairingJson: _peerPairing.text,
+                                ),
+                          child: const Text('Применить'),
+                        ),
+                      ],
                     ),
                     const SizedBox(height: OmniSpace.sm),
                     Wrap(

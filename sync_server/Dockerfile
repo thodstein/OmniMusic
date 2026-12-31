@@ -24,7 +24,8 @@ COPY --from=builder --chown=10001:10001 \
     /usr/local/bin/omnimusic-sync-server
 
 ENV OMNIMUSIC_SYNC_DB=/data/store/omnimusic-sync.sqlite3 \
-    OMNIMUSIC_SYNC_BIND=0.0.0.0:8787
+    OMNIMUSIC_SYNC_BIND=0.0.0.0:8787 \
+    OMNIMUSIC_SYNC_DATA=/data
 
 USER 10001:10001
 WORKDIR /data

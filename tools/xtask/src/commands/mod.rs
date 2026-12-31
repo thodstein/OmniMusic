@@ -1,4 +1,5 @@
 pub mod apk_size_check;
+pub mod bench;
 pub mod build_release;
 pub mod check_all;
 pub mod codegen;

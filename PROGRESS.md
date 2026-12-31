@@ -74,6 +74,48 @@ Metrolist, Namida, SimpMusic, OuterTune, MusicPod):
   (tag `v0.3.0`). Внешние ограничения: устройство/DHU/AVRCP, `ffmpeg`/`fpcalc`/AcoustID key,
   бенчмарки 10k, пользовательские ключи Last.fm, упрощённый native OPML/плейлисты.
 
+## 0.7.0 — экосистема: зеркала YTM, без ffmpeg/fpcalc, TLS/LAN, кроссфейд и кэш (2026-12-31)
+
+Повод: «Выполни ТЗ и план полностью» (P0/P1-хвосты и P2-направление 0.7.0 из `docs/PLAN_0_5.md`).
+
+- **YouTube Music:** `YtmSettings` из `config/endpoints_override.json` (клиенты InnerTube, таймауты,
+  `budget_ms`), резервные зеркала Piped/Invidious с cooldown по зеркалу и общим egress-бюджетом,
+  диагностика (`YtmDiagnostics`: попытки/успехи/ошибки по клиентам и зеркалам) в «Диагностике»
+  с кнопкой сброса; фикстуры `ytm_piped_streams.json`/`ytm_invidious_video.json`, mock-серверы в тестах.
+- **Трекеры:** `trackers` — Last.fm `auth.getToken`/`auth.getSession` + коды ошибок 4/9/14/29/33,
+  `validate_token_info`, AcoustID с user key и ошибкой 21; Flutter-мастер `TrackerWizard`
+  (3 вкладки: Last.fm web-auth + парольный fallback, ListenBrainz, AcoustID) из настроек;
+  распознавание радио передаёт `acoustid.user_key`; тесты `tracker_auth_test.dart` (8).
+- **Без ffmpeg:** новые крейты `transcode` (symphonia 0.6, rubato 5.2, `opus-pure` 0.2.7: Ogg/Opus
+  RFC 7845, R128 LUFS/true-peak/BPM) и `fingerprint` (`chromaprint-next`, golden-вектор);
+  `downloader::compress_flac_to_opus` и `decode_audio_mono` работают без ffmpeg (ffmpeg опционален),
+  `radio_engine` считает Chromaprint в процессе (`fingerprint_file_json`/`fingerprint_pcm_i16`),
+  `core_api::radio_fpcalc_json` больше не запускает `fpcalc`.
+- **TLS/LAN:** `sync_server` — `axum-server`+rustls, `--tls-cert/--tls-key/--self-signed`,
+  `OMNIMUSIC_SYNC_TLS=off|pem|self-signed|acme` (ACME явно не вкомпилирован → явная ошибка),
+  HSTS при TLS, SPKI fingerprint; `sync_engine::tls_pin` (Pinned/SelfSigned rustls verifier:
+  pin + hostname + срок, без `danger_accept_invalid_certs`), `verify_tls` до отправки пароля,
+  `sync_*_tls`/`sync_probe_tls` в `core_api`/FRB; `sync_engine::lan` — HMAC-SHA256 подпись
+  (`cmd\nbody\nnonce\nts`), nonce-кэш (TTL 120 c, cap 4096), окно ±60 c, TLS-pin, реальный `jamMode`,
+  LWW с tie-break, лимиты строки/таймауты; Flutter `CoreBridge` + `SyncController` (TLS mode/pin,
+  «Проверить TLS», LAN pairing, QR `omnimusic://pair?...&pairing=...`), тест `sync_security_test.dart`.
+- **Плеер/библиотека:** реальный кроссфейд 0–12 с (`CrossfadeEnvelope`), micro-fade 5–30 мс на
+  pause/resume/seek/старт, Smart Pre-cache (следующие 3 трека через VPN-маршрут), Incognito
+  (без истории/taste/скробблов/радио-лога), Smart Autoplay (≤20 треков, стоп после 3 пустых),
+  TTL-кэш `track_search_cache` (чтение в поиске и офлайн-fallback, prune), UI-переключатели в
+  «Волне» и плеере; тест `player_features_test.dart` (9); `dsp_page` слайдеры приведены к 0–12 с / 5–30 мс.
+- **Бенчмарки:** standalone `benches/` (10 метрик, бюджеты), `cargo xtask bench --out`,
+  `app/integration_test/benchmark_test.dart`, `docs/PERFORMANCE.md`, CI job `bench` с артефактом.
+- **Гигиена:** `audit:empty-catch` в `check-all` (пустые `catch` в `app/lib` запрещены — 6 мест
+  заменены на комментарий + `debugPrint`); убран мёртвый `binary_in_path`.
+- **Версии:** Flutter `0.7.0+11`, native 11/0.7.0, Rust workspace `0.7.0`, `kBackupAppVersion=0.7.0`.
+- **Честные ограничения 0.7.0:** ACME не вкомпилирован (нужен внешний прокси/Caddy); mDNS-анонс
+  `_omnimusic._tcp.local` и отзыв устройств из §4.6 не добавлены (UDP discovery сохранён);
+  `Pinned`-клиент sync использует собственный reqwest-клиент (не через in-app SOCKS); P2-хвосты
+  плана (WASM/QuickJS-плагины, MPD/TV/Car App/DeviceConnect, Clash API, Discord RPC, полный
+  native-паритет DSP/TLS/QR, i18n ru/en, Windows tray/3-колонка) остаются следующими шагами;
+  устройство/DHU/AVRCP и живой YouTube из РФ не проверялись (нет устройства/сети).
+
 ## 0.6.1 — автообновления: загрузка → SHA-256 → установка (2026-12-31)
 
 Повод: «Обновления не устанавливаются автоматически».

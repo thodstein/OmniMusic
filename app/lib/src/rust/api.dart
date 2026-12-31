@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `base_for`, `binary_in_path`, `build_cascade_scoped`, `crash_log_dir`, `current_config`, `endpoint_base`, `endpoints_lock`, `endpoints`, `ensure_vpn_engine`, `extra_str`, `lan_server_slot`, `lastfm_base_url`, `lastfm_client`, `listenbrainz_base_url`, `network_client`, `recording_engines`, `router`, `sanitize_diagnostics_text`, `timed_probe`, `vpn_settings`, `vpn_slot`, `ytm_base_url`
+// These functions are ignored because they are not marked as `pub`: `base_for`, `build_cascade_scoped`, `crash_log_dir`, `current_config`, `endpoint_base`, `endpoints_lock`, `endpoints`, `ensure_vpn_engine`, `extra_str`, `lan_client_for`, `lan_server_slot`, `lastfm_base_url`, `lastfm_client`, `listenbrainz_base_url`, `looks_like_playable_prefix`, `network_client`, `recording_engines`, `router`, `sanitize_diagnostics_text`, `sync_tls_config`, `timed_probe`, `vpn_settings`, `vpn_slot`, `ytm_base_url`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AutoEqPreset`, `DownloadStatus`, `EqPreset`, `HttpStreamValidator`, `IcyStreamMetadata`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `validate`
 
@@ -179,6 +179,86 @@ Future<String> listenbrainzValidateToken({
   int? socksPort,
 }) => RustLib.instance.api.crateApiListenbrainzValidateToken(
   token: token,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Last.fm web-auth step 1: requests a short-lived request token.
+Future<String> lastfmAuthToken({
+  required String apiKey,
+  required String apiSecret,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiLastfmAuthToken(
+  apiKey: apiKey,
+  apiSecret: apiSecret,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Last.fm web-auth step 2: URL the user opens in a browser to authorize the token.
+String lastfmAuthUrl({required String apiKey, required String token}) =>
+    RustLib.instance.api.crateApiLastfmAuthUrl(apiKey: apiKey, token: token);
+
+/// Last.fm web-auth step 3: exchanges the authorized token for a session key.
+/// Returns JSON `{"key":"...","name":"..."}`.
+Future<String> lastfmAuthSession({
+  required String apiKey,
+  required String apiSecret,
+  required String token,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiLastfmAuthSession(
+  apiKey: apiKey,
+  apiSecret: apiSecret,
+  token: token,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Last.fm password fallback (`auth.getMobileSession`).
+Future<String> lastfmMobileSession({
+  required String apiKey,
+  required String apiSecret,
+  required String username,
+  required String password,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiLastfmMobileSession(
+  apiKey: apiKey,
+  apiSecret: apiSecret,
+  username: username,
+  password: password,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Validates a ListenBrainz user token and returns JSON
+/// `{"valid":true,"user_name":"...","message":null}`.
+Future<String> listenbrainzValidateTokenInfo({
+  required String token,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiListenbrainzValidateTokenInfo(
+  token: token,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// AcoustID lookup with an explicit personal user key (`user=<key>`); error 21 is mapped
+/// to a clear message by the tracker client.
+Future<String> acoustidLookupJsonWithUserKey({
+  required String fingerprint,
+  required int durationS,
+  required String clientKey,
+  required String userKey,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiAcoustidLookupJsonWithUserKey(
+  fingerprint: fingerprint,
+  durationS: durationS,
+  clientKey: clientKey,
+  userKey: userKey,
   mode: mode,
   socksPort: socksPort,
 );
@@ -923,6 +1003,105 @@ Future<void> syncLogout({
   socksPort: socksPort,
 );
 
+/// Registers a sync account over HTTPS with optional SPKI pinning.
+Future<void> syncRegisterTls({
+  required String serverUrl,
+  required String username,
+  required String password,
+  String? tlsMode,
+  String? tlsPinSha256,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiSyncRegisterTls(
+  serverUrl: serverUrl,
+  username: username,
+  password: password,
+  tlsMode: tlsMode,
+  tlsPinSha256: tlsPinSha256,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Logs in over HTTPS verifying the TLS pin before sending credentials.
+Future<SyncSession> syncLoginTls({
+  required String serverUrl,
+  required String username,
+  required String password,
+  String? tlsMode,
+  String? tlsPinSha256,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiSyncLoginTls(
+  serverUrl: serverUrl,
+  username: username,
+  password: password,
+  tlsMode: tlsMode,
+  tlsPinSha256: tlsPinSha256,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+Future<void> syncPushTls({
+  required SyncSession session,
+  required EncryptedSnapshot snapshot,
+  String? tlsMode,
+  String? tlsPinSha256,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiSyncPushTls(
+  session: session,
+  snapshot: snapshot,
+  tlsMode: tlsMode,
+  tlsPinSha256: tlsPinSha256,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+Future<EncryptedSnapshot?> syncPullTls({
+  required SyncSession session,
+  String? tlsMode,
+  String? tlsPinSha256,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiSyncPullTls(
+  session: session,
+  tlsMode: tlsMode,
+  tlsPinSha256: tlsPinSha256,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+Future<void> syncLogoutTls({
+  required SyncSession session,
+  String? tlsMode,
+  String? tlsPinSha256,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiSyncLogoutTls(
+  session: session,
+  tlsMode: tlsMode,
+  tlsPinSha256: tlsPinSha256,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Performs a TLS handshake against the sync server with the configured mode/pin and returns
+/// the peer certificate JSON (`spki_sha256_hex`, subject, issuer, validity) or `"none"` for
+/// plain HTTP or system mode.
+Future<String> syncProbeTls({
+  required String serverUrl,
+  String? tlsMode,
+  String? tlsPinSha256,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiSyncProbeTls(
+  serverUrl: serverUrl,
+  tlsMode: tlsMode,
+  tlsPinSha256: tlsPinSha256,
+  mode: mode,
+  socksPort: socksPort,
+);
+
 Future<void> syncWebdavPut({
   required String url,
   required String username,
@@ -1024,6 +1203,66 @@ Future<LanPlaybackState> lanClientSetState({
 
 Future<ClockSync> lanClientPing({required String addr}) =>
     RustLib.instance.api.crateApiLanClientPing(addr: addr);
+
+/// Generates a LAN pairing payload JSON `{peerId, lanToken, certFingerprint?}`.
+String lanPairingGenerate() =>
+    RustLib.instance.api.crateApiLanPairingGenerate();
+
+/// Parses and normalizes a pairing payload JSON.
+String lanPairingParse({required String pairingJson}) =>
+    RustLib.instance.api.crateApiLanPairingParse(pairingJson: pairingJson);
+
+/// Starts the internet-facing LAN/Handoff server with HMAC pairing auth and optional TLS.
+/// Returns JSON `{addr, pairing}` (pairing includes the certificate fingerprint when TLS is on).
+Future<String> lanServerStartAuthenticated({
+  required int port,
+  required LanPlaybackState initial,
+  String? pairingJson,
+  required bool bindLan,
+  required bool useTls,
+}) => RustLib.instance.api.crateApiLanServerStartAuthenticated(
+  port: port,
+  initial: initial,
+  pairingJson: pairingJson,
+  bindLan: bindLan,
+  useTls: useTls,
+);
+
+String? lanServerPairing() => RustLib.instance.api.crateApiLanServerPairing();
+
+Future<LanPlaybackState> lanClientGetStateAuth({
+  required String addr,
+  required String pairingJson,
+}) => RustLib.instance.api.crateApiLanClientGetStateAuth(
+  addr: addr,
+  pairingJson: pairingJson,
+);
+
+Future<LanPlaybackState> lanClientSetStateAuth({
+  required String addr,
+  required LanPlaybackState state,
+  required String pairingJson,
+}) => RustLib.instance.api.crateApiLanClientSetStateAuth(
+  addr: addr,
+  state: state,
+  pairingJson: pairingJson,
+);
+
+Future<ClockSync> lanClientPingAuth({
+  required String addr,
+  required String pairingJson,
+}) => RustLib.instance.api.crateApiLanClientPingAuth(
+  addr: addr,
+  pairingJson: pairingJson,
+);
+
+/// Serialized YTM diagnostics (client health, mirrors, cooldown counters) for Diagnostics UI.
+String ytmDiagnosticsJson() =>
+    RustLib.instance.api.crateApiYtmDiagnosticsJson();
+
+/// Resets YTM client/mirror counters and cooldowns.
+void resetYtmDiagnostics() =>
+    RustLib.instance.api.crateApiResetYtmDiagnostics();
 
 Future<UpdateCheck> updaterCheck({
   required String repo,
@@ -1147,12 +1386,14 @@ Future<List<String>> lanDiscoverHosts({
   port: port,
 );
 
-/// Runs external `fpcalc` (Chromaprint, from the `chromaprint`/`libchromaprint-tools`
-/// package) and returns `{"fingerprint":"...","duration":N}`.
+/// Computes the built-in Chromaprint fingerprint (no `fpcalc` binary) and returns
+/// `{"fingerprint":"...","duration":N}`. Kept under the historical command name for API
+/// compatibility.
 Future<String> radioFpcalcJson({required String path}) =>
     RustLib.instance.api.crateApiRadioFpcalcJson(path: path);
 
-/// Looks up a Chromaprint fingerprint on AcoustID. Requires a real AcoustID application API key.
+/// Looks up a Chromaprint fingerprint on AcoustID. Requires a real AcoustID application API key;
+/// an optional personal user key is sent as `user=<key>` (error 21 mapped to a clear message).
 Future<String> acoustidLookupJson({
   required String fingerprint,
   required int durationS,

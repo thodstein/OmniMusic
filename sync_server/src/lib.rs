@@ -7,6 +7,8 @@
 //!
 //! It never receives or stores user passwords or plaintext snapshot data.
 
+pub mod tls;
+
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::path::Path;
@@ -19,7 +21,7 @@ use axum::extract::{
 };
 use axum::http::header::{
     AUTHORIZATION, CACHE_CONTROL, CONTENT_SECURITY_POLICY, REFERRER_POLICY, RETRY_AFTER,
-    X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+    STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
 };
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
@@ -280,6 +282,16 @@ pub fn build_app(conn: Connection) -> Router {
 
 /// Build the Axum router backed by an initialized SQLite connection and custom rate limits.
 pub fn build_app_with_config(conn: Connection, limits: RateLimitConfig) -> Router {
+    build_app_with_config_and_tls(conn, limits, false)
+}
+
+/// Build the Axum router with custom rate limits and an explicit TLS flag.
+/// When `tls_enabled` is true, responses also carry `Strict-Transport-Security`.
+pub fn build_app_with_config_and_tls(
+    conn: Connection,
+    limits: RateLimitConfig,
+    tls_enabled: bool,
+) -> Router {
     let state = AppState {
         db: Arc::new(Mutex::new(conn)),
         limiter: Arc::new(RateLimiter::new()),
@@ -304,7 +316,10 @@ pub fn build_app_with_config(conn: Connection, limits: RateLimitConfig) -> Route
             rate_limit_middleware,
         ))
         .layer(middleware::from_fn(timeout_middleware))
-        .layer(middleware::from_fn(security_headers_middleware))
+        .layer(middleware::from_fn_with_state(
+            tls_enabled,
+            security_headers_middleware,
+        ))
         .with_state(state)
 }
 
@@ -459,7 +474,11 @@ async fn timeout_middleware(request: Request, next: Next) -> Response {
     }
 }
 
-async fn security_headers_middleware(request: Request, next: Next) -> Response {
+async fn security_headers_middleware(
+    State(tls_enabled): State<bool>,
+    request: Request,
+    next: Next,
+) -> Response {
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
@@ -470,6 +489,12 @@ async fn security_headers_middleware(request: Request, next: Next) -> Response {
         CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'"),
     );
+    if tls_enabled {
+        headers.insert(
+            STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+        );
+    }
     response
 }
 

@@ -68,6 +68,26 @@ class DbPosition {
   final int durationMs;
 }
 
+/// Default lifetime of a `track_search_cache` entry before it must be refreshed/invalidated.
+const int kTrackSearchCacheTtlMs = 7 * 24 * 60 * 60 * 1000;
+
+class DbTrackSearchCacheEntry {
+  const DbTrackSearchCacheEntry({
+    required this.trackKey,
+    required this.title,
+    required this.artist,
+    required this.updatedAtMs,
+  });
+
+  final String trackKey;
+  final String title;
+  final String artist;
+  final int updatedAtMs;
+}
+
+String _escapeLike(String value) =>
+    value.replaceAll(r'\', r'\\').replaceAll('%', r'\%').replaceAll('_', r'\_');
+
 class DbAlarm {
   const DbAlarm({
     required this.id,
@@ -1306,12 +1326,114 @@ extension AppDatabaseRepo on AppDatabase {
     required String trackKey,
     required String title,
     required String artist,
+    int? updatedAtMs,
   }) => customStatement(
     'INSERT INTO track_search_cache(track_key, title, artist, updated_at_ms) VALUES (?,?,?,?) '
     'ON CONFLICT(track_key) DO UPDATE SET title=excluded.title, artist=excluded.artist, '
     'updated_at_ms=excluded.updated_at_ms',
-    [trackKey, title, artist, _now()],
+    [trackKey, title, artist, updatedAtMs ?? _now()],
   );
+
+  /// Reads cached search titles within [ttlMs] (default 7 days), newest first.
+  Future<List<DbTrackSearchCacheEntry>> trackSearchCache({
+    String query = '',
+    int limit = 20,
+    int ttlMs = kTrackSearchCacheTtlMs,
+  }) async {
+    final safeLimit = limit.clamp(1, 200);
+    final cutoff = _now() - (ttlMs < 0 ? 0 : ttlMs);
+    final trimmed = query.trim();
+    final rows = trimmed.isEmpty
+        ? await selectRows(
+            'SELECT track_key, title, artist, updated_at_ms '
+            'FROM track_search_cache WHERE updated_at_ms >= ? '
+            'ORDER BY updated_at_ms DESC LIMIT ?',
+            [Variable<int>(cutoff), Variable<int>(safeLimit)],
+          )
+        : await selectRows(
+            "SELECT track_key, title, artist, updated_at_ms "
+            "FROM track_search_cache WHERE updated_at_ms >= ? "
+            "AND (title LIKE ? ESCAPE '\\' OR artist LIKE ? ESCAPE '\\') "
+            'ORDER BY updated_at_ms DESC LIMIT ?',
+            [
+              Variable<int>(cutoff),
+              Variable<String>('%${_escapeLike(trimmed)}%'),
+              Variable<String>('%${_escapeLike(trimmed)}%'),
+              Variable<int>(safeLimit),
+            ],
+          );
+    return rows
+        .map(
+          (r) => DbTrackSearchCacheEntry(
+            trackKey: r.read<String>('track_key'),
+            title: r.read<String>('title'),
+            artist: r.read<String>('artist'),
+            updatedAtMs: r.read<int>('updated_at_ms'),
+          ),
+        )
+        .toList();
+  }
+
+  /// Resolves cached search titles to full local/canonical tracks that still exist in `tracks`.
+  /// Entries older than [ttlMs] are ignored, giving catalog search an offline fallback.
+  Future<List<rust.CanonicalTrack>> searchCachedTracks({
+    required String query,
+    int limit = 20,
+    int ttlMs = kTrackSearchCacheTtlMs,
+  }) async {
+    final safeLimit = limit.clamp(1, 200);
+    final cutoff = _now() - (ttlMs < 0 ? 0 : ttlMs);
+    final like = '%${_escapeLike(query.trim())}%';
+    final rows = await selectRows(
+      "SELECT t.* FROM track_search_cache c "
+      "JOIN tracks t ON lower(t.title) = lower(c.title) "
+      "AND (c.artist = '' OR instr(lower(t.artists_text), lower(c.artist)) > 0) "
+      "WHERE c.updated_at_ms >= ? "
+      "AND (c.title LIKE ? ESCAPE '\\' OR c.artist LIKE ? ESCAPE '\\') "
+      'ORDER BY c.updated_at_ms DESC, t.updated_at_ms DESC LIMIT ?',
+      [
+        Variable<int>(cutoff),
+        Variable<String>(like),
+        Variable<String>(like),
+        Variable<int>(safeLimit),
+      ],
+    );
+    final tracks = <rust.CanonicalTrack>[];
+    final seen = <String>{};
+    for (final row in rows) {
+      final track = await trackFromRow(row);
+      if (seen.add(track.id)) tracks.add(track);
+    }
+    return tracks;
+  }
+
+  /// Deletes search-cache entries older than [ttlMs]; returns how many rows were removed.
+  Future<int> pruneTrackSearchCache({
+    int ttlMs = kTrackSearchCacheTtlMs,
+  }) async {
+    final cutoff = _now() - (ttlMs < 0 ? 0 : ttlMs);
+    final rows = await selectRows(
+      'SELECT COUNT(*) AS c FROM track_search_cache WHERE updated_at_ms < ?',
+      [Variable<int>(cutoff)],
+    );
+    final expired = rows.first.read<int>('c');
+    if (expired == 0) return 0;
+    await customStatement(
+      'DELETE FROM track_search_cache WHERE updated_at_ms < ?',
+      [cutoff],
+    );
+    return expired;
+  }
+
+  /// Removes a single cache entry (e.g. after metadata correction or deletion).
+  Future<void> deleteTrackSearchCacheEntry(String trackKey) => customStatement(
+    'DELETE FROM track_search_cache WHERE track_key = ?',
+    [trackKey],
+  );
+
+  /// Clears the whole search cache.
+  Future<void> clearTrackSearchCache() =>
+      customStatement('DELETE FROM track_search_cache');
 
   // ---- offline queue -----------------------------------------------------------------------
   Future<List<Map<String, Object?>>> pendingOfflineActions({

@@ -10,10 +10,12 @@ use md5::{Digest, Md5};
 use network::NetworkClient;
 use regex::Regex;
 use serde_json::{json, Value};
-use url::form_urlencoded;
+use url::{form_urlencoded, Url};
 
 pub const LASTFM_DEFAULT_BASE_URL: &str = "https://ws.audioscrobbler.com/2.0/";
+pub const LASTFM_AUTH_URL_BASE: &str = "https://www.last.fm/api/auth/";
 pub const LISTENBRAINZ_DEFAULT_BASE_URL: &str = "https://api.listenbrainz.org";
+pub const ACOUSTID_DEFAULT_BASE_URL: &str = "https://api.acoustid.org/v2/lookup";
 const USER_AGENT: &str = "OmniMusic/0.2 (Android/Windows; +https://github.com/thodstein/OmniMusic)";
 const TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -67,6 +69,61 @@ impl ScrobbleTrack {
             ));
         }
         Ok(())
+    }
+}
+
+/// Builds the Last.fm web authorization URL the user must open in a browser.
+pub fn lastfm_auth_url(api_key: &str, token: &str) -> String {
+    let mut url = Url::parse(LASTFM_AUTH_URL_BASE).expect("valid Last.fm auth URL");
+    url.query_pairs_mut()
+        .append_pair("api_key", api_key.trim())
+        .append_pair("token", token.trim());
+    url.to_string()
+}
+
+/// Converts a Last.fm numeric error code into a clear, actionable message.
+pub fn lastfm_error_message(code: i64, raw_message: &str) -> String {
+    let hint = match code {
+        4 => {
+            "Last.fm authentication failed (code 4): check the API key/secret and user credentials"
+        }
+        6 => "Last.fm invalid parameters or resource not found (code 6)",
+        9 => "Last.fm session key is invalid or expired (code 9): sign in again",
+        10 | 26 => "Last.fm API key is invalid or suspended (code 10/26)",
+        11 | 16 => "Last.fm service is temporarily unavailable (code 16): try again later",
+        12 => "Last.fm method signature is invalid (code 12): check the API secret",
+        13 => "Last.fm temporary error (code 13): try again later",
+        14 => "Last.fm token has not been authorized yet (code 14): confirm access in the browser",
+        15 => "Last.fm token has expired (code 15): request a new token",
+        17 => "Last.fm login is required (code 17)",
+        29 | 33 => "Last.fm rate limit exceeded (code 29/33): try again later",
+        _ => "Last.fm API error",
+    };
+    let raw = raw_message.trim();
+    if raw.is_empty() {
+        format!("{hint} (error {code})")
+    } else {
+        format!("{hint} (error {code}): {raw}")
+    }
+}
+
+/// Converts an AcoustID numeric error code into a clear, actionable message.
+pub fn acoustid_error_message(code: i64, raw_message: &str) -> String {
+    let hint = match code {
+        21 => "AcoustID requires a personal user key (error 21, user_key_required): add it at https://acoustid.org/api-keys",
+        4..=7 => "AcoustID application key is invalid or disabled (error 4-7)",
+        8 => "AcoustID invalid metadata parameter (error 8)",
+        9 => "AcoustID invalid response (error 9)",
+        10 => "AcoustID invalid source (error 10)",
+        11 => "AcoustID internal error (error 11): try again later",
+        400 => "AcoustID rate limit exceeded (error 400): try again shortly",
+        _ => "AcoustID API error",
+    };
+    let raw = raw_message.trim();
+    if raw.is_empty() {
+        format!("{hint} (error {code})")
+    } else {
+        format!("{hint} (error {code}): {raw}")
     }
 }
 
@@ -217,6 +274,36 @@ pub fn clean_scrobble_metadata(
     })
 }
 
+/// A Last.fm session returned by `auth.getSession`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LastFmSession {
+    pub key: String,
+    pub name: String,
+}
+
+/// Parses a Last.fm JSON response, mapping numeric API errors to explicit messages.
+fn parse_lastfm_json(status: reqwest::StatusCode, text: &str) -> Result<Value, TrackerError> {
+    if !status.is_success() {
+        return Err(TrackerError::Http {
+            status: status.as_u16(),
+            body: truncate(text),
+        });
+    }
+    let value: Value = serde_json::from_str(text)
+        .map_err(|err| TrackerError::Parse(format!("Last.fm JSON: {err}")))?;
+    if let Some(code) = value.get("error").and_then(Value::as_i64) {
+        let raw = value
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown Last.fm error");
+        return Err(TrackerError::Api {
+            code,
+            message: lastfm_error_message(code, raw),
+        });
+    }
+    Ok(value)
+}
+
 #[derive(Clone)]
 pub struct LastFmClient {
     network: NetworkClient,
@@ -293,23 +380,89 @@ impl LastFmClient {
             .text()
             .await
             .map_err(|err| TrackerError::Network(err.to_string()))?;
-        if !status.is_success() {
-            return Err(TrackerError::Http {
-                status: status.as_u16(),
-                body: truncate(&text),
-            });
+        parse_lastfm_json(status, &text)
+    }
+
+    /// Requests a temporary authorization token via `auth.getToken` (signed GET).
+    pub async fn auth_token(&self) -> Result<String, TrackerError> {
+        self.ensure_configured()?;
+        let params = vec![
+            ("method".to_string(), "auth.getToken".to_string()),
+            ("api_key".to_string(), self.api_key.clone()),
+        ];
+        let signature = lastfm_signature(&params, &self.api_secret);
+        let mut url = Url::parse(&self.endpoint())
+            .map_err(|err| TrackerError::Config(format!("invalid Last.fm base URL: {err}")))?;
+        {
+            let mut query = url.query_pairs_mut();
+            query.append_pair("method", "auth.getToken");
+            query.append_pair("api_key", &self.api_key);
+            query.append_pair("api_sig", &signature);
+            query.append_pair("format", "json");
         }
-        let value: Value = serde_json::from_str(&text)
-            .map_err(|err| TrackerError::Parse(format!("Last.fm JSON: {err}")))?;
-        if let Some(code) = value.get("error").and_then(Value::as_i64) {
-            let message = value
-                .get("message")
-                .and_then(Value::as_str)
-                .unwrap_or("unknown Last.fm error")
-                .to_string();
-            return Err(TrackerError::Api { code, message });
+        let (client, _) = self
+            .network
+            .client_for_url(url.as_str())
+            .map_err(|err| TrackerError::Network(err.to_string()))?;
+        let response = client
+            .get(url)
+            .header(reqwest::header::USER_AGENT, USER_AGENT)
+            .timeout(TIMEOUT)
+            .send()
+            .await
+            .map_err(|err| TrackerError::Network(err.to_string()))?;
+        let status = response.status();
+        let text = response
+            .text()
+            .await
+            .map_err(|err| TrackerError::Network(err.to_string()))?;
+        let value = parse_lastfm_json(status, &text)?;
+        value
+            .get("token")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|token| !token.is_empty())
+            .map(ToOwned::to_owned)
+            .ok_or_else(|| TrackerError::Parse("Last.fm auth token is missing".into()))
+    }
+
+    /// Exchanges a browser-approved token for a reusable session via `auth.getSession`.
+    pub async fn auth_session(&self, token: &str) -> Result<LastFmSession, TrackerError> {
+        let token = token.trim();
+        if token.is_empty() {
+            return Err(TrackerError::Config(
+                "Last.fm auth token is required".into(),
+            ));
         }
-        Ok(value)
+        let params = vec![
+            ("method".into(), "auth.getSession".into()),
+            ("token".into(), token.to_string()),
+        ];
+        let value = self.call(params).await?;
+        let session = value
+            .get("session")
+            .ok_or_else(|| TrackerError::Parse("Last.fm session section is missing".into()))?;
+        let key = session
+            .get("key")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|key| !key.is_empty())
+            .ok_or_else(|| TrackerError::Parse("Last.fm session key is missing".into()))?;
+        let name = session
+            .get("name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("")
+            .to_string();
+        Ok(LastFmSession {
+            key: key.to_string(),
+            name,
+        })
+    }
+
+    /// The authorization URL for a token returned by [`Self::auth_token`].
+    pub fn auth_url(&self, token: &str) -> String {
+        lastfm_auth_url(&self.api_key, token)
     }
 
     /// Exchanges a username/password pair for a reusable Last.fm session key.
@@ -335,6 +488,16 @@ impl LastFmClient {
             .filter(|key| !key.is_empty())
             .map(ToOwned::to_owned)
             .ok_or_else(|| TrackerError::Parse("Last.fm session key is missing".into()))
+    }
+
+    /// Explicit mobile-session entry point (`auth.getMobileSession`), kept as an alias for the
+    /// password fallback of the onboarding wizard.
+    pub async fn lastfm_mobile_session(
+        &self,
+        username: &str,
+        password: &str,
+    ) -> Result<String, TrackerError> {
+        self.auth_mobile_session(username, password).await
     }
 
     fn ensure_session(session_key: &str) -> Result<(), TrackerError> {
@@ -422,6 +585,17 @@ impl LastFmClient {
             ("autocorrect".into(), "1".into()),
         ];
         let value = self.call(params).await?;
+        // Last.fm omits `similartracks.track` for unknown tracks or when the call is restricted
+        // (API key/limit). Surface that explicitly instead of silently returning an empty list.
+        if value
+            .pointer("/similartracks/track")
+            .and_then(Value::as_array)
+            .is_none()
+        {
+            return Err(TrackerError::Parse(
+                "Last.fm returned no `similartracks.track` array (track unknown or API limit/restriction)".into(),
+            ));
+        }
         Ok(parse_similar_tracks(&value))
     }
 }
@@ -508,6 +682,14 @@ pub fn parse_similar_tracks(value: &Value) -> Vec<CanonicalTrack> {
     out
 }
 
+/// Typed result of `GET /1/validate-token`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ListenBrainzTokenInfo {
+    pub valid: bool,
+    pub user_name: Option<String>,
+    pub message: Option<String>,
+}
+
 #[derive(Clone)]
 pub struct ListenBrainzClient {
     network: NetworkClient,
@@ -542,8 +724,11 @@ impl ListenBrainzClient {
         format!("Token {}", self.token.trim())
     }
 
-    /// Validates the user token and returns the ListenBrainz username.
-    pub async fn validate_token(&self) -> Result<String, TrackerError> {
+    /// Validates the user token once (`GET /1/validate-token`) and returns a typed result.
+    ///
+    /// ListenBrainz limits this endpoint to roughly one request per second; callers must not
+    /// poll it in a tight loop.
+    pub async fn validate_token_info(&self) -> Result<ListenBrainzTokenInfo, TrackerError> {
         self.ensure_token()?;
         let url = format!("{}/1/validate-token", self.base_url);
         let (client, _) = self
@@ -563,6 +748,20 @@ impl ListenBrainzClient {
             .text()
             .await
             .map_err(|err| TrackerError::Network(err.to_string()))?;
+        if status.as_u16() == 401 || status.as_u16() == 403 {
+            return Err(TrackerError::Api {
+                code: 401,
+                message: "ListenBrainz token is invalid or revoked — create a new user token in ListenBrainz settings".into(),
+            });
+        }
+        if status.as_u16() == 429 {
+            return Err(TrackerError::Api {
+                code: 429,
+                message:
+                    "ListenBrainz rate limit exceeded (about 1 request/sec) — try again in a second"
+                        .into(),
+            });
+        }
         if !status.is_success() {
             return Err(TrackerError::Http {
                 status: status.as_u16(),
@@ -571,17 +770,42 @@ impl ListenBrainzClient {
         }
         let value: Value = serde_json::from_str(&text)
             .map_err(|err| TrackerError::Parse(format!("ListenBrainz JSON: {err}")))?;
-        if value.get("valid").and_then(Value::as_bool) != Some(true) {
-            return Err(TrackerError::Api {
-                code: 401,
-                message: "ListenBrainz token is invalid".into(),
-            });
-        }
-        value
+        let valid = value.get("valid").and_then(Value::as_bool).unwrap_or(false);
+        let user_name = value
             .get("user_name")
             .and_then(Value::as_str)
+            .map(str::trim)
             .filter(|name| !name.is_empty())
-            .map(ToOwned::to_owned)
+            .map(ToOwned::to_owned);
+        let message = value
+            .get("message")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|message| !message.is_empty())
+            .map(ToOwned::to_owned);
+        if !valid {
+            let code = value.get("code").and_then(Value::as_i64).unwrap_or(401);
+            let detail = message
+                .as_deref()
+                .map(|text| format!("ListenBrainz token is invalid: {text}"))
+                .unwrap_or_else(|| "ListenBrainz token is invalid".into());
+            return Err(TrackerError::Api {
+                code,
+                message: detail,
+            });
+        }
+        Ok(ListenBrainzTokenInfo {
+            valid,
+            user_name,
+            message,
+        })
+    }
+
+    /// Validates the user token and returns the ListenBrainz username.
+    pub async fn validate_token(&self) -> Result<String, TrackerError> {
+        let info = self.validate_token_info().await?;
+        info.user_name
+            .filter(|name| !name.is_empty())
             .ok_or_else(|| TrackerError::Parse("ListenBrainz user_name is missing".into()))
     }
 
@@ -701,6 +925,131 @@ impl ListenBrainzClient {
     }
 }
 
+/// Client for AcoustID Chromaprint lookups (`api.acoustid.org/v2/lookup`).
+#[derive(Clone)]
+pub struct AcoustIdClient {
+    network: NetworkClient,
+    client_key: String,
+    base_url: String,
+}
+
+impl AcoustIdClient {
+    /// Creates a client; an empty `client_key` falls back to the embedded public application key.
+    pub fn new(network: NetworkClient, client_key: impl Into<String>) -> Self {
+        let key = client_key.into();
+        Self {
+            network,
+            client_key: core_models::public_keys::resolve_acoustid(&key),
+            base_url: ACOUSTID_DEFAULT_BASE_URL.to_string(),
+        }
+    }
+
+    pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
+        self.base_url = base_url.into();
+        self
+    }
+
+    fn ensure_fingerprint(fingerprint: &str, duration_s: u32) -> Result<(), TrackerError> {
+        if fingerprint.trim().is_empty() || duration_s == 0 {
+            return Err(TrackerError::Config(
+                "AcoustID fingerprint and a positive duration are required".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Looks up a fingerprint. Sends `user=<user_key>` when a personal key is provided.
+    ///
+    /// Backward compatible with the old app-key-only flow when `user_key` is `None` or empty,
+    /// while AcoustID error 21 (`user_key_required`) is mapped to an explicit message.
+    pub async fn acoustid_lookup(
+        &self,
+        fingerprint: &str,
+        duration_s: u32,
+        user_key: Option<&str>,
+    ) -> Result<Value, TrackerError> {
+        Self::ensure_fingerprint(fingerprint, duration_s)?;
+        let mut url = Url::parse(&self.base_url)
+            .map_err(|err| TrackerError::Config(format!("invalid AcoustID base URL: {err}")))?;
+        {
+            let mut query = url.query_pairs_mut();
+            query.append_pair("client", self.client_key.trim());
+            query.append_pair("duration", &duration_s.to_string());
+            query.append_pair("meta", "recordings releasegroups");
+            query.append_pair("fingerprint", fingerprint.trim());
+            if let Some(user_key) = user_key.map(str::trim).filter(|key| !key.is_empty()) {
+                query.append_pair("user", user_key);
+            }
+        }
+        let (client, _) = self
+            .network
+            .client_for_url(url.as_str())
+            .map_err(|err| TrackerError::Network(err.to_string()))?;
+        let response = client
+            .get(url)
+            .header(reqwest::header::USER_AGENT, USER_AGENT)
+            .timeout(TIMEOUT)
+            .send()
+            .await
+            .map_err(|err| TrackerError::Network(err.to_string()))?;
+        let status = response.status();
+        let text = response
+            .text()
+            .await
+            .map_err(|err| TrackerError::Network(err.to_string()))?;
+        if status.as_u16() == 429 {
+            return Err(TrackerError::Api {
+                code: 429,
+                message: "AcoustID rate limit exceeded (about 3 requests/sec) — try again shortly"
+                    .into(),
+            });
+        }
+        if !status.is_success() {
+            return Err(TrackerError::Http {
+                status: status.as_u16(),
+                body: truncate(&text),
+            });
+        }
+        let value: Value = serde_json::from_str(&text)
+            .map_err(|err| TrackerError::Parse(format!("AcoustID JSON: {err}")))?;
+        if let Some(error) = value.get("error") {
+            let code = error.get("code").and_then(Value::as_i64).unwrap_or(0);
+            let raw = error
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown AcoustID error");
+            return Err(TrackerError::Api {
+                code,
+                message: acoustid_error_message(code, raw),
+            });
+        }
+        if value.get("status").and_then(Value::as_str) == Some("error") {
+            return Err(TrackerError::Parse(format!(
+                "AcoustID returned an error without details: {}",
+                truncate(&text)
+            )));
+        }
+        Ok(value)
+    }
+
+    /// Requires a non-empty personal user key and sends it as `user=<key>`.
+    pub async fn acoustid_lookup_with_user_key(
+        &self,
+        fingerprint: &str,
+        duration_s: u32,
+        user_key: &str,
+    ) -> Result<Value, TrackerError> {
+        let key = user_key.trim();
+        if key.is_empty() {
+            return Err(TrackerError::Config(
+                "AcoustID user key is required (get it at https://acoustid.org/api-keys)".into(),
+            ));
+        }
+        self.acoustid_lookup(fingerprint, duration_s, Some(key))
+            .await
+    }
+}
+
 fn truncate(text: &str) -> String {
     text.chars().take(300).collect()
 }
@@ -812,6 +1161,137 @@ mod tests {
             ("b".into(), "2".into()),
         ];
         assert_eq!(lastfm_signature(&a, "s"), lastfm_signature(&b, "s"));
+    }
+
+    #[test]
+    fn lastfm_auth_signatures_match_known_md5_fixtures() {
+        let get_token = vec![
+            ("method".into(), "auth.getToken".into()),
+            ("api_key".into(), "abc".into()),
+        ];
+        assert_eq!(
+            lastfm_signature(&get_token, "shh"),
+            "95c460b69651a3bf6274088b1367d04a"
+        );
+        let get_session = vec![
+            ("method".into(), "auth.getSession".into()),
+            ("api_key".into(), "abc".into()),
+            ("token".into(), "tok123".into()),
+        ];
+        assert_eq!(
+            lastfm_signature(&get_session, "shh"),
+            "a271f0c5c7467c4f30ab1819610e94d4"
+        );
+    }
+
+    #[test]
+    fn lastfm_auth_url_contains_key_and_token() {
+        assert_eq!(
+            lastfm_auth_url("abc", "tok123"),
+            "https://www.last.fm/api/auth/?api_key=abc&token=tok123"
+        );
+    }
+
+    #[test]
+    fn lastfm_error_messages_are_actionable() {
+        assert!(lastfm_error_message(4, "bad").contains("authentication failed"));
+        assert!(lastfm_error_message(9, "bad").contains("session key"));
+        assert!(lastfm_error_message(29, "bad").contains("rate limit"));
+        assert!(lastfm_error_message(33, "bad").contains("rate limit"));
+        assert!(lastfm_error_message(14, "bad").contains("not been authorized"));
+    }
+
+    #[tokio::test]
+    async fn lastfm_web_auth_flow_uses_signed_get_token_and_session() {
+        let (base, seen, handle) = spawn_server(vec![
+            (200, json!({"token": "tok123"}).to_string()),
+            (
+                200,
+                json!({"session": {"key": "session-web", "name": "alice"}}).to_string(),
+            ),
+        ])
+        .await;
+        let lastfm = LastFmClient::new(client(), "abc", "shh").with_base_url(&base);
+        let token = lastfm.auth_token().await.unwrap();
+        assert_eq!(token, "tok123");
+        assert_eq!(
+            lastfm.auth_url(&token),
+            "https://www.last.fm/api/auth/?api_key=abc&token=tok123"
+        );
+        let session = lastfm.auth_session(&token).await.unwrap();
+        assert_eq!(session.key, "session-web");
+        assert_eq!(session.name, "alice");
+        handle.await.unwrap();
+
+        let requests = seen.lock().unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].starts_with("GET /?"));
+        assert!(requests[0].contains("method=auth.getToken"));
+        assert!(requests[0].contains("api_key=abc"));
+        assert!(requests[0].contains("api_sig=95c460b69651a3bf6274088b1367d04a"));
+        assert!(requests[0].contains("format=json"));
+        assert!(requests[0].starts_with("GET "));
+        assert!(requests[1].starts_with("POST /"));
+        assert!(requests[1].contains("method=auth.getSession"));
+        assert!(requests[1].contains("token=tok123"));
+        assert!(requests[1].contains("api_sig=a271f0c5c7467c4f30ab1819610e94d4"));
+    }
+
+    #[tokio::test]
+    async fn lastfm_web_auth_maps_unauthorized_and_rate_limit_errors() {
+        let (base, _seen, handle) = spawn_server(vec![(
+            200,
+            json!({"error": 14, "message": "This token has not been authorized"}).to_string(),
+        )])
+        .await;
+        let lastfm = LastFmClient::new(client(), "abc", "shh").with_base_url(&base);
+        let err = lastfm.auth_session("tok123").await.unwrap_err();
+        match err {
+            TrackerError::Api { code, message } => {
+                assert_eq!(code, 14);
+                assert!(message.contains("not been authorized"));
+                assert!(message.contains("code 14"));
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        handle.await.unwrap();
+
+        let (base, _seen, handle) = spawn_server(vec![(
+            200,
+            json!({"error": 33, "message": "Rate limit exceeded"}).to_string(),
+        )])
+        .await;
+        let lastfm = LastFmClient::new(client(), "abc", "shh").with_base_url(&base);
+        let err = lastfm.auth_token().await.unwrap_err();
+        assert!(matches!(err, TrackerError::Api { code: 33, .. }));
+        assert!(err.to_string().contains("rate limit"));
+        handle.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn lastfm_similar_tracks_reports_restriction_instead_of_silent_empty() {
+        let (base, _seen, handle) = spawn_server(vec![
+            (200, json!({"similartracks": {"track": []}}).to_string()),
+            (200, json!({}).to_string()),
+            (
+                200,
+                json!({"error": 29, "message": "Rate limit exceeded"}).to_string(),
+            ),
+        ])
+        .await;
+        let lastfm = LastFmClient::new(client(), "abc", "shh").with_base_url(&base);
+        assert!(lastfm
+            .similar_tracks("A", "B", 10)
+            .await
+            .unwrap()
+            .is_empty());
+        let missing = lastfm.similar_tracks("A", "B", 10).await.unwrap_err();
+        assert!(matches!(missing, TrackerError::Parse(_)));
+        assert!(missing.to_string().contains("similartracks"));
+        let limited = lastfm.similar_tracks("A", "B", 10).await.unwrap_err();
+        assert!(matches!(limited, TrackerError::Api { code: 29, .. }));
+        assert!(limited.to_string().contains("rate limit"));
+        handle.await.unwrap();
     }
 
     #[test]
@@ -955,6 +1435,110 @@ mod tests {
         assert!(requests[0].contains("\"listen_type\":\"import\""));
         assert!(requests[0].contains("\"listened_at\":100"));
         assert!(requests[0].contains("\"listened_at\":200"));
+    }
+
+    #[tokio::test]
+    async fn listenbrainz_validate_token_info_reports_valid_invalid_and_rate_limit() {
+        let (base, seen, handle) = spawn_server(vec![
+            (
+                200,
+                json!({"code": 200, "message": "Token valid.", "valid": true, "user_name": "alice"})
+                    .to_string(),
+            ),
+            (200, json!({"code": 401, "valid": false, "message": "Invalid token."}).to_string()),
+            (429, json!({"code": 429, "message": "Rate limit"}).to_string()),
+        ])
+        .await;
+        let listener = ListenBrainzClient::new(client(), "token-1").with_base_url(&base);
+        let info = listener.validate_token_info().await.unwrap();
+        assert!(info.valid);
+        assert_eq!(info.user_name.as_deref(), Some("alice"));
+        assert_eq!(info.message.as_deref(), Some("Token valid."));
+        assert_eq!(
+            listener.validate_token().await.unwrap_err().to_string(),
+            "api error 401: ListenBrainz token is invalid: Invalid token."
+        );
+        assert_eq!(listener.validate_token().await.unwrap_err().to_string(), "api error 429: ListenBrainz rate limit exceeded (about 1 request/sec) — try again in a second");
+        handle.await.unwrap();
+        let requests = seen.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(requests
+            .iter()
+            .all(|request| request.starts_with("GET /1/validate-token")));
+        assert!(requests[0]
+            .to_ascii_lowercase()
+            .contains("authorization: token token-1"));
+    }
+
+    #[tokio::test]
+    async fn acoustid_lookup_sends_user_key_and_maps_error_21() {
+        let (base, seen, handle) = spawn_server(vec![
+            (200, json!({"status": "ok", "results": []}).to_string()),
+            (200, json!({"status": "ok", "results": []}).to_string()),
+            (
+                200,
+                json!({"status": "error", "error": {"code": 21, "message": "user_key_required"}})
+                    .to_string(),
+            ),
+        ])
+        .await;
+        let acoustid = AcoustIdClient::new(client(), "app-key").with_base_url(&base);
+        acoustid
+            .acoustid_lookup("fp-data", 120, Some("user-42"))
+            .await
+            .unwrap();
+        acoustid
+            .acoustid_lookup_with_user_key("fp-data", 120, "user-99")
+            .await
+            .unwrap();
+        let err = acoustid
+            .acoustid_lookup("fp-data", 120, None)
+            .await
+            .unwrap_err();
+        match err {
+            TrackerError::Api { code, message } => {
+                assert_eq!(code, 21);
+                assert!(message.contains("user_key_required"));
+                assert!(message.contains("user key"));
+            }
+            other => panic!("unexpected error: {other:?}"),
+        }
+        handle.await.unwrap();
+
+        let requests = seen.lock().unwrap();
+        assert_eq!(requests.len(), 3);
+        assert!(requests[0].starts_with("GET /?"));
+        assert!(requests[0].contains("client=app-key"));
+        assert!(requests[0].contains("duration=120"));
+        assert!(requests[0].contains("fingerprint=fp-data"));
+        assert!(requests[0].contains("user=user-42"));
+        assert!(requests[1].contains("user=user-99"));
+        assert!(!requests[2].contains("user="));
+    }
+
+    #[tokio::test]
+    async fn acoustid_lookup_resolves_embedded_app_key_and_requires_user_key_helper() {
+        let (base, seen, handle) = spawn_server(vec![(
+            200,
+            json!({"status": "ok", "results": []}).to_string(),
+        )])
+        .await;
+        let acoustid = AcoustIdClient::new(client(), "").with_base_url(&base);
+        acoustid.acoustid_lookup("fp", 10, None).await.unwrap();
+        handle.await.unwrap();
+        {
+            let requests = seen.lock().unwrap();
+            assert!(requests[0].contains(&format!(
+                "client={}",
+                core_models::public_keys::acoustid_application_key()
+            )));
+        }
+        let err = acoustid
+            .acoustid_lookup_with_user_key("fp", 10, "  ")
+            .await
+            .unwrap_err();
+        assert!(matches!(err, TrackerError::Config(_)));
+        assert!(err.to_string().contains("acoustid.org/api-keys"));
     }
 
     #[test]

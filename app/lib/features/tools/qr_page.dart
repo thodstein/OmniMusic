@@ -173,8 +173,13 @@ class _QrPageState extends ConsumerState<QrPage> {
   Future<void> _fillLanPayload() async {
     final sync = ref.read(syncControllerProvider);
     final parsed = _parseLanAddress(sync.lanAddress);
+    final pairing = (sync.lanPairing ?? '').trim();
+    final pairingParam = pairing.isEmpty
+        ? ''
+        : '&pairing=${base64Url.encode(utf8.encode(pairing)).replaceAll('=', '')}';
     _generate(
-      'omnimusic://pair?addr=${Uri.encodeQueryComponent(parsed.host)}&port=${parsed.port}',
+      'omnimusic://pair?addr=${Uri.encodeQueryComponent(parsed.host)}'
+      '&port=${parsed.port}$pairingParam',
     );
   }
 

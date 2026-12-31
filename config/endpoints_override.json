@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-28",
+  "updated_at": "2026-12-31",
   "notes": "Hot-reloadable endpoints. Russia-facing traffic stays DIRECT, EU/world traffic goes through the in-app SOCKS5 proxy when VPN is enabled. Mirrors can be changed without rebuilding the app.",
   "meta": {
     "deezer": {
@@ -26,8 +26,18 @@
       "base_url": "https://music.youtube.com",
       "mirrors": ["https://music.youtube.com"],
       "route": "eu_proxy",
-      "innertube_clients": ["WEB_REMIX", "IOS", "VISIONOS", "TVHTML5", "ANDROID_VR"],
-      "timeout_ms": 10000
+      "innertube_clients": ["VISIONOS_0_1", "IOS_PRODUCER", "ANDROID_VR", "IOS", "VISIONOS", "TVHTML5"],
+      "timeout_ms": 8000
+    },
+    "piped": {
+      "mirrors": ["https://pipedapi.kavin.rocks", "https://pipedapi.adminforge.de", "https://api.piped.private.coffee"],
+      "route": "eu_proxy",
+      "timeout_ms": 4000
+    },
+    "invidious": {
+      "mirrors": ["https://yewtu.be", "https://inv.nadeko.net", "https://invidious.nerdvpn.de"],
+      "route": "eu_proxy",
+      "timeout_ms": 4000
     },
     "lrclib": {
       "base_url": "https://lrclib.net",
@@ -90,6 +100,11 @@
     "preview_fallback": {
       "enabled": true,
       "note": "Keyless 30-second preview streams from Deezer/iTunes keep playback working when YouTube Music and SoundCloud are unreachable without a VPN node."
+    },
+    "ytm_mirrors": {
+      "enabled": true,
+      "budget_ms": 12000,
+      "note": "Piped/Invidious fallback for full-length YTM streams when tokenless InnerTube clients fail (bot check, cipher-only, blocked egress). Mirror lists live in meta.piped.mirrors and meta.invidious.mirrors; public instances are unstable, override them via hot reload."
     },
     "yt_video_fallback": {
       "enabled": true,

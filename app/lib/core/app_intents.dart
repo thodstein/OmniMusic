@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// Command-line arguments forwarded by the Windows runner (`project.set_dart_entrypoint_arguments`).
@@ -53,9 +55,16 @@ class OmniHudIntent extends OmniIntentAction {
 }
 
 class OmniPairIntent extends OmniIntentAction {
-  const OmniPairIntent({required this.addr, required this.port});
+  const OmniPairIntent({
+    required this.addr,
+    required this.port,
+    this.pairingJson,
+  });
   final String addr;
   final int port;
+
+  /// Optional LAN pairing payload JSON carried by the pairing QR code.
+  final String? pairingJson;
 }
 
 class OmniAlarmIntent extends OmniIntentAction {
@@ -79,6 +88,21 @@ const _audioExtensions = {
 bool _isAudioFile(String path) {
   final lower = path.toLowerCase();
   return _audioExtensions.any(lower.endsWith);
+}
+
+/// Decodes the base64url-encoded LAN pairing payload from a `omnimusic://pair` URI.
+/// Returns `null` when the value is missing or not valid base64/UTF-8.
+String? _decodePairingParam(String? raw) {
+  final text = (raw ?? '').trim();
+  if (text.isEmpty) return null;
+  try {
+    final padded = text.padRight(text.length + (4 - text.length % 4) % 4, '=');
+    final decoded = utf8.decode(base64Url.decode(padded));
+    final trimmed = decoded.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  } catch (_) {
+    return null;
+  }
 }
 
 /// Parses `omnimusic://...` URIs used by Android intents, App Shortcuts and QR pairing payloads.
@@ -115,7 +139,13 @@ OmniIntentAction? parseOmniUri(String raw) {
       final addr = uri.queryParameters['addr'] ?? '';
       final port = int.tryParse(uri.queryParameters['port'] ?? '') ?? 8765;
       if (addr.isEmpty) return null;
-      return OmniPairIntent(addr: addr, port: port);
+      return OmniPairIntent(
+        addr: addr,
+        port: port,
+        pairingJson: _decodePairingParam(
+          uri.queryParameters['pairing'] ?? uri.queryParameters['p'],
+        ),
+      );
     case 'alarm':
       return OmniAlarmIntent(uri.queryParameters['id'] ?? '');
     case 'wave':

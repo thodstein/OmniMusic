@@ -19,6 +19,7 @@ import '../../core/secret_store.dart';
 import '../../src/rust/api.dart' as rust;
 import '../backup/backup_controller.dart';
 import '../trackers/tracker_controller.dart';
+import '../trackers/tracker_wizard.dart';
 import '../updater/update_controller.dart';
 import '../vpn/vpn_controller.dart';
 
@@ -59,7 +60,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     Future.microtask(() async {
       try {
         final store = ref.read(secretStoreProvider);
-        final key = await store.read('acoustid.key');
+        final key =
+            await store.read(TrackerSecretKeys.acoustidUserKey) ??
+            await store.read('acoustid.key');
         final settings = ref.read(appSettingsProvider);
         if (!mounted) return;
         _acoustidKey.text = (key != null && key.trim().isNotEmpty)
@@ -67,25 +70,46 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             : settings.acoustidKey;
         _sleepFade.text = '${settings.sleepFadeSeconds}';
         _trackerRules.text = settings.scrobbleRulesJson;
-        final lastfmKey = await store.read(TrackerSecretKeys.lastfmApiKey);
-        final lastfmSecret = await store.read(
-          TrackerSecretKeys.lastfmApiSecret,
-        );
-        final lastfmUser = await store.read(TrackerSecretKeys.lastfmUsername);
-        final lbToken = await store.read(TrackerSecretKeys.listenbrainzToken);
-        if (!mounted) return;
-        _lastfmKey.text = (lastfmKey != null && lastfmKey.trim().isNotEmpty)
-            ? lastfmKey
-            : PublicKeys.lastFmApiKey;
-        _lastfmSecret.text =
-            (lastfmSecret != null && lastfmSecret.trim().isNotEmpty)
-            ? lastfmSecret
-            : PublicKeys.lastFmApiSecret;
-        if (lastfmUser != null) _lastfmUser.text = lastfmUser;
-        if (lbToken != null) _listenbrainzToken.text = lbToken;
+        await _reloadTrackerFields();
         await ref.read(trackerControllerProvider.notifier).refreshStatus();
-      } catch (_) {}
+      } catch (error) {
+        debugPrint(
+          'OmniMusic: settings initial load failed (${error.runtimeType})',
+        );
+      }
     });
+  }
+
+  Future<void> _reloadTrackerFields() async {
+    final store = ref.read(secretStoreProvider);
+    final lastfmKey = await store.read(TrackerSecretKeys.lastfmApiKey);
+    final lastfmSecret = await store.read(TrackerSecretKeys.lastfmApiSecret);
+    final lastfmUser = await store.read(TrackerSecretKeys.lastfmUsername);
+    final lbToken = await store.read(TrackerSecretKeys.listenbrainzToken);
+    final acoustidKey =
+        await store.read(TrackerSecretKeys.acoustidUserKey) ??
+        await store.read('acoustid.key');
+    if (!mounted) return;
+    _lastfmKey.text = (lastfmKey != null && lastfmKey.trim().isNotEmpty)
+        ? lastfmKey
+        : PublicKeys.lastFmApiKey;
+    _lastfmSecret.text =
+        (lastfmSecret != null && lastfmSecret.trim().isNotEmpty)
+        ? lastfmSecret
+        : PublicKeys.lastFmApiSecret;
+    if (lastfmUser != null) _lastfmUser.text = lastfmUser;
+    if (lbToken != null) _listenbrainzToken.text = lbToken;
+    if (acoustidKey != null && acoustidKey.trim().isNotEmpty) {
+      _acoustidKey.text = acoustidKey;
+    }
+  }
+
+  Future<void> _openTrackerWizard() async {
+    await showTrackerWizard(context);
+    if (!mounted) return;
+    await _reloadTrackerFields();
+    if (!mounted) return;
+    await ref.read(trackerControllerProvider.notifier).refreshStatus();
   }
 
   @override
@@ -1129,8 +1153,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                   final key = _acoustidKey.text.trim();
                                   if (key.isEmpty) {
                                     await store.delete('acoustid.key');
+                                    await store.delete(
+                                      TrackerSecretKeys.acoustidUserKey,
+                                    );
                                   } else {
                                     await store.write('acoustid.key', key);
+                                    await store.write(
+                                      TrackerSecretKeys.acoustidUserKey,
+                                      key,
+                                    );
                                   }
                                   await settingsController.update(
                                     settings.copyWith(acoustidKey: key),
@@ -1238,6 +1269,23 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           title: 'Скробблинг включён',
                           value: settings.scrobbleEnabled,
                           onChanged: controller.setScrobbleEnabled,
+                        ),
+                        const SizedBox(height: OmniSpace.xs),
+                        _GradientButton(
+                          key: const ValueKey('settings-tracker-wizard'),
+                          onPressed: tracker.busy ? null : _openTrackerWizard,
+                          icon: Icons.auto_fix_high_rounded,
+                          label: 'Мастер подключения',
+                        ),
+                        const SizedBox(height: OmniSpace.xs),
+                        Text(
+                          'Пошаговое подключение Last.fm (вход через браузер), '
+                          'ListenBrainz (токен) и AcoustID (user key).',
+                          key: const ValueKey('settings-tracker-wizard-note'),
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: scheme.onSurfaceVariant,
+                          ),
                         ),
                         if (tracker.error != null)
                           Padding(

@@ -82,6 +82,10 @@ pub fn run(root: &Path, _args: CheckAllArgs) -> Result<()> {
             "forbidden Google Play Services / Firebase reference",
         )
     });
+    step!("audit:empty-catch", || {
+        let issues = audits::audit_empty_catch(root);
+        fail_on_issues(&issues, "empty catch blocks found")
+    });
     step!("db:migrations", || {
         let summary = db_migration_test::run_checks(root, false)?;
         fail_on_issues(&summary.issues, "database migration checks failed")

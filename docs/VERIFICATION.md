@@ -706,3 +706,96 @@ android-arm64 --split-per-abi`, релизный keystore): 43.1 MiB;
     `v3=true`; сертификат `CN=OmniMusic` SHA-256 `b7591ce3…35d5`;
   - `cargo xtask apk-size-check`: APK 43.7 MiB (139 записей, `arm64-v8a`, libs OK), Windows ZIP
     63.8 MiB (42 записи, `omnimusic.exe=true sing-box.exe=true`) — `apk-size-check: OK`.
+
+## 15. Релиз 0.7.0 — экосистема и закрытие ограничений (2026-12-31)
+
+### 15.1. Что сделано
+
+- **YTM (WS2):** `rust_core/crates/sources/src/ytm.rs` + новый `ytm_mirrors.rs`: `YtmSettings`
+  (`innertube_clients`, `timeout_ms`, `mirrors{piped,invidious,piped_timeout_ms,invidious_timeout_ms,budget_ms}`)
+  читается из `config/endpoints_override.json` (`YtmSettings::from_endpoints_config`, проводка в
+  `core_api` через `YtmSource::with_settings`); резерв Piped/Invidious с per-mirror cooldown,
+  общим бюджетом и `resolve_via_mirrors`; `YtmDiagnostics` (`clients`, `mirrors`, счётчики,
+  `last_error`) + `ytm_diagnostics()`/`reset_ytm_diagnostics()`; фикстуры
+  `tests/fixtures/ytm_piped_streams.json` и `ytm_invidious_video.json` (URL заменены на
+  `example.invalid`, чтобы не нарушать `audit:url-policy`); в `endpoints_override.json` —
+  `meta.piped` (3 зеркала), `meta.invidious` (3), `meta.ytm.{innertube_clients,timeout_ms}`;
+  Flutter: `ytmDiagnosticsJson`/`resetYtmDiagnostics` в `CoreBridge`, карточка счётчиков и сброса
+  в «Диагностике».
+- **Трекеры (WS3):** `trackers/src/lib.rs`: Last.fm `auth_token`, `auth_session`,
+  `lastfm_auth_url`, `lastfm_mobile_session`, коды ошибок 4/9/14/29/33, `listenbrainz::validate_token_info`,
+  `AcoustIdClient` с user key и ошибкой 21; `core_api`: `lastfm_auth_token`, `lastfm_auth_url`,
+  `lastfm_auth_session`, `lastfm_mobile_session`, `listenbrainz_validate_token_info`,
+  `acoustid_lookup_json_with_user_key` (FRB codegen); Flutter: `TrackerWizard` (3 вкладки),
+  `TrackerController.startLastFmWebAuth/completeLastFmWebAuth/connectListenBrainz/validateListenBrainzToken/
+load+saveAcoustidUserKey/acoustidLookup`, кнопка `settings-tracker-wizard`; `radio_tools_controller`
+  читает `acoustid.user_key` из secure storage; тест `app/test/tracker_auth_test.dart` (8).
+- **Transcode/fingerprint (WS4):** новые крейты `rust_core/crates/transcode` (symphonia, rubato,
+  `opus-pure`: Ogg/Opus RFC 7845, R128 LUFS/true-peak/BPM, `compress_flac_to_opus`,
+  `decode_to_pcm_48k`, `analyze_track`) и `fingerprint` (`chromaprint-next`, `fingerprint_file`,
+  `fingerprint_pcm_i16`, `match_fingerprints`, golden-вектор); `downloader::compress_flac_to_opus`
+  и `decode_audio_mono` — без ffmpeg; `radio_engine` — `fingerprint_file_json`,
+  `fingerprint_pcm_i16`, `fingerprint_similarity`; `core_api::radio_fpcalc_json` перенаправлен
+  на встроенный `radio_engine::fingerprint_file_json`, `binary_in_path` удалён.
+- **TLS/LAN (WS1):** `sync_server` — `axum-server` (rustls-ring), `rcgen`, `x509-parser`,
+  `OMNIMUSIC_SYNC_TLS=off|pem|self-signed|acme` (acme — явная ошибка, не вкомпилирован),
+  `--tls-cert/--tls-key/--self-signed`, HSTS при TLS, SPKI fingerprint; тесты `tests/tls.rs`.
+  `sync_engine` — `tls_pin.rs` (`SyncTlsConfig{system,pinned,self_signed}`, rustls verifier:
+  pin + hostname + срок, `probe_tls_pinned`, `generate_self_signed_identity`),
+  `SyncClient::with_tls`/`verify_tls`/`probe_server_tls`; `lan.rs` — `LanPairing`
+  (`peerId`, 32-байтовый `lanToken`, `certFingerprint`), HMAC-SHA256 подпись
+  (`cmd\nbody\nnonce\nts`), nonce-кэш (TTL 120 c, cap 4096), окно ±60 c, лимит строки 256 KiB,
+  idle timeout 10 c, TLS через rustls, реальный `jamMode`, LWW с tie-break; `core_api`/FRB:
+  `sync_*_tls`, `sync_probe_tls`, `lan_pairing_generate/parse`, `lan_server_start_authenticated`,
+  `lan_server_pairing`, `lan_client_*_auth`; Flutter `CoreBridge` (аддитивные методы с fallback),
+  `SyncController` (TLS mode/pin в secure storage, «Проверить TLS», `loadPersistedSecuritySettings`,
+  LAN pairing/TLS, `_pairingForPeer`), `SyncPage` (SegmentedButton TLS, поле SPKI, кнопка проверки,
+  TLS-фильтр LAN, показ/копирование пейринга, поле пейринга хоста), QR `omnimusic://pair?...&pairing=`
+  (base64url) и разбор в `app_intents.dart`/`app_shell.dart`; тест `sync_security_test.dart` (3).
+- **Плеер/библиотека (WS5):** `CrossfadeEnvelope` + `CrossfadeCapable.fadeOutForSwitch`,
+  micro-fade 5–30 мс, fade-out перед переключением; Smart Pre-cache следующих 3 треков
+  (`planPrecache`+`downloadTrack`, VPN-маршрут, skip в incognito/eco); Incognito (без
+  трекеров/истории/taste/radio-лога/resume); Smart Autoplay (`autoplayContinuation`, ≤20,
+  стоп после 3 пустых); `AppSettings.incognito/smartAutoplay`; UI в `wave_page.dart` и
+  `player_page.dart`; `dsp_page.dart` — слайдеры 0–12 с и 5–30 мс; `track_search_cache`:
+  запись/чтение с TTL/prune/join в `AppDatabase`, чтение в `search_page.dart` и
+  `player_controller.dart`; тест `player_features_test.dart` (9).
+- **Бенчмарки (WS6):** `benches/` (10 метрик, бюджеты), `tools/xtask/src/commands/bench.rs`
+  (`cargo xtask bench --out`), `app/integration_test/benchmark_test.dart`, `docs/PERFORMANCE.md`,
+  CI job `bench` в `.github/workflows/ci.yml` (ubuntu, артефакт `bench-report`).
+- **Гигиена:** `tools/xtask/src/audits.rs::audit_empty_catch` + шаг `audit:empty-catch` в
+  `check-all`; 6 пустых `catch` в `vpn_controller.dart`, `sync_controller.dart`,
+  `tools_controller.dart` заменены на комментарий + `debugPrint`; `cargo fmt --all` чист.
+- **Версии:** Flutter `0.7.0+11`, native Android 11/`0.7.0`, Rust workspace `0.7.0`,
+  `kBackupAppVersion = '0.7.0'`; `cargo xtask codegen` — OK (FRB/UniFFI/Drift + синк
+  `app/assets/endpoints_override.json`).
+
+### 15.2. Проверки
+
+- `cargo xtask check-all` — **20/20 PASS** (`check-all: ALL PASSED`), включая новый
+  `audit:empty-catch` и `audit:url-policy` (после замены `googlevideo`-литералов в тестовых
+  фикстурах на `example.invalid`); Rust — **295 тестов** (47 test-бинарников, 0 failed),
+  Flutter — **104 теста PASS** (`All tests passed!`), `flutter analyze --no-pub` —
+  `No issues found!`; `sync_server` — 10 lib + 1 main + 16 api + 5 tls; `sync_engine` — 18;
+  `sources` — 77; `transcode` — 7; `fingerprint` — 3; `downloader` — 10; `radio_engine` — 10.
+- `cargo xtask bench --out target/bench-report.json` — **10/10 метрик в бюджете**:
+  wave generate 417 ms (бюджет 5000), rank_smart_replace 315 ms (3000), SplitRouter 1624 ns/op
+  (20000), stream_cache 165 ms (10000), SQLite upsert 10k 1659 ms (30000), recent page
+  0.84 ms (500), FTS5 0.43 ms (500), wave candidates 3.9 ms (1000), вкус 1.49 ms (500).
+- `flutter test --no-pub --concurrency=1` — `All tests passed!` (104).
+- `cargo check --workspace` — EXIT=0; `cargo xtask codegen` — EXIT=0.
+
+### 15.3. Честные ограничения 0.7.0
+
+- ACME не вкомпилирован: `OMNIMUSIC_SYNC_TLS=acme` завершается понятной ошибкой; для публичного
+  TLS — `pem`/самоподписанный + пиннинг или reverse-proxy (Caddy/nginx/Traefik, см.
+  `docs/SYNC_SERVER_DEPLOY.md`).
+- mDNS-анонс `_omnimusic._tcp.local` и отзыв устройств (§4.6) не добавлены — сохранён UDP
+  discovery; `Pinned`-клиент sync использует собственный reqwest-клиент (не через in-app SOCKS).
+- P2-пункты плана (WASM/QuickJS-плагины, lossless-релеи/Qobuz, MPD/TV/Car App/DeviceConnect,
+  Clash API, Discord RPC, полный native-паритет DSP/TLS/QR, i18n ru/en, Windows tray/3-колонка)
+  не входили в выполненный объём 0.7.0 и остаются следующими шагами.
+- Внешние ограничения без изменений: нет физического Android-устройства/DHU/AVRCP; живой
+  YouTube/SoundCloud из РФ недоступен с PC (проверка только фикстурами/mock-серверами); локальная
+  сборка native `assembleDebug` не запускалась из-за нехватки места на C: (CI job `native-android`
+  проверяет её).

@@ -149,7 +149,10 @@ class VpnController extends Notifier<VpnUiState> {
       } else {
         try {
           nodes = _bridge.vpnNodes();
-        } catch (_) {}
+        } catch (error) {
+          // Node list refresh is best-effort; keep the previous snapshot.
+          debugPrint('OmniMusic: VPN nodes refresh skipped: $error');
+        }
       }
       state = state.copyWith(
         status: status,
@@ -224,7 +227,10 @@ class VpnController extends Notifier<VpnUiState> {
       var nodes = state.nodes;
       try {
         nodes = _bridge.vpnNodes();
-      } catch (_) {}
+      } catch (error) {
+        // Node list refresh is best-effort; keep the previous snapshot.
+        debugPrint('OmniMusic: VPN nodes refresh skipped: $error');
+      }
       state = state.copyWith(
         status: status,
         nodes: nodes,
@@ -317,7 +323,10 @@ class VpnController extends Notifier<VpnUiState> {
       if (nodes.isEmpty) {
         try {
           nodes = _bridge.vpnNodes();
-        } catch (_) {}
+        } catch (error) {
+          // Node list load is best-effort; the caller still gets the status.
+          debugPrint('OmniMusic: VPN nodes load skipped: $error');
+        }
       }
       state = state.copyWith(
         nodes: nodes,
@@ -347,7 +356,10 @@ class VpnController extends Notifier<VpnUiState> {
       final nodes = _bridge.vpnNodes();
       final status = _bridge.vpnStatus();
       state = state.copyWith(status: status, nodes: nodes, busy: false);
-    } catch (_) {}
+    } catch (error) {
+      // Status polling is best-effort; the next poll refreshes the state.
+      debugPrint('OmniMusic: VPN status refresh skipped: $error');
+    }
   }
 
   static String _modeToString(rust.VpnMode mode) {

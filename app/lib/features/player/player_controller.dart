@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:audio_service/audio_service.dart' show MediaItem;
 
@@ -10,12 +11,14 @@ import '../../audio/audio_engine.dart';
 import '../../core/app_settings.dart';
 import '../../core/artwork_palette.dart';
 import '../../core/core_bridge.dart';
+import '../../core/database/app_database.dart';
 import '../../core/database/app_database_repo.dart';
 import '../../core/platform_services.dart';
 import '../../core/providers.dart';
 import '../../src/rust/api.dart' as rust;
 import '../trackers/tracker_controller.dart';
 import '../vpn/vpn_controller.dart';
+import '../wave/wave_controller.dart';
 
 enum PlaybackKind { local, youtube, radio, catalog, subsonic, podcast }
 
@@ -351,11 +354,13 @@ class _PlaySession {
     required this.item,
     required this.startedAtMs,
     required this.durationMs,
+    this.incognito = false,
   });
 
   final PlayerQueueItem item;
   final int startedAtMs;
   final int durationMs;
+  final bool incognito;
   bool finalized = false;
 }
 
@@ -386,6 +391,17 @@ class PlayerController extends Notifier<PlayerState> {
   int? _preShuffleIndex;
   String? _favoriteItemId;
 
+  // Smart Pre-cache (next 3 upcoming streamable tracks, sequential and cancellable).
+  static const int _precacheLookahead = 3;
+  int _precacheGeneration = 0;
+  final Set<String> _precacheAttempted = <String>{};
+
+  // Smart Autoplay (queue continuation when the last track completes).
+  static const int _autoplayMaxTracks = 20;
+  static const int _autoplayMaxAttempts = 3;
+  bool _autoplayBusy = false;
+  int _autoplayFailedAttempts = 0;
+
   @override
   PlayerState build() {
     _engine = ref.watch(audioEngineProvider);
@@ -398,7 +414,11 @@ class PlayerController extends Notifier<PlayerState> {
     _interruptionSub = _engine.interruptions.listen(_onInterruption);
     try {
       _shakeSub = _platform.shakeEvents.listen((_) => shakeToExtendSleep());
-    } catch (_) {
+    } catch (error) {
+      // Shake detection is an optional sensor feature; playback works without it.
+      debugPrint(
+        'OmniMusic: shake listener unavailable: ${_describeError(error)}',
+      );
       _shakeSub = null;
     }
     _engine.setBrowseCallback(_browseChildren);
@@ -409,6 +429,7 @@ class PlayerController extends Notifier<PlayerState> {
       onCustomAction: _handleCustomAction,
     );
     ref.onDispose(() {
+      _precacheGeneration++;
       _subscription?.cancel();
       _interruptionSub?.cancel();
       _shakeSub?.cancel();
@@ -521,6 +542,11 @@ class PlayerController extends Notifier<PlayerState> {
         (state.currentIndex + 1 < state.queue.length ||
             state.repeatMode == QueueRepeatMode.all)) {
       await next();
+      return;
+    }
+    // Queue ended without repeat: optionally continue with Smart Autoplay.
+    if (state.queue.isNotEmpty) {
+      await _tryAutoplayContinue();
     }
   }
 
@@ -535,6 +561,7 @@ class PlayerController extends Notifier<PlayerState> {
     if (items.isEmpty) return;
     await _finalizeSession(completed: false);
     _resumeAfterInterruption = false;
+    _autoplayFailedAttempts = 0;
     _clearShuffleRestore();
     final index = startIndex.clamp(0, items.length - 1);
     final queue = List<PlayerQueueItem>.of(items);
@@ -555,6 +582,7 @@ class PlayerController extends Notifier<PlayerState> {
   Future<void> _playCurrent({bool autoRetry = false}) async {
     final item = state.current;
     if (item == null) return;
+    final hadLoadedTrack = _currentLoaded;
     if (_favoriteItemId != item.id) {
       _favoriteItemId = item.id;
       if (state.currentFavorite) {
@@ -629,6 +657,11 @@ class PlayerController extends Notifier<PlayerState> {
           );
         }),
       );
+      if (hadLoadedTrack && _engine is CrossfadeCapable) {
+        // Crossfade: fade the previous track out before handing libmpv the next one.
+        await (_engine as CrossfadeCapable).fadeOutForSwitch();
+        if (generation != _playGeneration) return;
+      }
       await _engine.play(request);
       if (generation != _playGeneration) return;
       final snapshot = _engine.snapshot;
@@ -669,23 +702,28 @@ class PlayerController extends Notifier<PlayerState> {
     _sessionStartGeneration = generation;
     _awaitingPlaybackStart = false;
     _currentLoaded = true;
+    final incognito = ref.read(appSettingsProvider).incognito;
     _session = _PlaySession(
       item: item,
       startedAtMs: DateTime.now().millisecondsSinceEpoch,
       durationMs: item.duration?.inMilliseconds ?? 0,
+      incognito: incognito,
     );
-    unawaited(
-      ref
-          .read(trackerControllerProvider.notifier)
-          .onTrackStarted(
-            kind: item.kind.name,
-            title: item.title,
-            artists: item.artists,
-            album: item.album,
-            durationMs: item.duration?.inMilliseconds ?? 0,
-          ),
-    );
-    if (item.kind == PlaybackKind.radio) {
+    // Incognito playback never reports now-playing or leaves history/scrobble traces.
+    if (!incognito) {
+      unawaited(
+        ref
+            .read(trackerControllerProvider.notifier)
+            .onTrackStarted(
+              kind: item.kind.name,
+              title: item.title,
+              artists: item.artists,
+              album: item.album,
+              durationMs: item.duration?.inMilliseconds ?? 0,
+            ),
+      );
+    }
+    if (item.kind == PlaybackKind.radio && !incognito) {
       final stationId = item.id.startsWith('radio:')
           ? item.id.substring(6)
           : item.id;
@@ -693,12 +731,17 @@ class PlayerController extends Notifier<PlayerState> {
         _radioHistoryId = await ref
             .read(appDatabaseProvider)
             .startRadioHistory(stationId);
-      } catch (_) {
+      } catch (error) {
+        // Radio history is best-effort; playback must continue when the DB fails.
+        debugPrint(
+          'OmniMusic: radio history start failed: ${_describeError(error)}',
+        );
         _radioHistoryId = null;
       }
     } else {
       _radioHistoryId = null;
     }
+    _schedulePrecache();
     unawaited(_loadLyricsForCurrent(loadFromNetwork: false));
     unawaited(
       _platform.updateWidget(
@@ -719,8 +762,11 @@ class PlayerController extends Notifier<PlayerState> {
       unawaited(() async {
         try {
           await ref.read(appDatabaseProvider).finishRadioHistory(radioId);
-        } catch (_) {
+        } catch (error) {
           // Radio history cleanup is best-effort.
+          debugPrint(
+            'OmniMusic: radio history cleanup failed: ${_describeError(error)}',
+          );
         }
       }());
     }
@@ -815,7 +861,11 @@ class PlayerController extends Notifier<PlayerState> {
         skipRanges: request.skipRanges,
         proxyUrl: request.proxyUrl,
       );
-    } catch (_) {
+    } catch (error) {
+      // Resume-position lookup is optional; start the track from the beginning on failure.
+      debugPrint(
+        'OmniMusic: resume position lookup skipped: ${_describeError(error)}',
+      );
       return request;
     }
   }
@@ -870,7 +920,11 @@ class PlayerController extends Notifier<PlayerState> {
         Uri? uri;
         try {
           uri = Uri.parse(url);
-        } catch (_) {
+        } catch (error) {
+          // Non-URI local cover strings are passed through unchanged (URL is never logged).
+          debugPrint(
+            'OmniMusic: cover URI parse skipped (${error.runtimeType})',
+          );
           return url;
         }
         if (uri.scheme.isNotEmpty && uri.scheme != 'file') return url;
@@ -896,13 +950,16 @@ class PlayerController extends Notifier<PlayerState> {
       final id = '${url.hashCode.abs()}.$ext';
       final cached = await _platform.cacheArtwork(bytes: bytes, id: id);
       return cached ?? url;
-    } catch (_) {
+    } catch (error) {
+      // Artwork caching is best-effort; errors may contain signed cover URLs, so redact them.
+      debugPrint('OmniMusic: cover cache skipped: ${_describeError(error)}');
       return url;
     }
   }
 
   Future<void> _savePosition(String trackId, AudioSnapshot snapshot) async {
     if (snapshot.duration <= Duration.zero) return;
+    if (ref.read(appSettingsProvider).incognito) return;
     try {
       final db = ref.read(appDatabaseProvider);
       await db.savePosition(
@@ -910,8 +967,11 @@ class PlayerController extends Notifier<PlayerState> {
         snapshot.position.inMilliseconds,
         snapshot.duration.inMilliseconds,
       );
-    } catch (_) {
+    } catch (error) {
       // Resume-position persistence is best-effort and must never break playback.
+      debugPrint(
+        'OmniMusic: resume position save skipped: ${_describeError(error)}',
+      );
     }
   }
 
@@ -1143,6 +1203,25 @@ class PlayerController extends Notifier<PlayerState> {
     final isCompleted =
         completed || (durationMs > 0 && played >= (durationMs * 0.8).round());
     final skippedEarly = !isCompleted && played < 15000;
+    final incognito =
+        session.incognito || ref.read(appSettingsProvider).incognito;
+    if (incognito) {
+      // Incognito: no tracker scrobbles, play history, taste weights, resume points
+      // or radio history for this session.
+      final radioId = _radioHistoryId;
+      _radioHistoryId = null;
+      if (radioId != null) {
+        try {
+          await ref.read(appDatabaseProvider).finishRadioHistory(radioId);
+        } catch (error) {
+          // Closing a radio-history row opened before incognito is best-effort.
+          debugPrint(
+            'OmniMusic: radio history cleanup failed: ${_describeError(error)}',
+          );
+        }
+      }
+      return;
+    }
     unawaited(
       ref
           .read(trackerControllerProvider.notifier)
@@ -1198,8 +1277,11 @@ class PlayerController extends Notifier<PlayerState> {
         await db.finishRadioHistory(_radioHistoryId!);
         _radioHistoryId = null;
       }
-    } catch (_) {
+    } catch (error) {
       // History/taste persistence is best-effort when DB is unavailable.
+      debugPrint(
+        'OmniMusic: play history persistence skipped: ${_describeError(error)}',
+      );
     }
   }
 
@@ -1242,11 +1324,75 @@ class PlayerController extends Notifier<PlayerState> {
         await _playCurrent();
         return;
       }
+      if (await _tryAutoplayContinue()) return;
       await _engine.stop();
       return;
     }
     state = state.copyWith(currentIndex: nextIndex, clearError: true);
     await _playCurrent();
+  }
+
+  /// Smart Autoplay: at the end of a non-radio queue generate a wave continuation from the
+  /// current track and append at most [_autoplayMaxTracks] new tracks, then continue playback.
+  /// Stops trying after [_autoplayMaxAttempts] consecutive empty/failed generations.
+  Future<bool> _tryAutoplayContinue() async {
+    if (_autoplayBusy) return false;
+    final item = state.current;
+    if (item == null) return false;
+    if (item.kind == PlaybackKind.radio) return false;
+    if (state.repeatMode != QueueRepeatMode.off) return false;
+    if (!ref.read(appSettingsProvider).smartAutoplay) return false;
+    if (_autoplayFailedAttempts >= _autoplayMaxAttempts) return false;
+    _autoplayBusy = true;
+    try {
+      final wave = ref.read(waveControllerProvider.notifier);
+      final tracks = await wave.autoplayContinuation(
+        artist: item.artists.isEmpty ? '' : item.artists.first,
+        title: item.title,
+        limit: _autoplayMaxTracks,
+      );
+      if (!ref.mounted) return false;
+      // User switched tracks/queue while the continuation was being generated.
+      if (state.current?.id != item.id) return false;
+      final existingIds = <String>{};
+      final existingKeys = <String>{};
+      for (final entry in state.queue) {
+        existingIds.add(entry.id);
+        existingKeys.add(_queueDedupeKey(entry.title, entry.artists));
+      }
+      final continuation = <PlayerQueueItem>[];
+      for (final track in tracks) {
+        if (continuation.length >= _autoplayMaxTracks) break;
+        final title = track.title.trim();
+        if (title.isEmpty) continue;
+        final key = _queueDedupeKey(title, track.artists);
+        if (!existingIds.add(track.id) || !existingKeys.add(key)) continue;
+        continuation.add(
+          track.localPath != null && track.localPath!.isNotEmpty
+              ? PlayerQueueItem.fromLocalTrack(track, context: 'autoplay')
+              : PlayerQueueItem.fromCatalogTrack(track, context: 'autoplay'),
+        );
+      }
+      if (continuation.isEmpty) {
+        _autoplayFailedAttempts++;
+        return false;
+      }
+      appendQueue(continuation);
+      _autoplayFailedAttempts = 0;
+      await next();
+      return true;
+    } catch (error) {
+      _autoplayFailedAttempts++;
+      debugPrint('OmniMusic: smart autoplay skipped: ${_describeError(error)}');
+      return false;
+    } finally {
+      _autoplayBusy = false;
+    }
+  }
+
+  static String _queueDedupeKey(String title, List<String> artists) {
+    final artist = artists.isEmpty ? '' : artists.first;
+    return '${artist.trim().toLowerCase()}|${title.trim().toLowerCase()}';
   }
 
   Future<void> previous() async {
@@ -1392,6 +1538,7 @@ class PlayerController extends Notifier<PlayerState> {
     queue.insert(insertAt, item);
     _clearShuffleRestore();
     state = state.copyWith(queue: List.unmodifiable(queue));
+    _schedulePrecache();
   }
 
   /// Appends [item] to the end of the queue (Play Later).
@@ -1399,6 +1546,7 @@ class PlayerController extends Notifier<PlayerState> {
     final queue = List<PlayerQueueItem>.of(state.queue)..add(item);
     _clearShuffleRestore();
     state = state.copyWith(queue: List.unmodifiable(queue));
+    _schedulePrecache();
   }
 
   void appendQueue(List<PlayerQueueItem> items) {
@@ -1406,6 +1554,96 @@ class PlayerController extends Notifier<PlayerState> {
     final queue = List<PlayerQueueItem>.of(state.queue)..addAll(items);
     _clearShuffleRestore();
     state = state.copyWith(queue: List.unmodifiable(queue));
+    _schedulePrecache();
+  }
+
+  // ---- Smart Pre-cache (next 3 upcoming streamable tracks) -----------------------------------
+
+  void _schedulePrecache() {
+    final token = ++_precacheGeneration;
+    unawaited(_runPrecache(token));
+  }
+
+  /// Prefetches up to [_precacheLookahead] upcoming tracks in the background, sequentially.
+  /// Bounded, non-blocking, respects the VPN route and cancels between tracks when the queue
+  /// changes. Failures are logged in sanitized form and never surface UI noise.
+  Future<void> _runPrecache(int token) async {
+    try {
+      if (!ref.mounted) return;
+      final settings = ref.read(appSettingsProvider);
+      if (settings.lowPower || settings.incognito) return;
+      if (state.queue.isEmpty || state.currentIndex < 0) return;
+      if (state.currentIndex + 1 >= state.queue.length) return;
+      final upcomingTracks = <rust.CanonicalTrack>[];
+      for (
+        var i = state.currentIndex + 1;
+        i < state.queue.length && upcomingTracks.length < _precacheLookahead;
+        i++
+      ) {
+        final candidate = state.queue[i];
+        if (candidate.kind == PlaybackKind.radio ||
+            candidate.kind == PlaybackKind.podcast) {
+          continue;
+        }
+        final track = candidate.track;
+        if (track == null) continue;
+        if (track.localPath != null && track.localPath!.isNotEmpty) continue;
+        if (_precacheAttempted.contains(track.id)) continue;
+        upcomingTracks.add(track);
+      }
+      if (upcomingTracks.isEmpty) return;
+      List<rust.CanonicalTrack> planned;
+      try {
+        final currentTrack = state.current?.track;
+        if (currentTrack != null) {
+          planned = _bridge.planPrecache(
+            queue: [currentTrack, ...upcomingTracks],
+            currentIndex: 0,
+            lookahead: _precacheLookahead,
+          );
+          if (planned.isEmpty) {
+            planned = upcomingTracks.take(_precacheLookahead).toList();
+          }
+        } else {
+          planned = upcomingTracks.take(_precacheLookahead).toList();
+        }
+      } catch (error) {
+        // Bridge planning unavailable: fall back to the Dart queue plan (next 3 in order).
+        debugPrint(
+          'OmniMusic: precache plan fallback: ${_describeError(error)}',
+        );
+        planned = upcomingTracks.take(_precacheLookahead).toList();
+      }
+      final root = ref.read(storageRootProvider);
+      final dir = Directory('$root${Platform.pathSeparator}downloads');
+      if (!dir.existsSync()) dir.createSync(recursive: true);
+      final (mode, proxyPort) = _route();
+      for (final track in planned.take(_precacheLookahead)) {
+        if (token != _precacheGeneration || !ref.mounted) return;
+        if (_precacheAttempted.contains(track.id)) continue;
+        if (track.localPath != null && track.localPath!.isNotEmpty) continue;
+        _precacheAttempted.add(track.id);
+        try {
+          await _bridge.downloadTrack(
+            request: rust.DownloadRequest(
+              track: track,
+              outputDirectory: dir.path,
+              format: 'auto',
+              embedCover: false,
+              saveLrc: false,
+              index: 0,
+            ),
+            mode: mode,
+            socksPort: proxyPort,
+          );
+        } catch (error) {
+          debugPrint('OmniMusic: precache skipped: ${_describeError(error)}');
+        }
+      }
+    } catch (error) {
+      // Pre-cache is background work; it must never throw into the playback flow.
+      debugPrint('OmniMusic: precache skipped: ${_describeError(error)}');
+    }
   }
 
   // ---- Queue editing / playback order --------------------------------------------------------
@@ -1460,6 +1698,7 @@ class PlayerController extends Notifier<PlayerState> {
       queue: List.unmodifiable(queue),
       currentIndex: current,
     );
+    _schedulePrecache();
     return true;
   }
 
@@ -1492,6 +1731,7 @@ class PlayerController extends Notifier<PlayerState> {
       queue: List.unmodifiable(queue),
       currentIndex: nextIndex,
     );
+    _schedulePrecache();
   }
 
   /// Randomises the queue order, keeping the playing entry selected at its current position.
@@ -1509,6 +1749,7 @@ class PlayerController extends Notifier<PlayerState> {
     }
     _clearShuffleRestore();
     state = state.copyWith(queue: List.unmodifiable(queue));
+    _schedulePrecache();
   }
 
   /// Toggles shuffle playback. Enabling keeps the playing entry and the already played history
@@ -1589,6 +1830,8 @@ class PlayerController extends Notifier<PlayerState> {
 
   Future<void> stop() async {
     _playGeneration++;
+    _precacheGeneration++;
+    _autoplayFailedAttempts = 0;
     _resumeAfterInterruption = false;
     _autoRetriesUsed = 0;
     _awaitingPlaybackStart = false;
@@ -1633,8 +1876,11 @@ class PlayerController extends Notifier<PlayerState> {
       if (state.currentFavorite != favorite) {
         state = state.copyWith(currentFavorite: favorite);
       }
-    } catch (_) {
+    } catch (error) {
       // Favorites persistence is best-effort when the database is unavailable.
+      debugPrint(
+        'OmniMusic: favorite state read skipped: ${_describeError(error)}',
+      );
     }
   }
 
@@ -1657,7 +1903,11 @@ class PlayerController extends Notifier<PlayerState> {
         state = state.copyWith(currentFavorite: favorite);
       }
       return favorite;
-    } catch (_) {
+    } catch (error) {
+      // Favorite toggle is best-effort; keep the previous UI state on failure.
+      debugPrint(
+        'OmniMusic: favorite toggle skipped: ${_describeError(error)}',
+      );
       return state.currentFavorite;
     }
   }
@@ -2059,22 +2309,47 @@ class PlayerController extends Notifier<PlayerState> {
   }
 
   Future<List<PlayerQueueItem>> _searchCatalog(String query) async {
+    final trimmed = query.trim();
+    final db = ref.read(appDatabaseProvider);
     final (mode, proxyPort) = _route();
-    final response = await _bridge.catalogSearch(
-      query: query.trim(),
-      limit: 10,
-      mode: mode,
-      socksPort: proxyPort,
-      includeYtm: true,
-    );
-    var tracks = response.tracks;
-    if (tracks.isEmpty) {
-      tracks = await _bridge.ytmSearch(
-        query: query.trim(),
+    var tracks = <rust.CanonicalTrack>[];
+    try {
+      final response = await _bridge.catalogSearch(
+        query: trimmed,
         limit: 10,
         mode: mode,
         socksPort: proxyPort,
+        includeYtm: true,
       );
+      tracks = response.tracks;
+      if (tracks.isEmpty) {
+        tracks = await _bridge.ytmSearch(
+          query: trimmed,
+          limit: 10,
+          mode: mode,
+          socksPort: proxyPort,
+        );
+      }
+    } catch (error) {
+      // Offline/blocked catalog search falls through to the local search cache below.
+      debugPrint(
+        'OmniMusic: catalog search failed, trying cache: ${_describeError(error)}',
+      );
+    }
+    if (tracks.isEmpty) {
+      try {
+        // `track_search_cache` read path with TTL: stale entries are ignored.
+        tracks = await db.searchCachedTracks(query: trimmed, limit: 10);
+        if (tracks.isNotEmpty) {
+          await db.pruneTrackSearchCache();
+        }
+      } catch (error) {
+        debugPrint(
+          'OmniMusic: search cache read skipped: ${_describeError(error)}',
+        );
+      }
+    } else {
+      unawaited(_rememberSearchTracks(db, tracks));
     }
     return [
       for (final t in tracks)
@@ -2084,15 +2359,45 @@ class PlayerController extends Notifier<PlayerState> {
     ];
   }
 
+  Future<void> _rememberSearchTracks(
+    AppDatabase db,
+    List<rust.CanonicalTrack> tracks,
+  ) async {
+    try {
+      for (final track in tracks.take(10)) {
+        final artist = track.artists.isEmpty ? '' : track.artists.first;
+        await db.saveTrackSearchCache(
+          trackKey: _queueDedupeKey(track.title, track.artists),
+          title: track.title,
+          artist: artist,
+        );
+      }
+    } catch (error) {
+      debugPrint(
+        'OmniMusic: search cache write skipped: ${_describeError(error)}',
+      );
+    }
+  }
+
   Future<void> _playFromSearch(String query) async {
     if (query.trim().isEmpty) return;
     try {
       final items = await _searchCatalog(query);
       if (items.isEmpty) return;
       await playQueue(items, startIndex: 0);
-    } catch (_) {
+    } catch (error) {
       // Android Auto search failure must not crash the media service.
+      debugPrint(
+        'OmniMusic: Android Auto search failed: ${_describeError(error)}',
+      );
     }
+  }
+
+  /// Redacts stream URLs and keeps debug logs compact; never pass raw tokens or configs.
+  static String _describeError(Object error) {
+    final text = sanitizePlaybackError(error.toString()).trim();
+    if (text.isEmpty) return error.runtimeType.toString();
+    return text.length <= 200 ? text : '${text.substring(0, 200)}...';
   }
 
   Future<void> _handleCustomAction(String action) async {
@@ -2141,8 +2446,11 @@ class PlayerController extends Notifier<PlayerState> {
           if (replacement.isNotEmpty) {
             await playItem(replacement.first);
           }
-        } catch (_) {
+        } catch (error) {
           // Keep the current track playing if no replacement is available.
+          debugPrint(
+            'OmniMusic: smart replace skipped: ${_describeError(error)}',
+          );
         }
         break;
       default:

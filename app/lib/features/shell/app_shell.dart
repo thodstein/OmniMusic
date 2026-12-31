@@ -473,9 +473,14 @@ class _AppShellState extends ConsumerState<AppShell>
       case OmniHudIntent():
         unawaited(_setHud(action.enabled));
       case OmniPairIntent():
-        ref
-            .read(syncControllerProvider.notifier)
-            .setPeer('${action.addr}:${action.port}');
+        unawaited(
+          ref
+              .read(syncControllerProvider.notifier)
+              .setPeer(
+                '${action.addr}:${action.port}',
+                pairingJson: action.pairingJson,
+              ),
+        );
         final ctx = _navigatorKey.currentContext;
         if (ctx != null) unawaited(ctx.push('/sync'));
       case OmniAlarmIntent():

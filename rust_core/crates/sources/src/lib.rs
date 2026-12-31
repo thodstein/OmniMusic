@@ -16,6 +16,7 @@ pub mod soundcloud;
 pub mod sponsorblock;
 pub mod video_fallback;
 pub mod ytm;
+pub mod ytm_mirrors;
 
 pub use bandcamp::BandcampSource;
 pub use bridges::{parse_bridge_availability, OpenSubsonicSource};
@@ -30,7 +31,11 @@ pub use relay::{parse_relay_endpoints, LosslessRelaySource, RelayEndpoint};
 pub use soundcloud::SoundCloudSource;
 pub use sponsorblock::SponsorBlockClient;
 pub use video_fallback::YoutubeVideoFallback;
-pub use ytm::{parse_player_response, parse_search_response, YtmSource};
+pub use ytm::{
+    parse_player_response, parse_search_response, ytm_diagnostics, YtmDiagnostics, YtmSettings,
+    YtmSource,
+};
+pub use ytm_mirrors::{resolve_via_mirrors, MirrorConfig};
 
 /// Parasite-title filter used by fallback searches (subset of resolver's full filter to avoid a
 /// dependency cycle between `sources` and `resolver`).

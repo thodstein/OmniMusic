@@ -1,6 +1,33 @@
-# OmniMusic 0.6.1 — релизные заметки
+# OmniMusic 0.7.0 — релизные заметки
 
-Дата подготовки: 2026-12-31. Версия: `0.6.1` (schema SQLite v5).
+Дата подготовки: 2026-12-31. Версия: `0.7.0` (schema SQLite v5).
+
+## 0.7.0 — экосистема и закрытие ограничений
+
+- **YouTube Music:** настройки InnerTube-клиентов и зеркал вынесены в `config/endpoints_override.json`;
+  при отказе клиентов трек разрешается через Piped/Invidious (таймауты, cooldown, общий бюджет);
+  счётчики попыток/успехов/ошибок по клиентам и зеркалам доступны в «Диагностике» (сброс).
+- **Скробблинг без ручной возни:** мастер в настройках — Last.fm web-auth (`auth.getToken` →
+  браузер → `auth.getSession`) с парольным fallback, ListenBrainz (`validate-token`), AcoustID
+  user key; понятные сообщения по кодам ошибок Last.fm/AcoustID; распознавание радио использует
+  сохранённый user key.
+- **Без ffmpeg:** FLAC→Opus (RFC 7845 Ogg/Opus, R128 LUFS/true-peak/BPM) и декодирование для
+  анализа — на чистом Rust (`transcode`); **без fpcalc:** Chromaprint считается в процессе
+  (`fingerprint`), `radio_fpcalc_json` оставлен как совместимое имя команды.
+- **TLS синхронизации:** `sync_server` умеет `pem` и `self-signed` сертификаты (HSTS, SPKI
+  fingerprint, SAN для LAN IP), клиент — режимы `system`/`pinned`/`self_signed` с проверкой pin,
+  hostname и срока до отправки пароля; кнопка «Проверить TLS» показывает отпечаток и subject.
+  ACME не вкомпилирован (используйте обратный прокси — описано в `docs/SYNC_SERVER_DEPLOY.md`).
+- **LAN/Jam:** сервер запускается с HMAC-пейрингом (peerId + 32-байтовый токен + fingerprint),
+  опциональным TLS и пейрингом в QR (`omnimusic://pair?...&pairing=...`); запросы подписаны
+  HMAC-SHA256 с nonce и timestamp, защита от replay/stale, `jamMode` передаётся реально.
+- **Плеер:** кроссфейд 0–12 с и micro-fade 5–30 мс; Smart Pre-cache следующих 3 треков; режим
+  «Инкогнито» (без истории, вкусов, скробблов и радио-лога); Smart Autoplay (продолжение волны
+  до 20 треков, остановка после 3 пустых попыток); TTL-кэш поисковых запросов.
+- **Производительность:** `cargo xtask bench --out target/bench-report.json` (10 метрик, бюджеты
+  в `docs/PERFORMANCE.md`), Flutter benchmark-тест 10k, CI job `bench` с артефактом.
+- **Качество:** новый аудит `audit:empty-catch` в `check-all` (20 шагов), исправлены все пустые
+  `catch` в `app/lib`; версии Flutter `0.7.0+11`, native 11/0.7.0, Rust `0.7.0`.
 
 ## 0.6.1 — автообновления: загрузка → проверка SHA-256 → установка
 

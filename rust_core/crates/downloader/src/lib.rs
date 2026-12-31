@@ -1,7 +1,9 @@
 //! Download manager core: atomic streaming downloads, `lofty` tag/cover writing, `.lrc` sidecars,
 //! Smart Pre-cache planning, Storage Manager quotas/LRU pruning, library audit and WAV ringtone
-//! cutting (with waveform peaks). Transcoding to another lossy format uses `ffmpeg` when available
-//! and fails explicitly otherwise (no fake conversion).
+//! cutting (with waveform peaks). FLAC->Opus compression and non-WAV decoding use the built-in
+//! Rust `transcode` crate (Symphonia + rubato + opus-pure, no external process required); an
+//! installed `ffmpeg` is only used as an optional fallback for formats the built-in decoder
+//! cannot handle.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -60,7 +62,7 @@ impl Downloader {
             };
             if !matches_native {
                 return Err(format!(
-                    "format '{requested}' differs from resolved stream codec {actual_label}; install ffmpeg for transcoding"
+                    "format '{requested}' differs from resolved stream codec {actual_label}; request the matching format or transcode separately"
                 ));
             }
         }
@@ -436,31 +438,19 @@ pub fn prune_lru(root: &Path, quota_bytes: u64) -> Vec<String> {
     removed
 }
 
-/// Transcodes FLAC to Opus 256k via an external `ffmpeg` binary when installed.
+/// Transcodes FLAC (or any other supported input) to Opus 256 kbps using the built-in Rust
+/// transcoder; `ffmpeg` is not required.
 pub fn compress_flac_to_opus(flac_path: &Path, out_dir: &Path) -> Result<PathBuf, String> {
     if !flac_path.is_file() {
         return Err("FLAC file not found".into());
     }
-    let ffmpeg = find_in_path("ffmpeg").ok_or_else(|| {
-        "ffmpeg is not installed; FLAC->Opus 256 kbps compression requires ffmpeg in PATH"
-            .to_string()
-    })?;
     std::fs::create_dir_all(out_dir).map_err(|e| e.to_string())?;
     let stem = flac_path
         .file_stem()
         .map(|s| s.to_string_lossy().to_string())
         .unwrap_or_else(|| "track".into());
     let out = out_dir.join(format!("{stem}.opus"));
-    let status = std::process::Command::new(ffmpeg)
-        .args(["-y", "-i"])
-        .arg(flac_path)
-        .args(["-c:a", "libopus", "-b:a", "256k"])
-        .arg(&out)
-        .status()
-        .map_err(|e| format!("failed to run ffmpeg: {e}"))?;
-    if !status.success() || !out.is_file() {
-        return Err("ffmpeg failed to transcode FLAC to Opus".into());
-    }
+    transcode::compress_flac_to_opus(flac_path, &out, 256, None)?;
     Ok(out)
 }
 
@@ -684,13 +674,16 @@ pub fn decode_wav_mono(path: &Path) -> Result<(Vec<f32>, u32), String> {
     Ok((out, info.sample_rate))
 }
 
-/// Resolves an `ffmpeg` executable in `PATH` (used for FLAC->Opus and optional decoding).
+/// Resolves an `ffmpeg` executable in `PATH`. Retained for UI availability status; neither
+/// FLAC->Opus compression nor audio decoding requires `ffmpeg` anymore.
 pub fn find_ffmpeg() -> Option<PathBuf> {
     find_in_path("ffmpeg")
 }
 
-/// Decodes any ffmpeg-supported audio file to mono 22.05 kHz `f32` samples.
-/// WAV files are decoded natively without requiring ffmpeg.
+/// Decodes any supported audio file to mono 22.05 kHz `f32` samples. WAV files use the native
+/// PCM parser, all other formats (FLAC, MP3, AAC, Ogg Vorbis, Ogg Opus, ...) are decoded
+/// in-process by the built-in Symphonia/opus-pure decoder. An installed `ffmpeg` is tried only
+/// as an optional fallback when the built-in decoder does not support a format.
 pub fn decode_audio_mono(
     path: &Path,
     max_samples: Option<usize>,
@@ -716,10 +709,29 @@ pub fn decode_audio_mono(
         }
         return Ok((samples, rate));
     }
-    let ffmpeg = find_ffmpeg().ok_or_else(|| {
-        "cannot decode non-WAV audio without ffmpeg in PATH; install ffmpeg or use a WAV file"
-            .to_string()
-    })?;
+    match transcode::decode_to_mono_at_rate(path, 22_050, max_samples) {
+        Ok(result) => Ok(result),
+        Err(builtin_err) => {
+            let Some(ffmpeg) = find_ffmpeg() else {
+                return Err(format!(
+                    "failed to decode {} with the built-in decoder ({builtin_err}); ffmpeg is not installed",
+                    path.display()
+                ));
+            };
+            decode_audio_mono_ffmpeg(&ffmpeg, path, max_samples).map_err(|ffmpeg_err| {
+                format!(
+                    "built-in decode failed ({builtin_err}); ffmpeg fallback failed ({ffmpeg_err})"
+                )
+            })
+        }
+    }
+}
+
+fn decode_audio_mono_ffmpeg(
+    ffmpeg: &Path,
+    path: &Path,
+    max_samples: Option<usize>,
+) -> Result<(Vec<f32>, u32), String> {
     let mut cmd = std::process::Command::new(ffmpeg);
     cmd.args(["-v", "error", "-i"]).arg(path);
     if let Some(max) = max_samples {
@@ -1298,5 +1310,53 @@ mod tests {
             ))
             .unwrap_err();
         assert!(err.contains("differs from resolved stream codec"));
+    }
+
+    #[test]
+    fn compress_flac_to_opus_works_without_ffmpeg() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("tone.wav");
+        write_test_tone_wav(&wav, 1000, 440.0).unwrap();
+        let out_dir = dir.path().join("compressed");
+        let out = compress_flac_to_opus(&wav, &out_dir).unwrap();
+        assert_eq!(out.file_name().and_then(|n| n.to_str()), Some("tone.opus"));
+        let bytes = std::fs::read(&out).unwrap();
+        assert_eq!(&bytes[..4], b"OggS");
+        assert!(bytes.windows(8).any(|w| w == b"OpusHead"));
+        assert!(bytes.windows(8).any(|w| w == b"OpusTags"));
+        let decoded = transcode::decode_to_pcm(&out).unwrap();
+        assert_eq!(decoded.sample_rate, 48_000);
+        assert_eq!(decoded.channels, 2);
+        assert!(
+            decoded.duration_ms().abs_diff(1000) <= 60,
+            "duration {}",
+            decoded.duration_ms()
+        );
+        let leftover_part = std::fs::read_dir(&out_dir)
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().ends_with(".part"));
+        assert!(!leftover_part);
+        assert!(compress_flac_to_opus(&dir.path().join("missing.flac"), &out_dir).is_err());
+    }
+
+    #[test]
+    fn decode_audio_mono_decodes_opus_in_process_and_honors_max_samples() {
+        let dir = tempfile::tempdir().unwrap();
+        let wav = dir.path().join("src.wav");
+        write_test_tone_wav(&wav, 1000, 440.0).unwrap();
+        let opus = compress_flac_to_opus(&wav, dir.path()).unwrap();
+        let (samples, rate) = decode_audio_mono(&opus, None).unwrap();
+        assert_eq!(rate, 22_050);
+        assert!(
+            (21_500..=22_600).contains(&samples.len()),
+            "decoded mono len {}",
+            samples.len()
+        );
+        assert!(samples.iter().any(|s| s.abs() > 0.1));
+        let (limited, limited_rate) = decode_audio_mono(&opus, Some(4410)).unwrap();
+        assert_eq!(limited_rate, 22_050);
+        assert_eq!(limited.len(), 4410);
+        assert!(decode_audio_mono(&dir.path().join("nope.mp3"), None).is_err());
     }
 }

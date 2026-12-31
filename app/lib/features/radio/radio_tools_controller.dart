@@ -432,10 +432,15 @@ class RadioToolsController extends Notifier<RadioToolsState> {
         key = PublicKeys.acoustidApplicationKey;
       }
       final (mode, proxyPort) = _route();
-      final raw = await _bridge.acoustidLookupJson(
+      final userKey =
+          (await ref.read(secretStoreProvider).read('acoustid.user_key'))
+              ?.trim() ??
+          '';
+      final raw = await _bridge.acoustidLookupJsonWithUserKey(
         fingerprint: fingerprint,
         durationS: duration,
         clientKey: key,
+        userKey: userKey,
         mode: mode,
         socksPort: proxyPort,
       );

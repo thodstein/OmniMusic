@@ -549,3 +549,27 @@ RAM/fps на устройстве (экран/скрипт готовы); дос
 4. Гейты до зелёного: `check-all`, `health-smoke`, `playback-smoke` (серия), `bench`, TLS/LAN-
    тесты, Flutter analyze/test+golden, native ndk/gradle, Windows smoke.
 5. Документация → релиз 0.5.0 → CI/Release → хеши/подпись → финальный отчёт R1…R16.
+
+## 9. Статус выполнения 0.7.0 (2026-12-31)
+
+Релизы 0.5.0, 0.5.1, 0.6.0, 0.6.1 и 0.7.0 выполнены (теги `v0.5.0`…`v0.7.0`, доказательства — в
+`docs/VERIFICATION.md` §11–§15). В 0.7.0 закрыто:
+
+- §4.1 YTM: клиенты/зеркала Piped/Invidious, `YtmSettings` из `config/endpoints_override.json`,
+  диагностика клиентов/зеркал в UI, фикстуры и mock-серверы (полный `rquickjs`/WebView PO-token
+  остаётся не реализован — используется проверенный набор tokenless-клиентов как в 0.6.0).
+- §4.2 трекеры: мастер Last.fm web-auth + fallback, ListenBrainz, AcoustID user key.
+- §4.3/§4.4: без ffmpeg (`transcode`) и без fpcalc (`fingerprint`).
+- §4.5/§4.6: TLS `sync_server` (`pem`/`self-signed`; ACME явно не вкомпилирован), SPKI-пиннинг,
+  LAN HMAC-пейринг + TLS + QR, реальный `jamMode`, LWW; mDNS-анонс и отзыв устройств — нет.
+- §4.7: `cargo xtask bench`, `benches/`, Flutter benchmark, `docs/PERFORMANCE.md`, CI job `bench`.
+- §4.8: `start_stream_recording` делегирован явной ошибкой (устаревший метод трейта),
+  `track_search_cache` читается в поиске/офлайн-fallback, пустые `catch` закрыты и добавлен
+  `audit:empty-catch`; автозаполнение `track_features`/`spectrum_frame` LRU и живой ICY — частично
+  (остаются следующими шагами).
+- P1-хвосты: кроссфейд/микрофейд, pre-cache, Incognito, Smart Autoplay, TTL-кэш поиска.
+- P2-пункты (плагины WASM/QuickJS, lossless-релеи, MPD/TV/Car App/DeviceConnect, Clash API,
+  Discord RPC, плотный Desktop-режим, Share Card, i18n ru/en, полный native-паритет) не выполнены —
+  честно перечислены в `PROGRESS.md` и `docs/VERIFICATION.md` §15.3.
+- Внешние ограничения: нет Android-устройства/DHU/AVRCP; живой YouTube/SoundCloud из РФ недоступен
+  (проверка фикстурами/mock); локальный native `assembleDebug` не запускался (CI job).

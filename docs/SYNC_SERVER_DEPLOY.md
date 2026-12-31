@@ -1,65 +1,159 @@
-# OmniMusic Sync Server — Deployment Guide
+# OmniMusic Sync Server — руководство по развёртыванию
 
-Self-hosted, zero-knowledge encrypted snapshot sync service for OmniMusic. The server is a single
-Rust binary (`sync_server/`, `axum` + `tokio` + bundled SQLite). All tooling in this repository is
-Rust, Dart/Flutter, Kotlin, or POSIX shell: **no Python is required or permitted** (see
-`audit:no-python` in `cargo xtask check-all`).
+Самостоятельно размещаемый (self-hosted) сервис синхронизации с нулевым знанием (zero-knowledge)
+для OmniMusic. Сервер — один бинарник на Rust (`sync_server/`, `axum` + `tokio` + встроенный
+SQLite). Все инструменты в репозитории — Rust, Dart/Flutter, Kotlin или POSIX shell:
+**Python не требуется и запрещён** (проверка `audit:no-python` в `cargo xtask check-all`).
 
-## Zero-knowledge model
+## Модель нулевого знания
 
-The server is deliberately dumb storage:
+Сервер намеренно является «тупым» хранилищем:
 
-- Clients derive an authentication verifier (`auth_hash_hex`) locally from the user's password and
-  send only that verifier to `/api/register` and `/api/login`. The password never leaves the
-  device.
-- The client encrypts the library snapshot locally. The server stores one opaque snapshot per user:
-  `version`, `nonce_hex`, `ciphertext_base64`, `created_at_ms`, `device_id`. It never sees keys,
-  plaintext snapshot data, or decrypted library contents.
-- Login issues a random 32-byte bearer token (hex encoded) with a 30-day expiry. Session tokens are
-  stored in SQLite (`sessions` table) and are bearer credentials: protect the database file.
-- No stream URLs, tokens, VPN configs, or encryption keys are stored in the database. Secrets stay
-  in `flutter_secure_storage` on clients.
-- The server logs no request bodies, auth hashes, tokens, or snapshot ciphertext. Errors are returned
-  as `{"error":"..."}` without internal details.
+- Клиенты локально выводят проверочный хеш (`auth_hash_hex`) из пароля и отправляют на
+  `/api/register` и `/api/login` только его. Пароль никогда не покидает устройство.
+- Клиент локально шифрует снимок библиотеки. Сервер хранит один непрозрачный снимок на
+  пользователя: `version`, `nonce_hex`, `ciphertext_base64`, `created_at_ms`, `device_id`.
+  Он не видит ключей, открытых данных и расшифрованной библиотеки.
+- Вход выдаёт случайный 32-байтный bearer-токен (hex) со сроком 30 дней. Токены сессий
+  хранятся в SQLite (`sessions`) и являются bearer-учётными данными: защищайте файл БД.
+- В БД не хранятся stream URL, токены сторонних сервисов, VPN-конфиги и ключи шифрования.
+  Секреты остаются в `flutter_secure_storage` на клиентах.
+- Сервер не журналирует тела запросов, хеши аутентификации, токены и шифротекст снимков.
+  Ошибки возвращаются как `{"error":"..."}` без внутренних деталей.
 
-Because the server cannot decrypt snapshots, a compromised server exposes metadata (usernames,
-timestamps, device ids, snapshot sizes) but not plaintext library contents.
+Поскольку сервер не может расшифровать снимки, его компрометация раскрывает метаданные
+(имена пользователей, временные метки, id устройств, размеры снимков), но не содержимое
+библиотеки.
 
-## Build
+## Сборка
 
-Requirements: recent stable Rust (1.101+). SQLite is vendored via `rusqlite`'s `bundled` feature.
+Требуется Rust 1.101+ (или свежий стабильный toolchain). SQLite компилируется из встроенных
+исходников через `rusqlite` с фичей `bundled`.
 
 ```sh
 cd sync_server
 cargo build --release --locked
-# binary: target/release/omnimusic-sync-server
+# бинарник: target/release/omnimusic-sync-server
 ```
 
-To install on a server:
+Установка на сервер:
 
 ```sh
 install -Dm755 sync_server/target/release/omnimusic-sync-server \
   /usr/local/bin/omnimusic-sync-server
 ```
 
-The Dockerfile in `sync_server/` is an alternative (multi-stage Rust builder, non-root UID/GID
-`10001:10001`, `/data` volume).
+`Dockerfile` в `sync_server/` — альтернатива (многоступенчатая сборка на Rust, запуск от
+непривилегированного UID/GID `10001:10001`, том `/data`).
 
-## Configuration (environment variables)
+## Конфигурация (переменные окружения и аргументы)
 
-| Variable              | Default                  | Description                                                              |
-| --------------------- | ------------------------ | ------------------------------------------------------------------------ |
-| `OMNIMUSIC_SYNC_DB`   | `omnimusic-sync.sqlite3` | SQLite database path. Missing parent directories are created on startup. |
-| `OMNIMUSIC_SYNC_BIND` | `127.0.0.1:8787`         | TCP listen address. Keep it on loopback behind a TLS proxy.              |
+| Переменная                   | По умолчанию             | Назначение                                                    |
+| ---------------------------- | ------------------------ | ------------------------------------------------------------- |
+| `OMNIMUSIC_SYNC_DB`          | `omnimusic-sync.sqlite3` | Путь к SQLite БД; недостающие каталоги создаются при старте   |
+| `OMNIMUSIC_SYNC_BIND`        | `127.0.0.1:8787`         | Адрес прослушивания TCP                                       |
+| `OMNIMUSIC_SYNC_TLS`         | `off`                    | Режим TLS: `off`, `pem`, `self-signed`, `acme` (см. ниже)     |
+| `OMNIMUSIC_SYNC_CERT`        | —                        | PEM-цепочка сертификата для режима `pem`                      |
+| `OMNIMUSIC_SYNC_KEY`         | —                        | PEM-закрытый ключ для режима `pem`                            |
+| `OMNIMUSIC_SYNC_SELF_SIGNED` | `localhost`              | Список `host[,ip]` для SAN самоподписанного сертификата       |
+| `OMNIMUSIC_SYNC_DATA`        | `data`                   | Каталог данных; самоподписанные файлы пишутся в `<data>/tls/` |
 
-The server speaks plain HTTP and does not terminate TLS. Bind it to `127.0.0.1` and expose it only
-through a TLS-terminating reverse proxy (or a private VPN/mesh).
+Аргументы командной строки:
 
-## systemd service example
+| Аргумент                    | Назначение                                                                 |
+| --------------------------- | -------------------------------------------------------------------------- |
+| `--tls-cert <path>`         | PEM-сертификат (при не заданном `OMNIMUSIC_SYNC_TLS` включает режим `pem`) |
+| `--tls-key <path>`          | PEM-ключ                                                                   |
+| `--self-signed <host[,ip]>` | Сгенерировать/переиспользовать самоподписанный сертификат в `<data>/tls/`  |
+| `--help`                    | Показать справку                                                           |
 
-The service runs as a dedicated unprivileged user and keeps its data under `/var/lib/omnimusic`.
-`StateDirectory` creates the directory with the service user's ownership; the database is created
-on first start.
+Режим TLS определяется так: `OMNIMUSIC_SYNC_TLS`, если задан; иначе `self-signed` при наличии
+`--self-signed`/`OMNIMUSIC_SYNC_SELF_SIGNED`, иначе `pem` при наличии сертификата/ключа,
+иначе `off`.
+
+## Встроенный TLS
+
+Сервер умеет завершать TLS самостоятельно через `axum-server` 0.9.2 + `rustls` (провайдер
+`ring`, без aws-lc toolchain) — reverse proxy в этом случае не обязателен.
+
+### Режим `pem`
+
+Используйте существующие сертификаты (Let's Encrypt/certbot, acme.sh, корпоративный CA):
+
+```sh
+OMNIMUSIC_SYNC_TLS=pem \
+OMNIMUSIC_SYNC_CERT=/etc/omnimusic/fullchain.pem \
+OMNIMUSIC_SYNC_KEY=/etc/omnimusic/privkey.pem \
+OMNIMUSIC_SYNC_BIND=0.0.0.0:8787 \
+/usr/local/bin/omnimusic-sync-server
+```
+
+или:
+
+```sh
+omnimusic-sync-server --tls-cert /etc/omnimusic/fullchain.pem \
+  --tls-key /etc/omnimusic/privkey.pem
+```
+
+При старте сервер печатает SHA-256 SPKI fingerprint сертификата (`TLS SHA-256 SPKI
+fingerprint: <64 hex>`). Он не является секретом и используется для пиннинга на клиентах и
+пейринга. Для `pem` сервер не перечитывает файлы автоматически: после обновления сертификата
+перезапустите сервис. При TLS ответы дополнительно содержат
+`Strict-Transport-Security: max-age=31536000; includeSubDomains`.
+
+### Режим `self-signed`
+
+Подходит для LAN/домашнего сервера без публичного DNS:
+
+```sh
+OMNIMUSIC_SYNC_TLS=self-signed \
+OMNIMUSIC_SYNC_SELF_SIGNED=sync.home.lan,192.168.1.20 \
+OMNIMUSIC_SYNC_BIND=0.0.0.0:8787 \
+OMNIMUSIC_SYNC_DATA=/var/lib/omnimusic \
+/usr/local/bin/omnimusic-sync-server
+```
+
+или `omnimusic-sync-server --self-signed sync.home.lan,192.168.1.20`.
+
+- Сертификат (ECDSA P-256) генерируется через `rcgen` 0.14 (ring, PEM) с SAN: указанные
+  хосты/IP, `localhost`, `127.0.0.1`, `::1` и все обнаруженные LAN IP.
+- Файлы `<data>/tls/cert.pem` и `<data>/tls/key.pem` создаются с правами `0600` на Unix.
+  Если оба файла уже существуют, они переиспользуются (fingerprint стабилен между
+  перезапусками). Чтобы перегенерировать сертификат (например, после смены LAN IP),
+  удалите каталог `<data>/tls/` и перезапустите сервер.
+- В лог выводятся путь к сертификату, список SAN и SHA-256 SPKI fingerprint.
+- Клиенты подключаются по `https://` с режимом `tls_mode = pinned` или `self_signed` и
+  отпечатком из пейринга; `danger_accept_invalid_certs` не используется, проверка hostname
+  и срока действия сертификата сохраняется.
+
+### Пейринг по отпечатку
+
+Отпечаток SPKI (SHA-256) можно передать клиенту в QR/коде пейринга вместе с параметрами
+соединения. Отпечаток вычисляется от DER `SubjectPublicKeyInfo` сертификата сервера:
+
+- сервер печатает его при старте;
+- клиентский Rust API `sync_engine` предоставляет `spki_sha256_hex_from_der`,
+  `spki_sha256_hex_from_pem`, `normalize_spki_fingerprint` и `probe_tls_pinned` (проверка
+  «TLS: срок/цепочка/SPKI»);
+- отпечаток можно вычислить вручную без Python:
+  `openssl x509 -in fullchain.pem -pubkey -noout | openssl pkey -pubin -outform der | sha256sum`.
+
+Если сертификат перевыпущен, отпечаток меняется — обновите пейринг/пин на клиентах.
+
+### Статус ACME
+
+Режим `OMNIMUSIC_SYNC_TLS=acme` **не скомпилирован** в этой сборке: автоматическое получение
+сертификатов через ACME (TLS-ALPN-01 на 443 / HTTP-01 на 80, `rustls-acme`) не доступно.
+При попытке запуска сервер завершается с понятной ошибкой и не создаёт вид, что TLS работает.
+Варианты:
+
+1. Выпустите сертификаты через `certbot`/`acme.sh` и используйте `OMNIMUSIC_SYNC_TLS=pem`
+   (с автоматическим перезапуском сервиса после обновления).
+2. Завершайте TLS на Caddy/nginx/Traefik (ниже) и запускайте сервер в режиме `off` на
+   loopback.
+3. Для LAN используйте `self-signed` с пиннингом.
+
+### systemd (встроенный TLS)
 
 ```ini
 # /etc/systemd/system/omnimusic-sync.service
@@ -74,9 +168,13 @@ User=omnimusic
 Group=omnimusic
 ExecStart=/usr/local/bin/omnimusic-sync-server
 Environment=OMNIMUSIC_SYNC_DB=/var/lib/omnimusic/sync.sqlite3
-Environment=OMNIMUSIC_SYNC_BIND=127.0.0.1:8787
+Environment=OMNIMUSIC_SYNC_BIND=0.0.0.0:8787
+Environment=OMNIMUSIC_SYNC_DATA=/var/lib/omnimusic
+Environment=OMNIMUSIC_SYNC_TLS=pem
+Environment=OMNIMUSIC_SYNC_CERT=/etc/omnimusic/fullchain.pem
+Environment=OMNIMUSIC_SYNC_KEY=/etc/omnimusic/privkey.pem
 
-# Restart on crashes; SIGTERM triggers graceful shutdown in main.rs.
+# Перезапуск при падении; SIGTERM инициирует корректное завершение (graceful shutdown).
 Restart=on-failure
 RestartSec=3
 TimeoutStopSec=30
@@ -85,7 +183,7 @@ StateDirectory=omnimusic
 StateDirectoryMode=0750
 UMask=0077
 
-# Hardening: the server only needs its state directory and outbound-free loopback sockets.
+# Ограничения: серверу нужен только StateDirectory и loopback-сокеты.
 NoNewPrivileges=true
 PrivateTmp=true
 PrivateDevices=true
@@ -105,7 +203,14 @@ AmbientCapabilities=
 WantedBy=multi-user.target
 ```
 
-Setup:
+Для режима `self-signed` достаточно `Environment=OMNIMUSIC_SYNC_TLS=self-signed` и
+`Environment=OMNIMUSIC_SYNC_SELF_SIGNED=sync.home.lan,192.168.1.20` — сертификаты будут
+созданы в `/var/lib/omnimusic/tls/` с правами `0600` (каталог `StateDirectory` принадлежит
+пользователю сервиса). Для `pem` каталог с ключом должен быть доступен только `omnimusic`
+(`chown root:omnimusic`, `chmod 640`), а `ProtectSystem=strict` не мешает чтению
+`/etc/omnimusic`.
+
+Установка:
 
 ```sh
 sudo useradd --system --home /var/lib/omnimusic --shell /usr/sbin/nologin omnimusic
@@ -114,14 +219,38 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now omnimusic-sync
 ```
 
-The database file (plus SQLite `-wal`/`-shm` sidecars) may contain auth hashes and active session
-bearer tokens. Keep the directory mode at `0750`/`0700` and restrict backups accordingly.
+Файл БД (и sidecar-файлы SQLite `-wal`/`-shm`) может содержать хеши аутентификации и
+активные bearer-токены сессий. Держите каталог с правами `0750`/`0700` и ограничивайте
+резервные копии.
 
-## Reverse proxy TLS termination
+### Docker
 
-Never expose the plain HTTP listener directly to the internet: bearer tokens and auth hashes would
-travel in cleartext. The examples below terminate TLS and proxy to `127.0.0.1:8787`, keeping the
-20 MiB request body limit in mind.
+```sh
+docker build -t omnimusic-sync-server ./sync_server
+
+# Встроенный self-signed TLS, данные и сертификат в томе /data
+docker run --rm \
+  -p 0.0.0.0:8787:8787 \
+  -v omnimusic-sync-data:/data \
+  -e OMNIMUSIC_SYNC_TLS=self-signed \
+  -e OMNIMUSIC_SYNC_SELF_SIGNED=sync.home.lan,192.168.1.20 \
+  omnimusic-sync-server
+```
+
+В образе уже заданы `OMNIMUSIC_SYNC_BIND=0.0.0.0:8787`,
+`OMNIMUSIC_SYNC_DB=/data/store/omnimusic-sync.sqlite3`, `VOLUME /data`,
+`EXPOSE 8787`, пользователь `10001:10001`. Для `pem` смонтируйте сертификаты только на
+чтение и задайте `OMNIMUSIC_SYNC_TLS=pem`, `OMNIMUSIC_SYNC_CERT`, `OMNIMUSIC_SYNC_KEY`;
+`OMNIMUSIC_SYNC_DATA=/data` (или другой каталог в томе) нужен для `self-signed`, чтобы
+`<data>/tls/` сохранялся между перезапусками контейнера. При bind-mount хостового каталога
+владелец должен быть UID `10001` (`chown -R 10001:10001 /srv/omnimusic-sync`).
+
+## Альтернатива: TLS на reverse proxy
+
+Если TLS завершается на прокси, запускайте sync_server в режиме `off` только на loopback
+(`OMNIMUSIC_SYNC_BIND=127.0.0.1:8787`): plain HTTP с bearer-токенами и хешами нельзя
+выставлять в недоверенную сеть. Прокси должен принимать тело не меньше 20 MiB, чтобы сервер
+сам возвращал JSON `413`.
 
 ### Caddy
 
@@ -130,7 +259,7 @@ travel in cleartext. The examples below terminate TLS and proxy to `127.0.0.1:87
 sync.example.com {
     encode zstd gzip
 
-    # Handlers enforce a 20 MiB body limit (413 JSON); raise the proxy cap above it.
+    # Сервер сам ограничивает тело 20 MiB (JSON 413); лимит прокси чуть выше.
     request_body {
         max_size 21MB
     }
@@ -139,9 +268,9 @@ sync.example.com {
 }
 ```
 
-Caddy obtains and renews certificates automatically. Do not add `header_up X-Forwarded-For` trust
-assumptions on the server side; the server keys per-IP limits on the TCP peer address, so behind a
-local proxy all proxied clients share the proxy's loopback address (see "Rate limiting" below).
+Caddy автоматически получает и продлевает сертификаты. Сервер ключует rate limit по
+TCP-адресу клиента, поэтому за локальным прокси все клиенты выглядят как loopback (см.
+«Ограничения скорости»).
 
 ### nginx
 
@@ -155,10 +284,9 @@ server {
     ssl_certificate_key /etc/letsencrypt/live/sync.example.com/privkey.pem;
     ssl_protocols       TLSv1.2 TLSv1.3;
 
-    # Slightly above the server's 20 MiB limit so the server returns its JSON 413.
+    # Чуть больше лимита сервера 20 MiB, чтобы сервер вернул свой JSON 413.
     client_max_body_size 21m;
 
-    # Do not log bearer tokens in query strings; these endpoints use headers only.
     access_log /var/log/nginx/omnimusic-sync.access.log;
 
     location / {
@@ -174,75 +302,100 @@ server {
 }
 ```
 
-Enable with `ln -s /etc/nginx/sites-available/omnimusic-sync /etc/nginx/sites-enabled/` and
-`nginx -t && systemctl reload nginx`. Obtain certificates with `certbot` or your CA tooling.
+Включение: `ln -s /etc/nginx/sites-available/omnimusic-sync /etc/nginx/sites-enabled/`,
+затем `nginx -t && systemctl reload nginx`. Сертификаты — `certbot` или ваш CA.
 
-Optional defence in depth: restrict `/api/register` and `/api/login` by source if only a small group
-of devices uses the server, and always require HTTPS (HSTS at the proxy layer).
+### Traefik
 
-## Rate limiting and request limits
+```yaml
+# docker-compose.yml (фрагмент)
+services:
+  sync:
+    image: omnimusic-sync-server
+    environment:
+      OMNIMUSIC_SYNC_TLS: "off"
+      OMNIMUSIC_SYNC_BIND: "0.0.0.0:8787"
+    volumes:
+      - sync-data:/data
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.omnimusic-sync.rule=Host(`sync.example.com`)
+      - traefik.http.routers.omnimusic-sync.entrypoints=websecure
+      - traefik.http.routers.omnimusic-sync.tls.certresolver=letsencrypt
+      - traefik.http.services.omnimusic-sync.loadbalancer.server.port=8787
+```
 
-All limits are in-memory (per process), token-bucket based, and reset on restart. Buckets expire
-after their window and stale entries are pruned periodically (at most every 60 seconds); the map is
-capped at 16,384 buckets (oldest evicted first) to bound memory under abuse.
+Traefik терминирует TLS и сам получает сертификаты (certresolver). Не публикуйте порт
+`8787` контейнера наружу — только через Traefik.
 
-| Scope                     | Default limit        | Key                         |
-| ------------------------- | -------------------- | --------------------------- |
-| `POST /api/register`      | 20 requests / 10 min | client IP                   |
-| `POST /api/login`         | 20 requests / 5 min  | client IP                   |
-| `POST /api/login`         | 8 attempts / 5 min   | username (reset on success) |
-| All other `/api/*` routes | 120 requests / 1 min | client IP                   |
+При любом варианте с прокси включайте HSTS на уровне прокси (встроенный сервер добавляет
+HSTS только при собственном TLS).
 
-- Exceeding a limit returns `429 Too Many Requests` with `{"error":"rate limit exceeded"}` and a
-  `Retry-After` header in seconds.
-- `GET /health` is never rate limited.
-- The per-IP key uses the TCP peer address (`ConnectInfo`). When running behind a local reverse
-  proxy, all clients appear as the proxy address; the per-username login limit still isolates
-  accounts, but the per-IP register/login budget is shared across clients of that proxy. Scale the
-  limits in `sync_server/src/lib.rs` (`RateLimitConfig`) or split proxies per network if needed.
-- Global limits remain enforced independently: request bodies over **20 MiB** get `413` JSON,
-  snapshot ciphertext is capped at **16 MiB**, requests time out after **30 seconds** (`408`), and
-  auth hashes/tokens must be exactly 64 lowercase hex characters and are compared in constant time.
-- Responses include security headers: `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`,
-  `Referrer-Policy: no-referrer`, `Cache-Control: no-store`, and a restrictive
-  `Content-Security-Policy`.
+## Ограничения скорости и запросов
 
-## Health endpoint
+Все лимиты хранятся в памяти процесса (token bucket) и сбрасываются при перезапуске.
+Корзины истекают по окну и периодически чистятся (не чаще раза в 60 секунд); карта
+ограничена 16 384 корзинами (при переполнении вытесняется самая старая) для защиты памяти.
 
-`GET /health` is unauthenticated and returns liveness plus the server version:
+| Область              | Лимит по умолчанию   | Ключ                               |
+| -------------------- | -------------------- | ---------------------------------- |
+| `POST /api/register` | 20 запросов / 10 мин | IP клиента                         |
+| `POST /api/login`    | 20 запросов / 5 мин  | IP клиента                         |
+| `POST /api/login`    | 8 попыток / 5 мин    | username (сбрасывается при успехе) |
+| Остальные `/api/*`   | 120 запросов / 1 мин | IP клиента                         |
+
+- Превышение лимита: `429 Too Many Requests`, `{"error":"rate limit exceeded"}` и заголовок
+  `Retry-After` в секундах.
+- `GET /health` не ограничивается.
+- Ключ IP — адрес TCP-пира (`ConnectInfo`). За локальным reverse proxy все клиенты имеют
+  адрес прокси; лимит по username всё равно изолирует аккаунты, но общий лимит IP делится
+  между клиентами прокси. При необходимости измените `RateLimitConfig` в
+  `sync_server/src/lib.rs` или разделите прокси по сетям.
+- Глобальные лимиты действуют независимо: тело запроса > **20 MiB** → `413` JSON; шифротекст
+  снимка ≤ **16 MiB**; запросы таймаутятся через **30 секунд** (`408`); хеши/токены — ровно
+  64 hex-символа, сравнение постоянного времени.
+- Заголовки безопасности ответов: `X-Content-Type-Options: nosniff`,
+  `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`,
+  `Content-Security-Policy: default-src 'none'; frame-ancestors 'none'`, а при включённом TLS
+  дополнительно `Strict-Transport-Security: max-age=31536000; includeSubDomains`.
+
+## Проверка здоровья
+
+`GET /health` не требует аутентификации и возвращает статус и версию:
 
 ```sh
 curl -fsS http://127.0.0.1:8787/health
 # {"status":"ok","version":"0.1.0"}
+
+# или для встроенного TLS с пиннингом/-k на этапе проверки:
+curl -fsS --cacert /path/to/cert.pem https://sync.example.com:8787/health
 ```
 
-Use it for systemd/proxy/container probes. For a public probe, route `/health` through the proxy or
-check it locally; it does not touch the database.
+Используйте для systemd-проб, прокси и контейнеров. Наружу `/health` можно не публиковать.
 
-## Backing up SQLite
+## Резервное копирование SQLite
 
-The database runs in WAL mode. Do not copy only `omnimusic-sync.sqlite3` while the server is
-running (the newest committed data may live in `-wal`). Use one of these SQL-safe methods, all
-without Python:
+БД работает в режиме WAL. Не копируйте только `omnimusic-sync.sqlite3` при работающем
+сервере (свежие данные могут быть в `-wal`). Используйте безопасные методы, все без Python:
 
-1. Online backup with the SQLite CLI (consistent snapshot, server stays up):
+1. Онлайн-бэкап через SQLite CLI (консистентный снимок, сервер продолжает работу):
 
    ```sh
    sudo -u omnimusic sqlite3 /var/lib/omnimusic/sync.sqlite3 \
      ".backup '/var/backups/omnimusic/sync-$(date +%Y%m%d-%H%M%S).sqlite3'"
    ```
 
-2. Or inside SQLite (`VACUUM INTO` creates a compact copy):
+2. Либо внутри SQLite (`VACUUM INTO` создаёт компактную копию):
 
    ```sh
    sudo -u omnimusic sqlite3 /var/lib/omnimusic/sync.sqlite3 \
      "VACUUM INTO '/var/backups/omnimusic/sync-$(date +%Y%m%d-%H%M%S).sqlite3';"
    ```
 
-3. Offline copy: stop the service (`systemctl stop omnimusic-sync`), copy the `.sqlite3` file plus
-   any `-wal`/`-shm` sidecars, then start it again.
+3. Офлайн-копия: остановите сервис (`systemctl stop omnimusic-sync`), скопируйте
+   `.sqlite3` и sidecar-файлы `-wal`/`-shm`, запустите снова.
 
-Example daily systemd timer using `sqlite3 .backup`:
+Пример ежедневного systemd-таймера с `sqlite3 .backup`:
 
 ```ini
 # /etc/systemd/system/omnimusic-sync-backup.service
@@ -270,21 +423,29 @@ Persistent=true
 WantedBy=timers.target
 ```
 
-Enable with `systemctl enable --now omnimusic-sync-backup.timer`. Backups contain auth hashes and
-active bearer tokens: store them encrypted/restricted, and prune old copies (for example with
-`find /var/backups/omnimusic -name 'sync-*.sqlite3' -mtime +14 -delete`). Restore by stopping the
-service, replacing the database file (removing stale `-wal`/`-shm` sidecars), and starting it.
+Включите: `systemctl enable --now omnimusic-sync-backup.timer`. Бэкапы содержат хеши
+аутентификации и активные bearer-токены: храните их зашифрованными/с ограниченным доступом
+и удаляйте старые копии (например,
+`find /var/backups/omnimusic -name 'sync-*.sqlite3' -mtime +14 -delete`). Восстановление:
+остановите сервис, замените файл БД (удалив устаревшие `-wal`/`-shm`), запустите сервис.
 
-Off-site copy can use any tool you already run (`restic`, `borg`, `rsync` over SSH, or object
-storage). Never commit database files, dumps, or backups to Git.
+Офлайн-копии можно отправлять любым привычным инструментом (`restic`, `borg`, `rsync` по SSH,
+объектное хранилище). Никогда не коммитьте БД, дампы и бэкапы в Git.
 
-## Operational checklist
+## Эксплуатационный чек-лист
 
-- [ ] Binary built from a tagged/audited commit (`cargo test --manifest-path sync_server/Cargo.toml`).
-- [ ] `OMNIMUSIC_SYNC_BIND=127.0.0.1:8787` (loopback only), service runs as unprivileged user.
-- [ ] TLS terminates at Caddy/nginx; plain HTTP is not reachable from untrusted networks.
-- [ ] Database directory permissions restricted (`0750`/`0700`), backups scheduled and encrypted.
-- [ ] `/health` monitored; `429`, `413`, `408` behavior understood by clients (clients retry after
-      `Retry-After`).
-- [ ] No secrets, tokens, VPN configs, or database files committed to the repository; no Python in
-      deployment scripts (Rust/Dart/Kotlin/shell only).
+- [ ] Бинарник собран из отмеченного/проверенного коммита
+      (`cargo test --manifest-path sync_server/Cargo.toml`).
+- [ ] TLS включён одним из способов: `OMNIMUSIC_SYNC_TLS=pem`, `self-signed` (с пиннингом
+      отпечатка на клиентах) или reverse proxy с HSTS; plain HTTP недоступен из недоверенных
+      сетей.
+- [ ] При `off` сервер слушает только `127.0.0.1:8787` и запущен от непривилегированного
+      пользователя.
+- [ ] Файлы ключей и `<data>/tls/` доступны только пользователю сервиса (`0600`/`0640`).
+- [ ] Сертификат/отпечаток SPKI передан клиентам для пиннинга; при перевыпуске сертификата
+      пейринг обновлён.
+- [ ] Каталог БД с правами `0750`/`0700`; бэкапы запланированы и защищены.
+- [ ] `/health` под мониторингом; поведение `429`, `413`, `408` понятно клиентам (повтор
+      после `Retry-After`).
+- [ ] Секреты, токены, VPN-конфиги и файлы БД не закоммичены; в скриптах развёртывания нет
+      Python (только Rust/Dart/Kotlin/shell).

@@ -42,6 +42,8 @@ enum Commands {
     DbMigrationTest(commands::db_migration_test::DbMigrationTestArgs),
     /// Check APK ABI set/size and Windows artifact contents.
     ApkSizeCheck(commands::apk_size_check::ApkSizeCheckArgs),
+    /// Run offline benchmarks (10k wave/resolver/SQLite/stream_cache/router) with CI-safe budgets.
+    Bench(commands::bench::BenchArgs),
 }
 
 fn main() {
@@ -62,6 +64,7 @@ fn main() {
         Commands::BuildRelease(args) => commands::build_release::run(&root, args),
         Commands::DbMigrationTest(args) => commands::db_migration_test::run(&root, args),
         Commands::ApkSizeCheck(args) => commands::apk_size_check::run(&root, args),
+        Commands::Bench(args) => commands::bench::run(&root, args),
     };
     match result {
         Ok(()) => {}

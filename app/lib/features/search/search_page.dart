@@ -188,6 +188,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     });
     final (mode, proxyPort) = _route();
     final bridge = ref.read(coreBridgeProvider);
+    final db = ref.read(appDatabaseProvider);
     await _reloadSubsonic();
     final hasSubsonic = _subsonicBase.isNotEmpty && _subsonicUser.isNotEmpty;
 
@@ -229,7 +230,21 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           catalogFailed = true;
         }
         addTracks(response.tracks);
-      } catch (_) {
+        for (final track in response.tracks.take(30)) {
+          try {
+            await db.saveTrackSearchCache(
+              trackKey:
+                  '${track.title.trim().toLowerCase()}|'
+                  '${track.artists.join(',').trim().toLowerCase()}',
+              title: track.title,
+              artist: track.artists.isEmpty ? '' : track.artists.first,
+            );
+          } catch (error) {
+            debugPrint('OmniMusic: search cache write skipped: $error');
+          }
+        }
+      } catch (error) {
+        debugPrint('OmniMusic: catalog search failed: $error');
         catalogFailed = true;
       }
     }
@@ -267,8 +282,23 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         );
         anyProviderOk = true;
         addTracks(fallback);
-      } catch (_) {
-        // Catalog and fallback both failed; reported below when nothing answered.
+      } catch (error) {
+        debugPrint('OmniMusic: YTM search fallback failed: $error');
+        // Catalog and fallback both failed; try the TTL-search cache below.
+      }
+    }
+
+    if (collected.isEmpty) {
+      try {
+        final cached = await db.searchCachedTracks(query: query, limit: 20);
+        if (cached.isNotEmpty) {
+          anyProviderOk = true;
+          addTracks(cached);
+          notes.add('Офлайн-результаты из локального кэша поиска.');
+          await db.pruneTrackSearchCache();
+        }
+      } catch (error) {
+        debugPrint('OmniMusic: search cache read skipped: $error');
       }
     }
 

@@ -28,10 +28,18 @@ directory by default.
 
 ### Environment variables
 
-| Variable              | Default                  | Description                               |
-| --------------------- | ------------------------ | ----------------------------------------- |
-| `OMNIMUSIC_SYNC_DB`   | `omnimusic-sync.sqlite3` | SQLite database path (created on startup) |
-| `OMNIMUSIC_SYNC_BIND` | `127.0.0.1:8787`         | TCP listen address                        |
+| Variable                     | Default                  | Description                                                       |
+| ---------------------------- | ------------------------ | ----------------------------------------------------------------- |
+| `OMNIMUSIC_SYNC_DB`          | `omnimusic-sync.sqlite3` | SQLite database path (created on startup)                         |
+| `OMNIMUSIC_SYNC_BIND`        | `127.0.0.1:8787`         | TCP listen address                                                |
+| `OMNIMUSIC_SYNC_TLS`         | `off`                    | Transport security: `off`, `pem`, `self-signed` (or `acme` error) |
+| `OMNIMUSIC_SYNC_CERT`        | —                        | PEM certificate chain for `pem` mode                              |
+| `OMNIMUSIC_SYNC_KEY`         | —                        | PEM private key for `pem` mode                                    |
+| `OMNIMUSIC_SYNC_SELF_SIGNED` | `localhost`              | `host[,ip]` list for generated self-signed SANs                   |
+| `OMNIMUSIC_SYNC_DATA`        | `data`                   | Data directory; generated TLS files live in `<data>/tls/`         |
+
+Command-line flags: `--tls-cert <path>`, `--tls-key <path>`, `--self-signed <host[,ip]>`,
+`--help`.
 
 PowerShell example:
 
@@ -41,15 +49,18 @@ $env:OMNIMUSIC_SYNC_BIND = "127.0.0.1:8787"
 cargo run --release --locked
 ```
 
-POSIX shell example:
+POSIX shell example with generated self-signed TLS:
 
 ```sh
-OMNIMUSIC_SYNC_DB=/var/lib/omnimusic/sync.sqlite3 \
-OMNIMUSIC_SYNC_BIND=127.0.0.1:8787 \
+OMNIMUSIC_SYNC_TLS=self-signed \
+OMNIMUSIC_SYNC_SELF_SIGNED=sync.home.lan,192.168.1.20 \
+OMNIMUSIC_SYNC_DATA=/var/lib/omnimusic \
+OMNIMUSIC_SYNC_BIND=0.0.0.0:8787 \
 cargo run --release --locked
 ```
 
-Stop the server with `Ctrl+C` (or `SIGTERM` on Unix). It shuts down gracefully.
+Stop the server with `Ctrl+C` (or `SIGTERM` on Unix). It shuts down gracefully in both plain
+HTTP and TLS modes.
 
 ## Docker
 
@@ -81,9 +92,22 @@ parent directories of `OMNIMUSIC_SYNC_DB` when permitted.
 
 ### Transport security
 
-The server speaks plain HTTP and does not terminate TLS. The listener defaults to loopback for
-local use. For remote access, put it behind a TLS-terminating reverse proxy or a private
-VPN/mesh, and do not expose plain HTTP bearer tokens to untrusted networks.
+The listener defaults to loopback for local use. Three deployment options exist:
+
+- `OMNIMUSIC_SYNC_TLS=pem` with `--tls-cert/--tls-key` (or `OMNIMUSIC_SYNC_CERT/KEY`): built-in
+  TLS 1.2/1.3 via `axum-server` 0.9.2 + `rustls` (ring). The SHA-256 SPKI fingerprint is
+  printed on startup for client pinning; responses include `Strict-Transport-Security`.
+- `OMNIMUSIC_SYNC_TLS=self-signed` (or `--self-signed host[,ip]`): `rcgen` generates an ECDSA
+  P-256 certificate with SANs (configured hosts/IPs, `localhost`, `127.0.0.1`, `::1`, LAN IPs).
+  Files are written to `<data>/tls/cert.pem` and `key.pem` with mode `0600` on Unix and reused
+  on restart while keeping the printed fingerprint stable.
+- `OMNIMUSIC_SYNC_TLS=off` (default): plain HTTP for loopback or a TLS-terminating reverse
+  proxy (Caddy/nginx/Traefik).
+
+`OMNIMUSIC_SYNC_TLS=acme` is not compiled into this build and fails at startup with an explicit
+message; issue certificates with certbot/acme.sh and use `pem`, or terminate TLS at a proxy. See
+`docs/SYNC_SERVER_DEPLOY.md` for systemd/Docker/nginx/Caddy/Traefik examples and fingerprint
+pairing. Never expose plain HTTP bearer tokens to untrusted networks.
 
 ## HTTP API
 
@@ -337,11 +361,18 @@ credentials and token randomness), logout revocation, snapshot round-trip, last-
 rejection, cross-user authorization, snapshot validation, JSON error handling, body-size limits,
 and session expiry.
 
+`tests/tls.rs` starts real TLS listeners and verifies self-signed handshakes with a
+`tokio-rustls` client that trusts the generated certificate, rejection of a wrong hostname, PEM
+file loading, HSTS on TLS responses, and unchanged plain HTTP (`off`) behavior. Unit tests in
+`src/tls.rs` cover SAN construction, fingerprint stability and 0600 permissions on Unix.
+
 Server code layout:
 
 - `src/lib.rs`: database initialization, router, handlers, validation, and unit tests
-- `src/main.rs`: binary entry point, environment configuration, listener, and graceful shutdown
+- `src/tls.rs`: TLS modes, PEM/self-signed material, SPKI fingerprints, SAN discovery
+- `src/main.rs`: binary entry point, CLI/env configuration, HTTP/TLS listeners, graceful shutdown
 - `tests/api.rs`: HTTP-level integration tests
+- `tests/tls.rs`: TLS handshake and PEM/self-signed integration tests
 
 ## License
 

@@ -25,8 +25,8 @@ android {
         applicationId = "dev.thodstein.omnimusic.native"
         minSdk = 26
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.6.1"
+        versionCode = 11
+        versionName = "0.7.0"
         ndk {
             // The native client ships arm64-v8a only (matches libsingbox.so and cargo-ndk output).
             abiFilters += listOf("arm64-v8a")

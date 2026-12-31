@@ -582,9 +582,9 @@ class _DspPageState extends ConsumerState<DspPage> {
                       valueLabel: '${cfg.crossfadeMs} мс',
                       child: Slider(
                         min: 0,
-                        max: 3000,
-                        divisions: 30,
-                        value: cfg.crossfadeMs.clamp(0, 3000).toDouble(),
+                        max: 12000,
+                        divisions: 24,
+                        value: cfg.crossfadeMs.clamp(0, 12000).toDouble(),
                         label: '${cfg.crossfadeMs} мс',
                         onChanged: (v) => controller.update(
                           cfg.copyDsp(crossfadeMs: v.round()),
@@ -595,10 +595,10 @@ class _DspPageState extends ConsumerState<DspPage> {
                       label: 'Micro-fade: ${cfg.microFadeMs} мс',
                       valueLabel: '${cfg.microFadeMs} мс',
                       child: Slider(
-                        min: 50,
-                        max: 500,
-                        divisions: 18,
-                        value: cfg.microFadeMs.clamp(50, 500).toDouble(),
+                        min: 5,
+                        max: 30,
+                        divisions: 25,
+                        value: cfg.microFadeMs.clamp(5, 30).toDouble(),
                         label: '${cfg.microFadeMs} мс',
                         onChanged: (v) => controller.update(
                           cfg.copyDsp(microFadeMs: v.round()),

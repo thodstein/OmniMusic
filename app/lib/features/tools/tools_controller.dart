@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as p;
 
@@ -456,7 +457,10 @@ class ToolsController extends Notifier<ToolsState> {
             'errors': report.sourceErrors,
           }),
         );
-      } catch (_) {}
+      } catch (error) {
+        // Background playlist notification is best-effort; the import itself succeeded.
+        debugPrint('OmniMusic: playlist import notify skipped: $error');
+      }
       state = state.copyWith(
         importReport: report,
         importPlaylistId: playlistId,

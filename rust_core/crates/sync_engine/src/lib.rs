@@ -1,10 +1,13 @@
 //! Zero-knowledge E2EE synchronization, encrypted backups, WebDAV/GitHub zero-server stores and
 //! LAN Connect / Handoff / Jam direct TCP protocol (clock sync for Jam).
 
+pub mod lan;
+pub mod tls_pin;
+
+pub use lan::*;
+pub use tls_pin::*;
+
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, RwLock};
-use std::time::Duration;
 
 use aes_gcm::aead::Aead;
 use aes_gcm::{Aes256Gcm, KeyInit as _, Nonce as AesNonce};
@@ -12,17 +15,12 @@ use argon2::{Algorithm, Argon2, Params, Version};
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 use chacha20poly1305::{XChaCha20Poly1305, XNonce};
-use core_models::{
-    now_ms, ClockSync, EncryptedSnapshot, LanPlaybackState, SyncDocument, SyncKeyMaterial,
-    SyncSession,
-};
+use core_models::{now_ms, EncryptedSnapshot, SyncDocument, SyncKeyMaterial, SyncSession};
 use network::NetworkClient;
 use rand::rngs::OsRng;
 use rand::RngCore;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, TcpStream};
 
 const ARGON_MEM_KIB: u32 = 19_456;
 const ARGON_ITERS: u32 = 2;
@@ -221,18 +219,86 @@ pub fn decrypt_backup(password: &str, envelope_json: &str) -> Result<Vec<u8>, St
 pub struct SyncClient {
     network: NetworkClient,
     server_url: String,
+    tls: SyncTlsConfig,
+    pinned_http: Option<reqwest::Client>,
 }
 
 impl SyncClient {
+    /// Creates a client using system TLS roots for `https://` and the shared network client for
+    /// `http://` (unchanged legacy behaviour).
     pub fn new(network: NetworkClient, server_url: impl Into<String>) -> Self {
         Self {
             network,
             server_url: server_url.into().trim_end_matches('/').to_string(),
+            tls: SyncTlsConfig::system(),
+            pinned_http: None,
         }
+    }
+
+    /// Creates a client with explicit TLS settings. In `pinned`/`self_signed` modes an `https://`
+    /// URL gets a dedicated rustls client that verifies the SPKI pin (hostname and validity are
+    /// still checked). For `http://` URLs the TLS settings do not apply and the plain network
+    /// client is used as before.
+    pub fn with_tls(
+        network: NetworkClient,
+        server_url: impl Into<String>,
+        tls: SyncTlsConfig,
+    ) -> Result<Self, String> {
+        let server_url = server_url.into().trim_end_matches('/').to_string();
+        let is_https = server_url.to_ascii_lowercase().starts_with("https://");
+        let pinned_http = if is_https && tls.requires_pin() {
+            Some(build_pinned_reqwest_client(&tls)?)
+        } else {
+            None
+        };
+        Ok(Self {
+            network,
+            server_url,
+            tls,
+            pinned_http,
+        })
     }
 
     pub fn server_url(&self) -> &str {
         &self.server_url
+    }
+
+    pub fn tls_config(&self) -> &SyncTlsConfig {
+        &self.tls
+    }
+
+    /// True when requests are sent over the pinned rustls HTTP client.
+    pub fn uses_pinned_tls(&self) -> bool {
+        self.pinned_http.is_some()
+    }
+
+    /// Probes the server TLS certificate with the configured pin (handshake only, no
+    /// credentials or HTTP request are sent). Returns `None` for plain HTTP or system TLS.
+    pub async fn probe_server_tls(&self) -> Result<Option<TlsPeerInfo>, String> {
+        if !self.uses_pinned_tls() {
+            return Ok(None);
+        }
+        let parsed = url::Url::parse(&self.server_url)
+            .map_err(|err| format!("invalid sync server URL: {err}"))?;
+        let host = parsed
+            .host_str()
+            .ok_or_else(|| "sync server URL has no host".to_string())?
+            .to_string();
+        let port = parsed
+            .port_or_known_default()
+            .ok_or_else(|| "sync server URL has no port".to_string())?;
+        let pin = self
+            .tls
+            .pin_sha256
+            .as_deref()
+            .ok_or_else(|| "TLS pinning requires a SHA-256 SPKI fingerprint".to_string())?;
+        let info = probe_tls_pinned(&host, port, pin).await?;
+        Ok(Some(info))
+    }
+
+    /// Verifies the pinned TLS handshake before any credentials are transmitted.
+    pub async fn verify_tls(&self) -> Result<(), String> {
+        self.probe_server_tls().await.map(|_| ())
     }
 
     fn bearer(session: &SyncSession) -> std::collections::HashMap<String, String> {
@@ -241,13 +307,67 @@ impl SyncClient {
         h
     }
 
+    async fn pinned_send(
+        &self,
+        method: reqwest::Method,
+        url: &str,
+        body: Option<&Value>,
+        headers: &std::collections::HashMap<String, String>,
+        allow_not_found: bool,
+    ) -> Result<Option<Value>, String> {
+        let client = self
+            .pinned_http
+            .as_ref()
+            .ok_or_else(|| "pinned TLS HTTP client is not configured".to_string())?;
+        let mut request = client.request(method, url);
+        for (key, value) in headers {
+            request = request.header(key.as_str(), value.as_str());
+        }
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|err| format!("sync TLS request failed: {}", err.without_url()))?;
+        let status = response.status();
+        if status.as_u16() == 404 && allow_not_found {
+            return Ok(None);
+        }
+        if !status.is_success() {
+            return Err(format!(
+                "HTTP status {} from {}",
+                status.as_u16(),
+                network::redacted_url(url)
+            ));
+        }
+        let text = response.text().await.unwrap_or_default();
+        if text.trim().is_empty() {
+            Ok(Some(Value::Null))
+        } else {
+            serde_json::from_str::<Value>(&text)
+                .map(Some)
+                .map_err(|err| format!("invalid JSON payload: {err}"))
+        }
+    }
+
     pub async fn register(&self, username: &str, auth_hash_hex: &str) -> Result<(), String> {
         let url = format!("{}/api/register", self.server_url);
-        self.network
-            .post_json(
+        let body = json!({"username": username, "auth_hash_hex": auth_hash_hex});
+        if self.uses_pinned_tls() {
+            self.verify_tls().await?;
+            self.pinned_send(
+                reqwest::Method::POST,
                 &url,
-                &json!({"username": username, "auth_hash_hex": auth_hash_hex}),
+                Some(&body),
+                &std::collections::HashMap::new(),
+                false,
             )
+            .await?;
+            return Ok(());
+        }
+        self.network
+            .post_json(&url, &body)
             .await
             .map_err(|e| e.to_string())?;
         Ok(())
@@ -256,14 +376,25 @@ impl SyncClient {
     pub async fn login(&self, username: &str, password: &str) -> Result<SyncSession, String> {
         let material = derive_key_material(username, password)?;
         let url = format!("{}/api/login", self.server_url);
-        let value = self
-            .network
-            .post_json(
+        let body = json!({"username": username, "auth_hash_hex": material.auth_hash_hex});
+        let value = if self.uses_pinned_tls() {
+            // Pin/hostname are verified by a TLS handshake before the auth hash is sent.
+            self.verify_tls().await?;
+            self.pinned_send(
+                reqwest::Method::POST,
                 &url,
-                &json!({"username": username, "auth_hash_hex": material.auth_hash_hex}),
+                Some(&body),
+                &std::collections::HashMap::new(),
+                false,
             )
-            .await
-            .map_err(|e| e.to_string())?;
+            .await?
+            .unwrap_or(Value::Null)
+        } else {
+            self.network
+                .post_json(&url, &body)
+                .await
+                .map_err(|e| e.to_string())?
+        };
         let token = value
             .get("token")
             .and_then(Value::as_str)
@@ -279,12 +410,23 @@ impl SyncClient {
 
     pub async fn logout(&self, session: &SyncSession) -> Result<(), String> {
         let url = format!("{}/api/logout", self.server_url);
-        let value = self
+        let headers = Self::bearer(session);
+        if self.uses_pinned_tls() {
+            self.pinned_send(
+                reqwest::Method::POST,
+                &url,
+                Some(&json!({})),
+                &headers,
+                false,
+            )
+            .await?;
+            return Ok(());
+        }
+        let _ = self
             .network
-            .post_json_headers(&url, &json!({}), &Self::bearer(session))
+            .post_json_headers(&url, &json!({}), &headers)
             .await
             .map_err(|e| e.to_string())?;
-        let _ = value;
         Ok(())
     }
 
@@ -295,8 +437,14 @@ impl SyncClient {
     ) -> Result<(), String> {
         let url = format!("{}/api/snapshot/{}", self.server_url, session.username);
         let body = serde_json::to_value(snapshot).map_err(|e| e.to_string())?;
+        let headers = Self::bearer(session);
+        if self.uses_pinned_tls() {
+            self.pinned_send(reqwest::Method::PUT, &url, Some(&body), &headers, false)
+                .await?;
+            return Ok(());
+        }
         self.network
-            .put_json_headers(&url, &body, &Self::bearer(session))
+            .put_json_headers(&url, &body, &headers)
             .await
             .map_err(|e| e.to_string())?;
         Ok(())
@@ -304,11 +452,19 @@ impl SyncClient {
 
     pub async fn pull(&self, session: &SyncSession) -> Result<Option<EncryptedSnapshot>, String> {
         let url = format!("{}/api/snapshot/{}", self.server_url, session.username);
-        match self
-            .network
-            .get_json_with_headers(&url, &Self::bearer(session))
-            .await
-        {
+        let headers = Self::bearer(session);
+        if self.uses_pinned_tls() {
+            let Some(value) = self
+                .pinned_send(reqwest::Method::GET, &url, None, &headers, true)
+                .await?
+            else {
+                return Ok(None);
+            };
+            return Ok(Some(
+                serde_json::from_value(value).map_err(|e| format!("invalid snapshot: {e}"))?,
+            ));
+        }
+        match self.network.get_json_with_headers(&url, &headers).await {
             Ok(value) => Ok(Some(
                 serde_json::from_value(value).map_err(|e| format!("invalid snapshot: {e}"))?,
             )),
@@ -457,276 +613,9 @@ impl GitHubStore {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// LAN Connect / Handoff / Jam direct TCP protocol.
-// ---------------------------------------------------------------------------------------------
-
-/// Direct LAN HTTP-less JSON line server exposing playback state for Connect/Handoff/Jam.
-pub struct LanServer {
-    addr: std::net::SocketAddr,
-    state: Arc<RwLock<LanPlaybackState>>,
-    stop: Arc<AtomicBool>,
-    handle: Option<tokio::task::JoinHandle<()>>,
-}
-
-impl LanServer {
-    pub async fn start(port: u16, initial: LanPlaybackState) -> Result<Self, String> {
-        let listener = TcpListener::bind(("0.0.0.0", port))
-            .await
-            .map_err(|e| format!("LAN bind failed: {e}"))?;
-        let addr = listener.local_addr().map_err(|e| e.to_string())?;
-        let state = Arc::new(RwLock::new(initial));
-        let stop = Arc::new(AtomicBool::new(false));
-        let state_task = state.clone();
-        let stop_task = stop.clone();
-        // UDP discovery responder on the same port; clients broadcast OMNIMUSIC_DISCOVER_V1.
-        let udp_stop = stop.clone();
-        let udp = tokio::net::UdpSocket::bind(("0.0.0.0", addr.port()))
-            .await
-            .ok();
-        if let Some(udp) = udp {
-            tokio::spawn(async move {
-                let mut buf = [0u8; 256];
-                loop {
-                    if udp_stop.load(Ordering::SeqCst) {
-                        break;
-                    }
-                    match tokio::time::timeout(Duration::from_millis(500), udp.recv_from(&mut buf))
-                        .await
-                    {
-                        Ok(Ok((len, src))) => {
-                            if &buf[..len] == b"OMNIMUSIC_DISCOVER_V1" {
-                                let _ = udp.send_to(b"OMNIMUSIC_DISCOVER_V1", src).await;
-                            }
-                        }
-                        _ => continue,
-                    }
-                }
-            });
-        }
-        let handle = tokio::spawn(async move {
-            loop {
-                if stop_task.load(Ordering::SeqCst) {
-                    break;
-                }
-                let accept =
-                    tokio::time::timeout(Duration::from_millis(500), listener.accept()).await;
-                let Ok(Ok((stream, _peer))) = accept else {
-                    continue;
-                };
-                let state_conn = state_task.clone();
-                tokio::spawn(async move {
-                    let _ = handle_lan_connection(stream, state_conn).await;
-                });
-            }
-        });
-        Ok(Self {
-            addr,
-            state,
-            stop,
-            handle: Some(handle),
-        })
-    }
-
-    pub fn local_addr(&self) -> std::net::SocketAddr {
-        self.addr
-    }
-
-    /// Loopback address usable for connecting from the same machine when bound to `0.0.0.0`.
-    pub fn connect_addr(&self) -> std::net::SocketAddr {
-        if self.addr.ip().is_unspecified() {
-            std::net::SocketAddr::from(([127, 0, 0, 1], self.addr.port()))
-        } else {
-            self.addr
-        }
-    }
-
-    pub fn state(&self) -> LanPlaybackState {
-        self.state.read().unwrap_or_else(|e| e.into_inner()).clone()
-    }
-
-    pub fn set_state(&self, next: LanPlaybackState) {
-        *self.state.write().unwrap_or_else(|e| e.into_inner()) = next;
-    }
-
-    pub fn stop(mut self) {
-        self.stop.store(true, Ordering::SeqCst);
-        if let Some(handle) = self.handle.take() {
-            handle.abort();
-        }
-    }
-}
-
-async fn handle_lan_connection(
-    stream: TcpStream,
-    state: Arc<RwLock<LanPlaybackState>>,
-) -> Result<(), String> {
-    let (reader, mut writer) = stream.into_split();
-    let mut lines = BufReader::new(reader).lines();
-    while let Some(line) = lines.next_line().await.map_err(|e| e.to_string())? {
-        let value: Value = match serde_json::from_str(&line) {
-            Ok(v) => v,
-            Err(_) => continue,
-        };
-        let response = match value.get("cmd").and_then(Value::as_str) {
-            Some("get") => {
-                let current = state.read().unwrap_or_else(|e| e.into_inner()).clone();
-                json!({"ok": true, "server_time_ms": now_ms(), "state": current})
-            }
-            Some("set") => {
-                let incoming: LanPlaybackState =
-                    serde_json::from_value(value.get("state").cloned().unwrap_or(Value::Null))
-                        .map_err(|e| format!("invalid LAN state: {e}"))?;
-                let mut guard = state.write().unwrap_or_else(|e| e.into_inner());
-                if incoming.updated_at_ms >= guard.updated_at_ms {
-                    *guard = incoming.clone();
-                }
-                json!({"ok": true, "server_time_ms": now_ms(), "state": guard.clone()})
-            }
-            Some("ping") => {
-                let t = value.get("t").and_then(Value::as_i64).unwrap_or(0);
-                json!({"ok": true, "t": t, "server_time_ms": now_ms()})
-            }
-            _ => json!({"ok": false, "error": "unknown command"}),
-        };
-        let mut text = response.to_string();
-        text.push('\n');
-        writer
-            .write_all(text.as_bytes())
-            .await
-            .map_err(|e| e.to_string())?;
-        writer.flush().await.map_err(|e| e.to_string())?;
-    }
-    Ok(())
-}
-
-async fn lan_request(addr: &str, request: &Value) -> Result<Value, String> {
-    let stream = tokio::time::timeout(Duration::from_secs(3), TcpStream::connect(addr))
-        .await
-        .map_err(|_| "LAN connect timed out".to_string())?
-        .map_err(|e| format!("LAN connect failed: {e}"))?;
-    let (reader, mut writer) = stream.into_split();
-    let mut line = request.to_string();
-    line.push('\n');
-    writer
-        .write_all(line.as_bytes())
-        .await
-        .map_err(|e| e.to_string())?;
-    writer.flush().await.map_err(|e| e.to_string())?;
-    let mut lines = BufReader::new(reader).lines();
-    let response = tokio::time::timeout(Duration::from_secs(3), lines.next_line())
-        .await
-        .map_err(|_| "LAN response timed out".to_string())?
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "LAN peer closed connection".to_string())?;
-    serde_json::from_str(&response).map_err(|e| format!("invalid LAN response: {e}"))
-}
-
-/// Fetches the playback state from a LAN peer (`ip:port`).
-pub async fn lan_get_state(addr: &str) -> Result<LanPlaybackState, String> {
-    let value = lan_request(addr, &json!({"cmd": "get"})).await?;
-    serde_json::from_value(value.get("state").cloned().unwrap_or(Value::Null))
-        .map_err(|e| format!("invalid LAN state: {e}"))
-}
-
-/// Pushes playback state to a LAN peer (Handoff / Connect remote control).
-pub async fn lan_set_state(
-    addr: &str,
-    state: &LanPlaybackState,
-) -> Result<LanPlaybackState, String> {
-    let response = lan_request(addr, &json!({"cmd": "set", "state": state})).await?;
-    serde_json::from_value(response.get("state").cloned().unwrap_or(Value::Null))
-        .map_err(|e| format!("invalid LAN state: {e}"))
-}
-
-/// Performs one NTP-style round trip over LAN and returns RTT + clock offset for Jam.
-pub async fn lan_ping(addr: &str) -> Result<ClockSync, String> {
-    let t0 = now_ms();
-    let response = lan_request(addr, &json!({"cmd": "ping", "t": t0})).await?;
-    let t1 = now_ms();
-    let rtt_ms = (t1 - t0).max(0) as u64;
-    let server_time_ms = response
-        .get("server_time_ms")
-        .and_then(Value::as_i64)
-        .ok_or_else(|| "LAN ping response missing server_time_ms".to_string())?;
-    let offset_ms = server_time_ms - (t0 + (t1 - t0) / 2);
-    Ok(ClockSync {
-        rtt_ms,
-        offset_ms,
-        server_time_ms,
-    })
-}
-
-/// Discovers LAN peers on loopback in addition to broadcast (helpers for tests and same-host peers).
-pub async fn lan_discover_with_loopback(timeout_ms: u64, port: u16) -> Vec<String> {
-    let mut peers = lan_discover(timeout_ms, port).await;
-    let loopback = format!("127.0.0.1:{port}");
-    // Always probe loopback directly (same-host peers and tests do not depend on broadcast routing).
-    if let Ok(socket) = tokio::net::UdpSocket::bind("127.0.0.1:0").await {
-        if socket
-            .send_to(b"OMNIMUSIC_DISCOVER_V1", &loopback)
-            .await
-            .is_ok()
-        {
-            let mut buf = [0u8; 256];
-            if let Ok(Ok((len, src))) = tokio::time::timeout(
-                Duration::from_millis(timeout_ms.min(1000)),
-                socket.recv_from(&mut buf),
-            )
-            .await
-            {
-                if &buf[..len] == b"OMNIMUSIC_DISCOVER_V1"
-                    && src.ip().is_loopback()
-                    && !peers.iter().any(|p| p == "127.0.0.1")
-                {
-                    peers.push("127.0.0.1".to_string());
-                }
-            }
-        }
-    }
-    peers
-}
-
-/// Best-effort LAN peer discovery using UDP broadcast; returns responder addresses.
-pub async fn lan_discover(timeout_ms: u64, port: u16) -> Vec<String> {
-    let socket = match tokio::net::UdpSocket::bind("0.0.0.0:0").await {
-        Ok(s) => s,
-        Err(_) => return Vec::new(),
-    };
-    let _ = socket.set_broadcast(true);
-    let broadcast = "255.255.255.255";
-    let msg = b"OMNIMUSIC_DISCOVER_V1";
-    let _ = socket.send_to(msg, format!("{broadcast}:{port}")).await;
-    let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout_ms.min(5000));
-    let mut peers = Vec::new();
-    let mut buf = [0u8; 256];
-    loop {
-        let now = tokio::time::Instant::now();
-        if now >= deadline {
-            break;
-        }
-        match tokio::time::timeout(deadline - now, socket.recv_from(&mut buf)).await {
-            Ok(Ok((len, src))) => {
-                if &buf[..len] == b"OMNIMUSIC_DISCOVER_V1" && !peers.contains(&src.ip().to_string())
-                {
-                    peers.push(src.ip().to_string());
-                }
-            }
-            Ok(Err(_)) => {
-                // On Windows an ICMP port-unreachable can surface as ConnectionReset; keep
-                // collecting replies until the deadline instead of aborting discovery.
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
-            Err(_) => break,
-        }
-    }
-    peers
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core_models::CanonicalTrack;
 
     fn doc(collection: &str, id: &str, payload: &str, updated: i64, deleted: bool) -> SyncDocument {
         SyncDocument {
@@ -803,54 +692,5 @@ mod tests {
         assert!(!enc.contains("tracks"));
         assert_eq!(decrypt_backup("correct horse", &enc).unwrap(), data);
         assert!(decrypt_backup("wrong", &enc).is_err());
-    }
-
-    #[tokio::test]
-    async fn lan_server_handoff_and_clock_sync() {
-        let mut track = CanonicalTrack::new("Song", vec!["Artist".into()]);
-        track.id = "t1".into();
-        let initial = LanPlaybackState {
-            track_id: Some("t1".into()),
-            track: Some(track.clone()),
-            position_ms: 10_000,
-            is_playing: true,
-            volume: 0.8,
-            queue: vec![track.clone()],
-            updated_at_ms: now_ms(),
-            host_name: "Test PC".into(),
-            jam_mode: false,
-        };
-        let server = LanServer::start(0, initial.clone()).await.unwrap();
-        let addr = server.connect_addr().to_string();
-        let fetched = lan_get_state(&addr).await.unwrap();
-        assert_eq!(fetched.track_id.as_deref(), Some("t1"));
-        let mut next = initial.clone();
-        next.position_ms = 42_000;
-        next.updated_at_ms = now_ms() + 10;
-        let pushed = lan_set_state(&addr, &next).await.unwrap();
-        assert_eq!(pushed.position_ms, 42_000);
-        let clock = lan_ping(&addr).await.unwrap();
-        assert!(clock.server_time_ms > 0);
-        server.stop();
-    }
-
-    #[tokio::test]
-    async fn lan_server_answers_udp_discovery() {
-        let initial = LanPlaybackState {
-            track_id: None,
-            track: None,
-            position_ms: 0,
-            is_playing: false,
-            volume: 1.0,
-            queue: vec![],
-            updated_at_ms: now_ms(),
-            host_name: "Discover".into(),
-            jam_mode: false,
-        };
-        let server = LanServer::start(0, initial).await.unwrap();
-        let port = server.local_addr().port();
-        let peers = lan_discover_with_loopback(1200, port).await;
-        assert!(!peers.is_empty(), "peers={peers:?}");
-        server.stop();
     }
 }

@@ -37,7 +37,7 @@ use sources::{
     PodcastClient, SoundCloudSource, YoutubeVideoFallback, YtmSource,
 };
 use sync_engine as sync_core;
-use trackers::{LastFmClient, ListenBrainzClient, ScrobbleTrack};
+use trackers::{AcoustIdClient, LastFmClient, ListenBrainzClient, ScrobbleTrack};
 use updater as updater_core;
 use vpn_engine::{resolve_singbox_binary, validate_loopback_only_config, VpnEngine, VpnSettings};
 use wave_engine as wave_core;
@@ -1082,6 +1082,106 @@ pub async fn listenbrainz_validate_token(
         .map_err(|e| e.to_string())
 }
 
+/// Last.fm web-auth step 1: requests a short-lived request token.
+pub async fn lastfm_auth_token(
+    api_key: String,
+    api_secret: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    let client = network_client(mode, socks_port)?;
+    lastfm_client(client, &api_key, &api_secret)
+        .auth_token()
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Last.fm web-auth step 2: URL the user opens in a browser to authorize the token.
+#[flutter_rust_bridge::frb(sync)]
+pub fn lastfm_auth_url(api_key: String, token: String) -> String {
+    trackers::lastfm_auth_url(&api_key, &token)
+}
+
+/// Last.fm web-auth step 3: exchanges the authorized token for a session key.
+/// Returns JSON `{"key":"...","name":"..."}`.
+pub async fn lastfm_auth_session(
+    api_key: String,
+    api_secret: String,
+    token: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    let client = network_client(mode, socks_port)?;
+    let session = lastfm_client(client, &api_key, &api_secret)
+        .auth_session(&token)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(serde_json::json!({"key": session.key, "name": session.name}).to_string())
+}
+
+/// Last.fm password fallback (`auth.getMobileSession`).
+pub async fn lastfm_mobile_session(
+    api_key: String,
+    api_secret: String,
+    username: String,
+    password: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    let client = network_client(mode, socks_port)?;
+    lastfm_client(client, &api_key, &api_secret)
+        .auth_mobile_session(&username, &password)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Validates a ListenBrainz user token and returns JSON
+/// `{"valid":true,"user_name":"...","message":null}`.
+pub async fn listenbrainz_validate_token_info(
+    token: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    let client = network_client(mode, socks_port)?;
+    let info = ListenBrainzClient::new(client, token)
+        .with_base_url(listenbrainz_base_url())
+        .validate_token_info()
+        .await
+        .map_err(|e| e.to_string())?;
+    serde_json::to_string(&info).map_err(|e| e.to_string())
+}
+
+/// AcoustID lookup with an explicit personal user key (`user=<key>`); error 21 is mapped
+/// to a clear message by the tracker client.
+#[allow(clippy::too_many_arguments)]
+pub async fn acoustid_lookup_json_with_user_key(
+    fingerprint: String,
+    duration_s: u32,
+    client_key: String,
+    user_key: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    if fingerprint.trim().is_empty() || duration_s == 0 {
+        return Err("fingerprint and positive duration are required".into());
+    }
+    let client = network_client(mode, socks_port)?;
+    let lookup = AcoustIdClient::new(client, client_key);
+    let value = if user_key.trim().is_empty() {
+        lookup
+            .acoustid_lookup(&fingerprint, duration_s, None)
+            .await
+            .map_err(|e| e.to_string())?
+    } else {
+        lookup
+            .acoustid_lookup_with_user_key(&fingerprint, duration_s, &user_key)
+            .await
+            .map_err(|e| e.to_string())?
+    };
+    let matches = radio_engine::parse_acoustid_response(&value.to_string())?;
+    serde_json::to_string(&matches).map_err(|e| e.to_string())
+}
+
 #[allow(clippy::too_many_arguments)]
 pub async fn listenbrainz_playing_now(
     token: String,
@@ -1428,8 +1528,9 @@ fn build_cascade_scoped(
         sources.push(Arc::new(LosslessRelaySource::new(client.clone(), relay)));
     }
     let ytm_base = base_for(cfg, "ytm", "https://music.youtube.com");
+    let ytm_settings = sources::ytm::YtmSettings::from_endpoints_config(cfg);
     sources.push(Arc::new(sources::ytm::CachingYtmSource::new(
-        YtmSource::with_base_url(client.clone(), ytm_base.clone()),
+        YtmSource::with_settings(client.clone(), ytm_base.clone(), ytm_settings),
         cache_scope,
     )));
     if allow_video {
@@ -2715,6 +2816,126 @@ pub async fn sync_logout(
     client.logout(&session).await
 }
 
+fn sync_tls_config(
+    tls_mode: Option<String>,
+    tls_pin_sha256: Option<String>,
+) -> Result<sync_core::SyncTlsConfig, String> {
+    let mode = tls_mode.unwrap_or_default();
+    let pin = tls_pin_sha256.unwrap_or_default();
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "" | "system" => Ok(sync_core::SyncTlsConfig::system()),
+        "pinned" => sync_core::SyncTlsConfig::pinned(pin),
+        "self_signed" | "self-signed" => sync_core::SyncTlsConfig::self_signed(pin),
+        other => Err(format!(
+            "unsupported TLS mode '{other}' (expected system|pinned|self_signed)"
+        )),
+    }
+}
+
+/// Registers a sync account over HTTPS with optional SPKI pinning.
+pub async fn sync_register_tls(
+    server_url: String,
+    username: String,
+    password: String,
+    tls_mode: Option<String>,
+    tls_pin_sha256: Option<String>,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<(), String> {
+    let material = sync_core::derive_key_material(&username, &password)?;
+    let client = sync_core::SyncClient::with_tls(
+        network_client(mode, socks_port)?,
+        server_url,
+        sync_tls_config(tls_mode, tls_pin_sha256)?,
+    )?;
+    client.register(&username, &material.auth_hash_hex).await
+}
+
+/// Logs in over HTTPS verifying the TLS pin before sending credentials.
+pub async fn sync_login_tls(
+    server_url: String,
+    username: String,
+    password: String,
+    tls_mode: Option<String>,
+    tls_pin_sha256: Option<String>,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<SyncSession, String> {
+    let client = sync_core::SyncClient::with_tls(
+        network_client(mode, socks_port)?,
+        server_url,
+        sync_tls_config(tls_mode, tls_pin_sha256)?,
+    )?;
+    client.login(&username, &password).await
+}
+
+pub async fn sync_push_tls(
+    session: SyncSession,
+    snapshot: EncryptedSnapshot,
+    tls_mode: Option<String>,
+    tls_pin_sha256: Option<String>,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<(), String> {
+    let client = sync_core::SyncClient::with_tls(
+        network_client(mode, socks_port)?,
+        session.server_url.clone(),
+        sync_tls_config(tls_mode, tls_pin_sha256)?,
+    )?;
+    client.push(&session, &snapshot).await
+}
+
+pub async fn sync_pull_tls(
+    session: SyncSession,
+    tls_mode: Option<String>,
+    tls_pin_sha256: Option<String>,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Option<EncryptedSnapshot>, String> {
+    let client = sync_core::SyncClient::with_tls(
+        network_client(mode, socks_port)?,
+        session.server_url.clone(),
+        sync_tls_config(tls_mode, tls_pin_sha256)?,
+    )?;
+    client.pull(&session).await
+}
+
+pub async fn sync_logout_tls(
+    session: SyncSession,
+    tls_mode: Option<String>,
+    tls_pin_sha256: Option<String>,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<(), String> {
+    let client = sync_core::SyncClient::with_tls(
+        network_client(mode, socks_port)?,
+        session.server_url.clone(),
+        sync_tls_config(tls_mode, tls_pin_sha256)?,
+    )?;
+    client.logout(&session).await
+}
+
+/// Performs a TLS handshake against the sync server with the configured mode/pin and returns
+/// the peer certificate JSON (`spki_sha256_hex`, subject, issuer, validity) or `"none"` for
+/// plain HTTP or system mode.
+pub async fn sync_probe_tls(
+    server_url: String,
+    tls_mode: Option<String>,
+    tls_pin_sha256: Option<String>,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    let client = sync_core::SyncClient::with_tls(
+        network_client(mode, socks_port)?,
+        server_url,
+        sync_tls_config(tls_mode, tls_pin_sha256)?,
+    )?;
+    match client.probe_server_tls().await? {
+        Some(info) => serde_json::to_string(&info).map_err(|e| e.to_string()),
+        None => Ok("none".into()),
+    }
+}
+
 pub async fn sync_webdav_put(
     url: String,
     username: String,
@@ -2841,6 +3062,105 @@ pub async fn lan_client_ping(addr: String) -> Result<ClockSync, String> {
     sync_core::lan_ping(&addr).await
 }
 
+/// Generates a LAN pairing payload JSON `{peerId, lanToken, certFingerprint?}`.
+#[flutter_rust_bridge::frb(sync)]
+pub fn lan_pairing_generate() -> Result<String, String> {
+    sync_core::LanPairing::generate()?.to_json()
+}
+
+/// Parses and normalizes a pairing payload JSON.
+#[flutter_rust_bridge::frb(sync)]
+pub fn lan_pairing_parse(pairing_json: String) -> Result<String, String> {
+    sync_core::LanPairing::from_json(&pairing_json)?
+        .normalized()?
+        .to_json()
+}
+
+/// Starts the internet-facing LAN/Handoff server with HMAC pairing auth and optional TLS.
+/// Returns JSON `{addr, pairing}` (pairing includes the certificate fingerprint when TLS is on).
+pub async fn lan_server_start_authenticated(
+    port: u16,
+    initial: LanPlaybackState,
+    pairing_json: Option<String>,
+    bind_lan: bool,
+    use_tls: bool,
+) -> Result<String, String> {
+    {
+        let mut slot = lan_server_slot().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(old) = slot.take() {
+            old.stop();
+        }
+    }
+    let pairing = match pairing_json.filter(|s| !s.trim().is_empty()) {
+        Some(json) => sync_core::LanPairing::from_json(&json)?,
+        None => sync_core::LanPairing::generate()?,
+    };
+    let bind_ip: std::net::IpAddr = if bind_lan {
+        std::net::Ipv4Addr::UNSPECIFIED.into()
+    } else {
+        std::net::Ipv4Addr::LOCALHOST.into()
+    };
+    let mut config = sync_core::LanServerConfig::with_pairing(bind_ip, port, pairing)?;
+    if use_tls {
+        let identity = sync_core::LanTlsIdentity::generate(&[])?;
+        config = config.with_tls(identity);
+    }
+    let server = sync_core::LanServer::start_with_config(config, initial).await?;
+    let addr = server.connect_addr().to_string();
+    let pairing_json = server
+        .pairing()
+        .and_then(|p| p.to_json().ok())
+        .unwrap_or_default();
+    *lan_server_slot().lock().unwrap_or_else(|e| e.into_inner()) = Some(server);
+    Ok(serde_json::json!({"addr": addr, "pairing": pairing_json}).to_string())
+}
+
+#[flutter_rust_bridge::frb(sync)]
+pub fn lan_server_pairing() -> Option<String> {
+    let slot = lan_server_slot().lock().unwrap_or_else(|e| e.into_inner());
+    slot.as_ref()
+        .and_then(|server| server.pairing())
+        .and_then(|pairing| pairing.to_json().ok())
+}
+
+fn lan_client_for(pairing_json: &str) -> Result<sync_core::LanClient, String> {
+    let pairing = sync_core::LanPairing::from_json(pairing_json)?;
+    sync_core::LanClient::new(pairing)
+}
+
+pub async fn lan_client_get_state_auth(
+    addr: String,
+    pairing_json: String,
+) -> Result<LanPlaybackState, String> {
+    lan_client_for(&pairing_json)?.get_state(&addr).await
+}
+
+pub async fn lan_client_set_state_auth(
+    addr: String,
+    state: LanPlaybackState,
+    pairing_json: String,
+) -> Result<LanPlaybackState, String> {
+    lan_client_for(&pairing_json)?
+        .set_state(&addr, &state)
+        .await
+}
+
+pub async fn lan_client_ping_auth(addr: String, pairing_json: String) -> Result<ClockSync, String> {
+    lan_client_for(&pairing_json)?.ping(&addr).await
+}
+
+/// Serialized YTM diagnostics (client health, mirrors, cooldown counters) for Diagnostics UI.
+#[flutter_rust_bridge::frb(sync)]
+pub fn ytm_diagnostics_json() -> String {
+    serde_json::to_string(&sources::ytm::ytm_diagnostics()).unwrap_or_else(|_| "{}".to_string())
+}
+
+/// Resets YTM client/mirror counters and cooldowns.
+#[flutter_rust_bridge::frb(sync)]
+pub fn reset_ytm_diagnostics() {
+    sources::ytm::reset_ytm_diagnostics();
+}
+
 // ---- Updater / Endpoints hot reload --------------------------------------------------------
 
 pub async fn updater_check(
@@ -2964,17 +3284,6 @@ pub fn endpoints_current_json() -> String {
 }
 
 // ---- Sprint 5-7 follow-up tools: analysis / FFT / tags / QR / LAN discovery / AcoustID ------
-
-fn binary_in_path(name: &str) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(format!("{name}{}", std::env::consts::EXE_SUFFIX));
-        if candidate.is_file() {
-            return Some(candidate);
-        }
-    }
-    None
-}
 
 #[flutter_rust_bridge::frb(sync)]
 pub fn ffmpeg_available() -> bool {
@@ -3102,33 +3411,18 @@ pub async fn lan_discover_hosts(timeout_ms: u64, port: u16) -> Vec<String> {
     sync_core::lan_discover_with_loopback(timeout_ms, port).await
 }
 
-/// Runs external `fpcalc` (Chromaprint, from the `chromaprint`/`libchromaprint-tools`
-/// package) and returns `{"fingerprint":"...","duration":N}`.
+/// Computes the built-in Chromaprint fingerprint (no `fpcalc` binary) and returns
+/// `{"fingerprint":"...","duration":N}`. Kept under the historical command name for API
+/// compatibility.
 pub fn radio_fpcalc_json(path: String) -> Result<String, String> {
     if !Path::new(&path).is_file() {
         return Err(format!("recording not found: {path}"));
     }
-    let fpcalc = binary_in_path("fpcalc").ok_or_else(|| {
-        "fpcalc (Chromaprint) is not installed; install chromaprint/libchromaprint-tools to fingerprint radio recordings"
-            .to_string()
-    })?;
-    let output = std::process::Command::new(fpcalc)
-        .args(["-json"])
-        .arg(&path)
-        .output()
-        .map_err(|e| format!("failed to run fpcalc: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "fpcalc failed: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    let text = String::from_utf8_lossy(&output.stdout);
-    let (fingerprint, duration) = radio_engine::parse_fpcalc_output(&text)?;
-    Ok(serde_json::json!({"fingerprint": fingerprint, "duration": duration}).to_string())
+    radio_engine::fingerprint_file_json(Path::new(&path))
 }
 
-/// Looks up a Chromaprint fingerprint on AcoustID. Requires a real AcoustID application API key.
+/// Looks up a Chromaprint fingerprint on AcoustID. Requires a real AcoustID application API key;
+/// an optional personal user key is sent as `user=<key>` (error 21 mapped to a clear message).
 pub async fn acoustid_lookup_json(
     fingerprint: String,
     duration_s: u32,
@@ -3136,27 +3430,15 @@ pub async fn acoustid_lookup_json(
     mode: VpnMode,
     socks_port: Option<u16>,
 ) -> Result<String, String> {
-    let client_key = core_models::public_keys::resolve_acoustid(&client_key);
-    if fingerprint.trim().is_empty() || duration_s == 0 {
-        return Err("fingerprint and positive duration are required".into());
-    }
-    let client = network_client(mode, socks_port)?;
-    let url = reqwest::Url::parse_with_params(
-        "https://api.acoustid.org/v2/lookup",
-        &[
-            ("client", client_key.trim()),
-            ("duration", &duration_s.to_string()),
-            ("meta", "recordings releasegroups"),
-            ("fingerprint", fingerprint.trim()),
-        ],
+    acoustid_lookup_json_with_user_key(
+        fingerprint,
+        duration_s,
+        client_key,
+        String::new(),
+        mode,
+        socks_port,
     )
-    .map_err(|e| format!("invalid AcoustID URL: {e}"))?;
-    let value = client
-        .get_json(url.as_str())
-        .await
-        .map_err(|e| format!("AcoustID request failed: {e}"))?;
-    let matches = radio_engine::parse_acoustid_response(&value.to_string())?;
-    serde_json::to_string(&matches).map_err(|e| e.to_string())
+    .await
 }
 
 #[cfg(test)]

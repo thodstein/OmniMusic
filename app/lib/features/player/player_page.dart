@@ -180,6 +180,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
   }
 
   void _handleOverflow(String action, PlayerQueueItem? item) {
+    final settings = ref.read(appSettingsProvider.notifier);
     switch (action) {
       case 'save-queue':
         unawaited(_saveQueueAsPlaylist());
@@ -187,6 +188,16 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         _clearQueue();
       case 'lastfm-love':
         if (item != null) unawaited(_love(item));
+      case 'toggle-incognito':
+        unawaited(
+          settings.setIncognito(!ref.read(appSettingsProvider).incognito),
+        );
+      case 'toggle-autoplay':
+        unawaited(
+          settings.setSmartAutoplay(
+            !ref.read(appSettingsProvider).smartAutoplay,
+          ),
+        );
     }
   }
 
@@ -199,6 +210,12 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     final player = ref.watch(playerControllerProvider);
     final visualizerMode = ref.watch(
       appSettingsProvider.select((settings) => settings.visualizerMode),
+    );
+    final incognito = ref.watch(
+      appSettingsProvider.select((settings) => settings.incognito),
+    );
+    final smartAutoplay = ref.watch(
+      appSettingsProvider.select((settings) => settings.smartAutoplay),
     );
     final item = player.current;
     final scheme = Theme.of(context).colorScheme;
@@ -227,7 +244,15 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         Scaffold(
           backgroundColor: Colors.transparent,
           extendBodyBehindAppBar: true,
-          appBar: _buildTopBar(context, player, item, scheme, seed),
+          appBar: _buildTopBar(
+            context,
+            player,
+            item,
+            scheme,
+            seed,
+            incognito: incognito,
+            smartAutoplay: smartAutoplay,
+          ),
           body: item == null
               ? SafeArea(child: _buildEmptyState(context, scheme))
               : _buildContent(
@@ -248,8 +273,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     PlayerState player,
     PlayerQueueItem? item,
     ColorScheme scheme,
-    Color seed,
-  ) {
+    Color seed, {
+    required bool incognito,
+    required bool smartAutoplay,
+  }) {
     final badge = item?.sourceBadge?.trim();
     final favorite = item != null && player.currentFavorite;
     final canFavorite =
@@ -304,6 +331,30 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 ),
               ),
             ),
+          if (incognito)
+            Padding(
+              padding: const EdgeInsets.only(top: 1),
+              child: Row(
+                key: const ValueKey('incognito-badge'),
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.visibility_off_rounded,
+                    size: 12,
+                    color: scheme.primary,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    'Инкогнито',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: scheme.primary,
+                    ),
+                  ),
+                ],
+              ),
+            ),
         ],
       ),
       actions: [
@@ -346,6 +397,48 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
           ),
           onSelected: (action) => _handleOverflow(action, item),
           itemBuilder: (_) => [
+            PopupMenuItem<String>(
+              key: const ValueKey('player-incognito-toggle'),
+              value: 'toggle-incognito',
+              child: Row(
+                children: [
+                  Icon(
+                    incognito
+                        ? Icons.visibility_off_rounded
+                        : Icons.visibility_off_outlined,
+                    size: 20,
+                  ),
+                  const SizedBox(width: OmniSpace.sm),
+                  Flexible(
+                    child: Text(
+                      incognito ? 'Инкогнито: вкл' : 'Инкогнито: выкл',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            PopupMenuItem<String>(
+              key: const ValueKey('player-autoplay-toggle'),
+              value: 'toggle-autoplay',
+              child: Row(
+                children: [
+                  Icon(
+                    smartAutoplay
+                        ? Icons.auto_awesome_rounded
+                        : Icons.auto_awesome_outlined,
+                    size: 20,
+                  ),
+                  const SizedBox(width: OmniSpace.sm),
+                  Flexible(
+                    child: Text(
+                      smartAutoplay
+                          ? 'Smart Autoplay: вкл'
+                          : 'Smart Autoplay: выкл',
+                    ),
+                  ),
+                ],
+              ),
+            ),
             PopupMenuItem<String>(
               key: const ValueKey('player-lastfm-love'),
               value: 'lastfm-love',

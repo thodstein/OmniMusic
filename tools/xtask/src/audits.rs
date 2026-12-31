@@ -106,6 +106,31 @@ fn strip_comment(line: &str) -> &str {
     }
 }
 
+/// Dart production code must not silently swallow errors with `catch (_) {}` (empty body).
+pub fn audit_empty_catch(root: &Path) -> Vec<String> {
+    let mut issues = Vec::new();
+    let empty_catch_re = Regex::new(r"catch\s*\([^)]*\)\s*\{\s*\}").expect("valid regex");
+    for path in project_files(root) {
+        let rel = relative(root, &path);
+        if !rel.starts_with("app/lib/") || !rel.ends_with(".dart") {
+            continue;
+        }
+        if rel.starts_with("app/lib/src/rust/") {
+            continue;
+        }
+        let Ok(text) = fs::read_to_string(&path) else {
+            continue;
+        };
+        for matched in empty_catch_re.find_iter(&text) {
+            let line = text[..matched.start()].matches('\n').count() + 1;
+            issues.push(format!(
+                "{rel}:{line}: empty catch block silently swallows errors (add a comment and log)"
+            ));
+        }
+    }
+    issues
+}
+
 /// No `.py/.pyw/.pyc` files, no Python shebangs, no Python invocations in workflows or scripts.
 pub fn audit_no_python(root: &Path) -> Vec<String> {
     let mut issues = Vec::new();

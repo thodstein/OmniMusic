@@ -1,0 +1,29 @@
+[package]
+name = "omnimusic-bench"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Offline performance benchmarks for OmniMusic core crates and the shared SQLite schema"
+publish = false
+
+# Standalone workspace: path dependencies point into `rust_core/` without modifying its manifest.
+[workspace]
+
+[[bin]]
+name = "omnimusic-bench"
+path = "src/main.rs"
+
+[dependencies]
+clap = { version = "4", features = ["derive"] }
+core_models = { path = "../rust_core/crates/core_models" }
+network = { path = "../rust_core/crates/network" }
+resolver = { path = "../rust_core/crates/resolver" }
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+wave_engine = { path = "../rust_core/crates/wave_engine" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

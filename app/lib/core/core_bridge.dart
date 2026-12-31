@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -738,6 +739,81 @@ abstract class CoreBridge {
     required rust.VpnMode mode,
     int? socksPort,
   }) => rust.syncLogout(session: session, mode: mode, socksPort: socksPort);
+
+  // ---- 0.7.0: TLS pinning for the sync server (default implementations delegate to the
+  // plain HTTP path so existing test fakes keep working) ----
+
+  /// Registers over HTTPS with optional `tlsMode` (`system|pinned|self_signed`) and SPKI pin.
+  Future<void> syncRegisterTls({
+    required String serverUrl,
+    required String username,
+    required String password,
+    String? tlsMode,
+    String? tlsPinSha256,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => syncRegister(
+    serverUrl: serverUrl,
+    username: username,
+    password: password,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  Future<rust.SyncSession> syncLoginTls({
+    required String serverUrl,
+    required String username,
+    required String password,
+    String? tlsMode,
+    String? tlsPinSha256,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => syncLogin(
+    serverUrl: serverUrl,
+    username: username,
+    password: password,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  Future<void> syncPushTls({
+    required rust.SyncSession session,
+    required rust.EncryptedSnapshot snapshot,
+    String? tlsMode,
+    String? tlsPinSha256,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => syncPush(
+    session: session,
+    snapshot: snapshot,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  Future<rust.EncryptedSnapshot?> syncPullTls({
+    required rust.SyncSession session,
+    String? tlsMode,
+    String? tlsPinSha256,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => syncPull(session: session, mode: mode, socksPort: socksPort);
+
+  Future<void> syncLogoutTls({
+    required rust.SyncSession session,
+    String? tlsMode,
+    String? tlsPinSha256,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => syncLogout(session: session, mode: mode, socksPort: socksPort);
+
+  /// Probes the server certificate (returns certificate JSON, or `none` for plain HTTP).
+  Future<String> syncProbeTls({
+    required String serverUrl,
+    String? tlsMode,
+    String? tlsPinSha256,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => 'none';
   Future<void> syncWebdavPut({
     required String url,
     required String username,
@@ -822,6 +898,52 @@ abstract class CoreBridge {
   }) => rust.lanClientSetState(addr: addr, state: state);
   Future<rust.ClockSync> lanClientPing({required String addr}) =>
       rust.lanClientPing(addr: addr);
+
+  // ---- 0.7.0: LAN pairing + HMAC auth + TLS. Default implementations keep the legacy
+  // un-authenticated loopback protocol so existing test fakes keep working. ----
+
+  /// Generates a LAN pairing payload JSON `{peerId, lanToken, certFingerprint?}`.
+  String lanPairingGenerate() => '';
+  String lanPairingParse({required String pairingJson}) {
+    final trimmed = pairingJson.trim();
+    if (trimmed.isEmpty) {
+      throw ArgumentError('Пустой пейринг LAN');
+    }
+    jsonDecode(trimmed);
+    return trimmed;
+  }
+
+  /// Starts the LAN server with HMAC pairing auth (and optional TLS). Returns JSON
+  /// `{addr, pairing}`. Default delegates to the legacy loopback-only server.
+  Future<String> lanServerStartAuth({
+    required int port,
+    required rust.LanPlaybackState initial,
+    String? pairingJson,
+    bool bindLan = true,
+    bool useTls = false,
+  }) async {
+    final addr = await lanServerStart(port: port, initial: initial);
+    return jsonEncode({'addr': addr, 'pairing': pairingJson ?? ''});
+  }
+
+  String? lanServerPairing() => null;
+  Future<rust.LanPlaybackState> lanClientGetStateAuth({
+    required String addr,
+    String? pairingJson,
+  }) => lanClientGetState(addr: addr);
+  Future<rust.LanPlaybackState> lanClientSetStateAuth({
+    required String addr,
+    required rust.LanPlaybackState state,
+    String? pairingJson,
+  }) => lanClientSetState(addr: addr, state: state);
+  Future<rust.ClockSync> lanClientPingAuth({
+    required String addr,
+    String? pairingJson,
+  }) => lanClientPing(addr: addr);
+
+  /// Serialized YTM InnerTube/mirror diagnostics for the Diagnostics screen.
+  String ytmDiagnosticsJson() => '{}';
+  void resetYtmDiagnostics() {}
 
   // ---- Sprint 7: updater / endpoints ----------------------------------------------------------
   Future<rust.UpdateCheck> updaterCheck({
@@ -927,6 +1049,98 @@ abstract class CoreBridge {
     mode: mode,
     socksPort: socksPort,
   );
+
+  // ---- 0.5.0: tracker onboarding (Last.fm web auth, ListenBrainz token info, AcoustID user key) ----
+
+  /// Requests a Last.fm temporary token via `auth.getToken` (signed GET in the Rust core).
+  Future<String> lastfmAuthToken({
+    required String apiKey,
+    required String apiSecret,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.lastfmAuthToken(
+    apiKey: apiKey,
+    apiSecret: apiSecret,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  /// Builds the Last.fm authorization URL for a token (same format as Rust `lastfm_auth_url`).
+  String lastfmAuthUrl({required String apiKey, required String token}) {
+    return Uri(
+      scheme: 'https',
+      host: 'www.last.fm',
+      path: '/api/auth/',
+      queryParameters: {'api_key': apiKey.trim(), 'token': token.trim()},
+    ).toString();
+  }
+
+  /// Exchanges an approved token for a session key via `auth.getSession`.
+  Future<({String sessionKey, String username})> lastfmAuthSession({
+    required String apiKey,
+    required String apiSecret,
+    required String token,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async {
+    final raw = await rust.lastfmAuthSession(
+      apiKey: apiKey,
+      apiSecret: apiSecret,
+      token: token,
+      mode: mode,
+      socksPort: socksPort,
+    );
+    final map = (jsonDecode(raw) as Map).cast<String, dynamic>();
+    return (
+      sessionKey: (map['key'] ?? '').toString(),
+      username: (map['name'] ?? '').toString(),
+    );
+  }
+
+  /// Validates a ListenBrainz user token with a single `validate-token` request.
+  Future<({bool valid, String username, String? message})>
+  listenbrainzValidateTokenInfo({
+    required String token,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async {
+    final username = await listenbrainzValidateToken(
+      token: token,
+      mode: mode,
+      socksPort: socksPort,
+    );
+    return (valid: true, username: username, message: 'Токен действителен');
+  }
+
+  /// AcoustID lookup that sends `user=<userKey>` when a personal user key is provided.
+  ///
+  /// An empty [userKey] keeps the legacy app-key-only behaviour.
+  Future<String> acoustidLookupJsonWithUserKey({
+    required String fingerprint,
+    required int durationS,
+    required String clientKey,
+    required String userKey,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) {
+    if (userKey.trim().isEmpty) {
+      return acoustidLookupJson(
+        fingerprint: fingerprint,
+        durationS: durationS,
+        clientKey: clientKey,
+        mode: mode,
+        socksPort: socksPort,
+      );
+    }
+    return rust.acoustidLookupJsonWithUserKey(
+      fingerprint: fingerprint,
+      durationS: durationS,
+      clientKey: clientKey,
+      userKey: userKey,
+      mode: mode,
+      socksPort: socksPort,
+    );
+  }
 }
 
 /// Production implementation backed by the Rust core (`core_api`).
@@ -1025,6 +1239,194 @@ class NativeCoreBridge extends CoreBridge {
   @override
   void vpnValidateConfig(String jsonConfig) =>
       rust.vpnValidateConfig(jsonConfig: jsonConfig);
+
+  @override
+  Future<({bool valid, String username, String? message})>
+  listenbrainzValidateTokenInfo({
+    required String token,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async {
+    final raw = await rust.listenbrainzValidateTokenInfo(
+      token: token,
+      mode: mode,
+      socksPort: socksPort,
+    );
+    final map = (jsonDecode(raw) as Map).cast<String, dynamic>();
+    return (
+      valid: map['valid'] == true,
+      username: (map['user_name'] ?? '').toString(),
+      message: map['message']?.toString(),
+    );
+  }
+
+  @override
+  Future<void> syncRegisterTls({
+    required String serverUrl,
+    required String username,
+    required String password,
+    String? tlsMode,
+    String? tlsPinSha256,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.syncRegisterTls(
+    serverUrl: serverUrl,
+    username: username,
+    password: password,
+    tlsMode: tlsMode,
+    tlsPinSha256: tlsPinSha256,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<rust.SyncSession> syncLoginTls({
+    required String serverUrl,
+    required String username,
+    required String password,
+    String? tlsMode,
+    String? tlsPinSha256,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.syncLoginTls(
+    serverUrl: serverUrl,
+    username: username,
+    password: password,
+    tlsMode: tlsMode,
+    tlsPinSha256: tlsPinSha256,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<void> syncPushTls({
+    required rust.SyncSession session,
+    required rust.EncryptedSnapshot snapshot,
+    String? tlsMode,
+    String? tlsPinSha256,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.syncPushTls(
+    session: session,
+    snapshot: snapshot,
+    tlsMode: tlsMode,
+    tlsPinSha256: tlsPinSha256,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<rust.EncryptedSnapshot?> syncPullTls({
+    required rust.SyncSession session,
+    String? tlsMode,
+    String? tlsPinSha256,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.syncPullTls(
+    session: session,
+    tlsMode: tlsMode,
+    tlsPinSha256: tlsPinSha256,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<void> syncLogoutTls({
+    required rust.SyncSession session,
+    String? tlsMode,
+    String? tlsPinSha256,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.syncLogoutTls(
+    session: session,
+    tlsMode: tlsMode,
+    tlsPinSha256: tlsPinSha256,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<String> syncProbeTls({
+    required String serverUrl,
+    String? tlsMode,
+    String? tlsPinSha256,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.syncProbeTls(
+    serverUrl: serverUrl,
+    tlsMode: tlsMode,
+    tlsPinSha256: tlsPinSha256,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  String lanPairingGenerate() => rust.lanPairingGenerate();
+
+  @override
+  String lanPairingParse({required String pairingJson}) =>
+      rust.lanPairingParse(pairingJson: pairingJson);
+
+  @override
+  Future<String> lanServerStartAuth({
+    required int port,
+    required rust.LanPlaybackState initial,
+    String? pairingJson,
+    bool bindLan = true,
+    bool useTls = false,
+  }) => rust.lanServerStartAuthenticated(
+    port: port,
+    initial: initial,
+    pairingJson: pairingJson,
+    bindLan: bindLan,
+    useTls: useTls,
+  );
+
+  @override
+  String? lanServerPairing() => rust.lanServerPairing();
+
+  @override
+  Future<rust.LanPlaybackState> lanClientGetStateAuth({
+    required String addr,
+    String? pairingJson,
+  }) {
+    final pairing = (pairingJson ?? '').trim();
+    if (pairing.isEmpty) return rust.lanClientGetState(addr: addr);
+    return rust.lanClientGetStateAuth(addr: addr, pairingJson: pairing);
+  }
+
+  @override
+  Future<rust.LanPlaybackState> lanClientSetStateAuth({
+    required String addr,
+    required rust.LanPlaybackState state,
+    String? pairingJson,
+  }) {
+    final pairing = (pairingJson ?? '').trim();
+    if (pairing.isEmpty) {
+      return rust.lanClientSetState(addr: addr, state: state);
+    }
+    return rust.lanClientSetStateAuth(
+      addr: addr,
+      state: state,
+      pairingJson: pairing,
+    );
+  }
+
+  @override
+  Future<rust.ClockSync> lanClientPingAuth({
+    required String addr,
+    String? pairingJson,
+  }) {
+    final pairing = (pairingJson ?? '').trim();
+    if (pairing.isEmpty) return rust.lanClientPing(addr: addr);
+    return rust.lanClientPingAuth(addr: addr, pairingJson: pairing);
+  }
+
+  @override
+  String ytmDiagnosticsJson() => rust.ytmDiagnosticsJson();
+
+  @override
+  void resetYtmDiagnostics() => rust.resetYtmDiagnostics();
 }
 
 /// Default provider; `main()` wires the initialized Rust bridge, tests override with a fake.

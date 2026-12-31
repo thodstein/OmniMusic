@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/app_settings.dart';
@@ -171,8 +172,11 @@ class WaveController extends Notifier<WaveState> {
       if (decoded is List) {
         return _dedupeArtists(decoded.whereType<String>());
       }
-    } catch (_) {
+    } catch (error) {
       // Corrupt exclusion list falls back to the in-memory configuration.
+      debugPrint(
+        'OmniMusic: wave exclusions load skipped (${error.runtimeType})',
+      );
     }
     return const [];
   }
@@ -182,8 +186,11 @@ class WaveController extends Notifier<WaveState> {
       await ref
           .read(appDatabaseProvider)
           .setSetting(_excludedArtistsKey, jsonEncode(artists));
-    } catch (_) {
+    } catch (error) {
       // Best-effort persistence: the in-memory exclusions still apply.
+      debugPrint(
+        'OmniMusic: wave exclusions save skipped (${error.runtimeType})',
+      );
     }
   }
 
@@ -451,6 +458,76 @@ class WaveController extends Notifier<WaveState> {
     } catch (error) {
       state = state.copyWith(busy: false, error: 'Волна: $error');
     }
+  }
+
+  /// Generates up to [limit] continuation tracks for Smart Autoplay seeded by the current
+  /// track's artist/title. Uses the persisted wave config, taste profile, bans and history;
+  /// expands online candidates only when Eco/Travel (low power) is off. Never mutates plan state.
+  Future<List<rust.CanonicalTrack>> autoplayContinuation({
+    required String artist,
+    required String title,
+    int limit = 20,
+  }) async {
+    final safeLimit = limit.clamp(1, 20);
+    await refresh();
+    final settings = ref.read(appSettingsProvider);
+    final pool = <rust.CanonicalTrack>[...state.candidates];
+    final seen = {for (final t in pool) _dedupeKey(t.title, t.artists)};
+    if (!settings.lowPower) {
+      final (mode, proxy) = _route();
+      final seeds = <String>{
+        if (artist.trim().isNotEmpty) artist.trim(),
+        if (artist.trim().isNotEmpty && title.trim().isNotEmpty)
+          '${artist.trim()} ${title.trim()}',
+      }.take(2).toList();
+      if (seeds.isNotEmpty) {
+        final responses = await Future.wait([
+          for (final query in seeds)
+            _bridge
+                .catalogSearch(
+                  query: query,
+                  limit: 12,
+                  mode: mode,
+                  socksPort: proxy,
+                  includeYtm: true,
+                )
+                .then<({String query, rust.CatalogSearchResponse response})>(
+                  (response) => (query: query, response: response),
+                )
+                .catchError(
+                  (_) => (query: query, response: _emptyCatalogResponse()),
+                ),
+        ]);
+        for (final entry in responses) {
+          for (final track in entry.response.tracks) {
+            if (track.title.trim().isEmpty) continue;
+            if (track.title.trim().toLowerCase() == entry.query.toLowerCase()) {
+              continue;
+            }
+            if (seen.add(_dedupeKey(track.title, track.artists))) {
+              pool.add(track);
+            }
+          }
+        }
+      }
+    }
+    if (pool.isEmpty) return const [];
+    final profile = rust.TasteProfile(
+      weights: state.weights,
+      updatedAtMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    final plan = _bridge.waveGenerate(
+      config: state.config,
+      candidates: pool,
+      profile: profile,
+      history: state.history,
+      bannedKeys: state.bans,
+      nowMs: DateTime.now().millisecondsSinceEpoch,
+    );
+    return plan.tracks
+        .where((track) => track.title.trim().isNotEmpty)
+        .take(safeLimit)
+        .toList();
   }
 
   void playWave() {
