@@ -1085,8 +1085,19 @@ async fn set_saved_uses_gql_mutations_and_falls_back_to_rest() {
     );
 }
 
+/// Serializes tests that mutate the process-wide Spotify shared auth cache: the cache is a
+/// global singleton, so an unrelated test calling `clear_spotify_auth_cache()` concurrently would
+/// invalidate the entries and request counters this test asserts on.
+async fn shared_auth_cache_test_lock() -> tokio::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::OnceLock<tokio::sync::Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await
+}
+
 #[tokio::test]
 async fn shared_auth_cache_reuses_nuance_and_token_for_the_same_credentials() {
+    let _guard = shared_auth_cache_test_lock().await;
     let server =
         MockServer::start(|req| spotify_auth(req).unwrap_or_else(|| MockResponse::empty(404)))
             .await;
@@ -1186,6 +1197,7 @@ async fn shared_auth_cache_reuses_nuance_and_token_for_the_same_credentials() {
 
 #[tokio::test]
 async fn shared_auth_cache_clears_nuance_after_a_failed_session() {
+    let _guard = shared_auth_cache_test_lock().await;
     let server = MockServer::start(|req| match (req.method.as_str(), req.path()) {
         ("GET", "/gist") => spotify_auth(req).unwrap_or_else(|| MockResponse::empty(404)),
         ("GET", "/server-time") => spotify_auth(req).unwrap_or_else(|| MockResponse::empty(404)),
