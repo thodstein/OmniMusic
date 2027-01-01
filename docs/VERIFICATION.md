@@ -1063,7 +1063,8 @@ signature ... ED25519 SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`), по
 - **Флейк-фикс после релиза:** CI docs-коммита `e9a87fa` (run `53075115227`) упал на
   `rust:test (rust_core)` в новом тесте `api::tests::cancellable_downloads_are_isolated_by_cancel_key_not_track_id`:
   `wait_for_active` не успевал увидеть задачи активными: крошечный WAV-фикстур мог полностью
-  скачаться между опросами (а `sleep`-вариант на быстром раннере гарантированно пропускал
-  регистрацию). Исправлено: фикстура 3 с (несколько 64 KiB чанков), `yield_now`-цикл с
-  дедлайном 15 c; локально `cargo test -p core_api --lib` — 13 passed ×8 прогонов,
-  `clippy -D warnings` — чисто.
+  скачаться между опросами (а промежуточный `sleep`-вариант, run `53076858614`, на быстром
+  раннере гарантированно пропускал регистрацию). Исправлено: фикстура 3 с (несколько 64 KiB
+  чанков), `yield_now`-цикл с дедлайном 15 c; локально `cargo test -p core_api --lib` — 13
+  passed ×8 прогонов, `clippy -D warnings` — чисто. Финальный коммит `9d5568eb0cc1a5167b4a6b0f00ae658e200ef9c5`,
+  CI run `53078378835` — **success** (check-all, native-android, bench); рабочее дерево чистое.
