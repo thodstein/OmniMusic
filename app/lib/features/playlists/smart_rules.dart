@@ -702,23 +702,43 @@ List<rust.CanonicalTrack> evaluateLegacySmartRules(
   );
 }
 
-/// Compact Russian summary of a v1 ruleset for cards and hints.
-String describeSmartRuleset(SmartRuleset ruleset) {
-  if (ruleset.rules.isEmpty) {
-    return 'Правила не заданы — треков не будет';
+String _substituteArgs(String template, List<Object?> args) {
+  var out = template;
+  for (var i = 0; i < args.length; i++) {
+    out = out.replaceAll('{$i}', '${args[i]}');
   }
-  final joiner = ruleset.match == SmartMatch.all ? ' И ' : ' ИЛИ ';
+  return out;
+}
+
+/// Compact summary of a v1 ruleset for cards and hints.
+///
+/// Field/operator labels and the summary sentence stay Russian source strings by default;
+/// pass [tr]/[trArgs] (for example `context.tr`/`context.trArgs`) to localize them.
+String describeSmartRuleset(
+  SmartRuleset ruleset, {
+  String Function(String source)? tr,
+  String Function(String template, List<Object?> args)? trArgs,
+}) {
+  String t(String source) => tr == null ? source : tr(source);
+  String ta(String template, List<Object?> args) =>
+      trArgs == null ? _substituteArgs(template, args) : trArgs(template, args);
+  if (ruleset.rules.isEmpty) {
+    return t('Правила не заданы — треков не будет');
+  }
+  final joiner = ruleset.match == SmartMatch.all
+      ? ' ${t('И')} '
+      : ' ${t('ИЛИ')} ';
   final parts = <String>[];
   for (final rule in ruleset.rules.take(3)) {
     final value = rule.usesSecondValue
         ? '${rule.value}–${rule.value2}'
         : rule.value;
-    parts.add('${rule.field.label} ${rule.operator.label} $value');
+    parts.add('${t(rule.field.label)} ${t(rule.operator.label)} $value');
   }
   final suffix = ruleset.rules.length > 3
       ? ' … +${ruleset.rules.length - 3}'
       : '';
-  return 'Правила: ${parts.join(joiner)}$suffix';
+  return ta('Правила: {0}', ['${parts.join(joiner)}$suffix']);
 }
 
 /// Returns library tracks matching [ruleset]. An empty or invalid ruleset matches nothing.

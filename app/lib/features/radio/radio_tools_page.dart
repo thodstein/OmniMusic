@@ -6,9 +6,11 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/database/app_database_repo.dart';
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../src/rust/api.dart' as rust;
 import '../player/player_controller.dart';
+import 'mic_recognize_card.dart';
 import 'radio_catalog.dart';
 import 'radio_playlist_import.dart';
 import 'radio_tools_controller.dart';
@@ -103,12 +105,22 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
   final _icyRaw = TextEditingController();
   final _playlistInput = TextEditingController();
   final _playlistBase = TextEditingController();
-  final _alarmLabel = TextEditingController(text: 'Подъём');
+  final _alarmLabel = TextEditingController();
   final _alarmTime = TextEditingController(text: '07:30');
   final _alarmSource = TextEditingController();
   final _recordingPath = TextEditingController();
   bool _splitByTrack = true;
+  bool _alarmLabelSeeded = false;
   _SavedFilter _savedFilter = _SavedFilter.all;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_alarmLabelSeeded) {
+      _alarmLabelSeeded = true;
+      _alarmLabel.text = context.tr('Подъём');
+    }
+  }
 
   Future<void> _openImportDialog() async {
     final entries = await showDialog<List<RadioPlaylistEntry>>(
@@ -131,12 +143,12 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
               .toList()
         : state.saved;
     if (stations.isEmpty) {
-      return const [
+      return [
         Padding(
-          padding: EdgeInsets.symmetric(vertical: OmniSpace.sm),
+          padding: const EdgeInsets.symmetric(vertical: OmniSpace.sm),
           child: Text(
-            'Нет станций в этом фильтре.',
-            style: TextStyle(fontSize: 12.5),
+            context.tr('Нет станций в этом фильтре.'),
+            style: const TextStyle(fontSize: 12.5),
           ),
         ),
       ];
@@ -165,12 +177,12 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
   ) {
     final history = state.history;
     if (history.isEmpty) {
-      return const [
+      return [
         Padding(
-          padding: EdgeInsets.symmetric(vertical: OmniSpace.sm),
+          padding: const EdgeInsets.symmetric(vertical: OmniSpace.sm),
           child: Text(
-            'История радио пока пуста.',
-            style: TextStyle(fontSize: 12.5),
+            context.tr('История радио пока пуста.'),
+            style: const TextStyle(fontSize: 12.5),
           ),
         ),
       ];
@@ -187,7 +199,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
               entry.stationId,
           subtitle:
               '${_historyTimeLabel(entry.startedAtMs)}'
-              '${entry.recordingPath == null || entry.recordingPath!.isEmpty ? '' : ' · есть запись'}',
+              '${entry.recordingPath == null || entry.recordingPath!.isEmpty ? '' : ' · ${context.tr('есть запись')}'}',
           onTap: () => controller.playHistoryEntry(entry),
         ),
     ];
@@ -235,6 +247,18 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final foreground = isDark ? Colors.white : scheme.onSurface;
     final activeAlarms = state.alarms.where((alarm) => alarm.enabled).length;
+    final sleepEndsAtMs = player.sleepEndsAtMs;
+    final sleepStatus = player.hasSleepTimer
+        ? context.trArgs('Активен: осталось {0}', [
+            sleepEndsAtMs == null
+                ? context.tr('до конца трека')
+                : context.trArgs('{0} с', [
+                    ((sleepEndsAtMs - DateTime.now().millisecondsSinceEpoch)
+                            .clamp(0, 1 << 50)) ~/
+                        1000,
+                  ]),
+          ])
+        : context.tr('Не активен');
 
     return Scaffold(
       appBar: AppBar(
@@ -280,25 +304,31 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                   children: [
                     _PageHero(
                       icon: Icons.radio_rounded,
-                      title: 'Инструменты радио',
-                      subtitle: 'Каталог Radio Browser, запись эфира, будильники и история',
+                      title: context.tr('Инструменты радио'),
+                      subtitle: context.tr(
+                        'Каталог Radio Browser, запись эфира, будильники и история',
+                      ),
                       chips: [
                         _HeroStatChip(
                           icon: Icons.bookmarks_rounded,
-                          label: 'Сохранено: ${state.saved.length}',
+                          label: context.trArgs('Сохранено: {0}', [
+                            state.saved.length,
+                          ]),
                         ),
                         _HeroStatChip(
                           icon: Icons.alarm_rounded,
-                          label: 'Будильников: $activeAlarms',
+                          label: context.trArgs('Будильников: {0}', [
+                            activeAlarms,
+                          ]),
                         ),
                         if (state.recording?.active == true)
-                          const _HeroStatChip(
+                          _HeroStatChip(
                             icon: Icons.fiber_manual_record_rounded,
-                            label: 'Идёт запись',
+                            label: context.tr('Идёт запись'),
                           ),
                       ],
                       trailing: IconButton.filledTonal(
-                        tooltip: 'Обновить сохранённые',
+                        tooltip: context.tr('Обновить сохранённые'),
                         onPressed: controller.refresh,
                         style: IconButton.styleFrom(
                           backgroundColor: Colors.white.withValues(
@@ -312,7 +342,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                     if (state.error != null) ...[
                       const SizedBox(height: OmniSpace.md),
                       _Banner(
-                        text: state.error!,
+                        text: context.tr(state.error!),
                         color: scheme.error,
                         icon: Icons.error_outline_rounded,
                       ),
@@ -320,7 +350,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                     if (state.info != null) ...[
                       const SizedBox(height: OmniSpace.md),
                       _Banner(
-                        text: state.info!,
+                        text: context.tr(state.info!),
                         color: scheme.primary,
                         icon: Icons.check_circle_outline_rounded,
                       ),
@@ -328,8 +358,10 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                     const SizedBox(height: OmniSpace.lg),
                     _GlassCard(
                       icon: Icons.travel_explore_rounded,
-                      title: 'Каталог Radio Browser',
-                      subtitle: 'Поиск по названию/тегам/стране. Станция РФ идёт DIRECT, остальные — через VPN-прокси (если включён).',
+                      title: context.tr('Каталог Radio Browser'),
+                      subtitle: context.tr(
+                        'Поиск по названию/тегам/стране. Станция РФ идёт DIRECT, остальные — через VPN-прокси (если включён).',
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -338,8 +370,8 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                             controller: _query,
                             decoration: _fieldDecoration(
                               context,
-                              hint: 'Название или жанр',
-                              label: 'Запрос',
+                              hint: context.tr('Название или жанр'),
+                              label: context.tr('Запрос'),
                             ),
                             onSubmitted: (_) => controller.search(
                               query: _query.text,
@@ -354,14 +386,14 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                 controller: _tag,
                                 decoration: _fieldDecoration(
                                   context,
-                                  label: 'Тег',
+                                  label: context.tr('Тег'),
                                 ),
                               );
                               final countryField = TextField(
                                 controller: _country,
                                 decoration: _fieldDecoration(
                                   context,
-                                  label: 'Страна (RU)',
+                                  label: context.tr('Страна (RU)'),
                                 ),
                               );
                               final searchButton = _PrimaryButton(
@@ -374,7 +406,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                         country: _country.text,
                                       ),
                                 icon: Icons.search_rounded,
-                                label: 'Найти',
+                                label: context.tr('Найти'),
                               );
                               if (constraints.maxWidth < 560) {
                                 return Column(
@@ -405,18 +437,19 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                           ),
                           const SizedBox(height: OmniSpace.md),
                           if (state.results.isEmpty)
-                            const _InsetPanel(
+                            _InsetPanel(
                               icon: Icons.radio_rounded,
                               child: Text(
-                                'Введите запрос и нажмите «Найти».',
-                                style: TextStyle(fontSize: 12),
+                                context.tr('Введите запрос и нажмите «Найти».'),
+                                style: const TextStyle(fontSize: 12),
                               ),
                             )
                           else ...[
                             _GroupLabel(
                               icon: Icons.list_rounded,
-                              label:
-                                  'Найдено станций: ${state.results.take(30).length}',
+                              label: context.trArgs('Найдено станций: {0}', [
+                                state.results.take(30).length,
+                              ]),
                             ),
                             const SizedBox(height: OmniSpace.sm),
                             for (final station in state.results.take(30))
@@ -434,8 +467,10 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                     const SizedBox(height: OmniSpace.lg),
                     _GlassCard(
                       icon: Icons.add_circle_outline_rounded,
-                      title: 'Своя станция',
-                      subtitle: 'Добавьте любой прямой поток (MP3/AAC/OGG/FLAC) или плейлист .pls/.m3u.',
+                      title: context.tr('Своя станция'),
+                      subtitle: context.tr(
+                        'Добавьте любой прямой поток (MP3/AAC/OGG/FLAC) или плейлист .pls/.m3u.',
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -444,7 +479,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                             controller: _customName,
                             decoration: _fieldDecoration(
                               context,
-                              label: 'Название',
+                              label: context.tr('Название'),
                             ),
                           ),
                           const SizedBox(height: OmniSpace.sm),
@@ -453,7 +488,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                             controller: _customUrl,
                             decoration: _fieldDecoration(
                               context,
-                              label: 'URL потока',
+                              label: context.tr('URL потока'),
                               hint: 'https://…',
                             ),
                           ),
@@ -462,7 +497,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                             controller: _customTags,
                             decoration: _fieldDecoration(
                               context,
-                              label: 'Теги через запятую',
+                              label: context.tr('Теги через запятую'),
                             ),
                           ),
                           const SizedBox(height: OmniSpace.lg),
@@ -480,7 +515,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                         tags: _customTags.text,
                                       ),
                                 icon: Icons.add_rounded,
-                                label: 'Сохранить и включить',
+                                label: context.tr('Сохранить и включить'),
                               ),
                               _GhostButton(
                                 key: const ValueKey('radio-import-m3u-open'),
@@ -488,7 +523,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                     ? null
                                     : _openImportDialog,
                                 icon: Icons.playlist_add_rounded,
-                                label: 'Импорт M3U/PLS',
+                                label: context.tr('Импорт M3U/PLS'),
                               ),
                             ],
                           ),
@@ -499,9 +534,12 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                       const SizedBox(height: OmniSpace.lg),
                       _GlassCard(
                         icon: Icons.bookmarks_rounded,
-                        title: 'Сохранённые станции (${state.saved.length})',
-                        subtitle:
-                            'Избранное, свои потоки, история и быстрый запуск',
+                        title: context.trArgs('Сохранённые станции ({0})', [
+                          state.saved.length,
+                        ]),
+                        subtitle: context.tr(
+                          'Избранное, свои потоки, история и быстрый запуск',
+                        ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -511,7 +549,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                               children: [
                                 ChoiceChip(
                                   key: const ValueKey('radio-filter-all'),
-                                  label: const Text('Все'),
+                                  label: Text(context.tr('Все')),
                                   selected: _savedFilter == _SavedFilter.all,
                                   onSelected: (_) => setState(
                                     () => _savedFilter = _SavedFilter.all,
@@ -519,7 +557,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                 ),
                                 ChoiceChip(
                                   key: const ValueKey('radio-filter-favorites'),
-                                  label: const Text('Избранное'),
+                                  label: Text(context.tr('Избранное')),
                                   selected:
                                       _savedFilter == _SavedFilter.favorites,
                                   onSelected: (_) => setState(
@@ -528,7 +566,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                 ),
                                 ChoiceChip(
                                   key: const ValueKey('radio-filter-history'),
-                                  label: const Text('История'),
+                                  label: Text(context.tr('История')),
                                   selected:
                                       _savedFilter == _SavedFilter.history,
                                   onSelected: (_) => setState(
@@ -549,8 +587,10 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                     const SizedBox(height: OmniSpace.lg),
                     _GlassCard(
                       icon: Icons.stream_rounded,
-                      title: 'ICY-метаданные и разбор плейлиста',
-                      subtitle: 'Разбор StreamTitle и списков воспроизведения .pls / .m3u',
+                      title: context.tr('ICY-метаданные и разбор плейлиста'),
+                      subtitle: context.tr(
+                        'Разбор StreamTitle и списков воспроизведения .pls / .m3u',
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -559,7 +599,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                             controller: _icyRaw,
                             decoration: _fieldDecoration(
                               context,
-                              label: 'StreamTitle=... (сырой ICY)',
+                              label: context.tr('StreamTitle=... (сырой ICY)'),
                             ),
                           ),
                           const SizedBox(height: OmniSpace.md),
@@ -574,7 +614,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                   stationName: state.selected?.name,
                                 ),
                                 icon: Icons.stream_rounded,
-                                label: 'Разобрать ICY',
+                                label: context.tr('Разобрать ICY'),
                               ),
                             ],
                           ),
@@ -583,7 +623,10 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                             _InsetPanel(
                               icon: Icons.music_note_rounded,
                               child: Text(
-                                'Исполнитель: ${state.icy!.parsedArtist ?? '—'} · Трек: ${state.icy!.parsedTrack ?? state.icy!.rawTitle}',
+                                context.trArgs('Исполнитель: {0} · Трек: {1}', [
+                                  state.icy!.parsedArtist ?? '—',
+                                  state.icy!.parsedTrack ?? state.icy!.rawTitle,
+                                ]),
                                 style: const TextStyle(fontSize: 12),
                               ),
                             ),
@@ -599,7 +642,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                             maxLines: 2,
                             decoration: _fieldDecoration(
                               context,
-                              label: 'Содержимое .pls / .m3u',
+                              label: context.tr('Содержимое .pls / .m3u'),
                             ),
                           ),
                           const SizedBox(height: OmniSpace.sm),
@@ -609,7 +652,9 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                 controller: _playlistBase,
                                 decoration: _fieldDecoration(
                                   context,
-                                  label: 'Базовый URL (для относительных)',
+                                  label: context.tr(
+                                    'Базовый URL (для относительных)',
+                                  ),
                                 ),
                               );
                               final parse = _GhostButton(
@@ -620,7 +665,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                       : _playlistBase.text.trim(),
                                 ),
                                 icon: Icons.playlist_play_rounded,
-                                label: 'Разобрать',
+                                label: context.tr('Разобрать'),
                               );
                               final resolve = _GhostButton(
                                 onPressed: state.busy
@@ -665,8 +710,10 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                     const SizedBox(height: OmniSpace.lg),
                     _GlassCard(
                       icon: Icons.fiber_manual_record_rounded,
-                      title: 'Запись эфира',
-                      subtitle: 'Запись потока в папку recordings. При включённой нарезке части сохраняются по трекам ICY.',
+                      title: context.tr('Запись эфира'),
+                      subtitle: context.tr(
+                        'Запись потока в папку recordings. При включённой нарезке части сохраняются по трекам ICY.',
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -676,8 +723,13 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                 : Icons.radio_rounded,
                             child: Text(
                               state.selected == null
-                                  ? 'Станция не выбрана — нажмите на станцию в списке или сохраните свою.'
-                                  : 'Выбрана: ${state.selected!.name} · ${state.selected!.streamUrl}',
+                                  ? context.tr(
+                                      'Станция не выбрана — нажмите на станцию в списке или сохраните свою.',
+                                    )
+                                  : context.trArgs('Выбрана: {0} · {1}', [
+                                      state.selected!.name,
+                                      state.selected!.streamUrl,
+                                    ]),
                               style: const TextStyle(fontSize: 12),
                             ),
                           ),
@@ -686,7 +738,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                             color: Colors.transparent,
                             child: SwitchListTile(
                               contentPadding: EdgeInsets.zero,
-                              title: const Text('Нарезать по трекам'),
+                              title: Text(context.tr('Нарезать по трекам')),
                               value: _splitByTrack,
                               onChanged: (v) =>
                                   setState(() => _splitByTrack = v),
@@ -706,7 +758,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                         splitByTrack: _splitByTrack,
                                       ),
                                 icon: Icons.fiber_manual_record_rounded,
-                                label: 'Начать запись',
+                                label: context.tr('Начать запись'),
                               ),
                               _GhostButton(
                                 key: const ValueKey('radio-record-stop'),
@@ -716,7 +768,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                         state.selected!.id,
                                       ),
                                 icon: Icons.stop_rounded,
-                                label: 'Остановить',
+                                label: context.tr('Остановить'),
                               ),
                             ],
                           ),
@@ -739,8 +791,18 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                 const SizedBox(width: OmniSpace.sm),
                                 Expanded(
                                   child: Text(
-                                    'Запись: ${state.recording!.active ? 'идёт' : 'остановлена'} · '
-                                    '${state.recording!.path} · ${state.recording!.bytes} байт',
+                                    context.trArgs(
+                                      'Запись: {0} · {1} · {2} байт',
+                                      [
+                                        context.tr(
+                                          state.recording!.active
+                                              ? 'идёт'
+                                              : 'остановлена',
+                                        ),
+                                        state.recording!.path,
+                                        state.recording!.bytes,
+                                      ],
+                                    ),
                                     style: TextStyle(
                                       fontSize: 11.5,
                                       height: 1.35,
@@ -757,10 +819,11 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                     const SizedBox(height: OmniSpace.lg),
                     _GlassCard(
                       icon: Icons.graphic_eq_rounded,
-                      title: 'Сейчас в эфире и фингерпринтинг',
-                      subtitle:
-                          'ICY-трек можно добавить в медиатеку или скачать найденную версию. '
-                          'Распознавание записи: внешний fpcalc (Chromaprint) + AcoustID API (ключ в настройках).',
+                      title: context.tr('Сейчас в эфире и фингерпринтинг'),
+                      subtitle: context.tr(
+                        'ICY-трек можно добавить в медиатеку или скачать найденную версию. '
+                        'Распознавание записи: внешний fpcalc (Chromaprint) + AcoustID API (ключ в настройках).',
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -777,11 +840,13 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                               ),
                             )
                           else
-                            const _InsetPanel(
+                            _InsetPanel(
                               icon: Icons.info_outline_rounded,
                               child: Text(
-                                'Нет ICY-события: разберите метаданные выше или включите станцию.',
-                                style: TextStyle(fontSize: 12),
+                                context.tr(
+                                  'Нет ICY-события: разберите метаданные выше или включите станцию.',
+                                ),
+                                style: const TextStyle(fontSize: 12),
                               ),
                             ),
                           const SizedBox(height: OmniSpace.md),
@@ -797,7 +862,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                         station: state.selected,
                                       ),
                                 icon: Icons.library_music_rounded,
-                                label: 'В медиатеку',
+                                label: context.tr('В медиатеку'),
                               ),
                               _GhostButton(
                                 key: const ValueKey('radio-download-track'),
@@ -807,13 +872,13 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                         station: state.selected,
                                       ),
                                 icon: Icons.download_rounded,
-                                label: 'Скачать версию',
+                                label: context.tr('Скачать версию'),
                               ),
                             ],
                           ),
                           const SizedBox(height: OmniSpace.lg),
                           Text(
-                            'Распознавание записи',
+                            context.tr('Распознавание записи'),
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w700,
@@ -828,8 +893,9 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                 controller: _recordingPath,
                                 decoration: _fieldDecoration(
                                   context,
-                                  label:
-                                      'Путь к записи эфира для распознавания',
+                                  label: context.tr(
+                                    'Путь к записи эфира для распознавания',
+                                  ),
                                 ),
                               );
                               final recognize = _GhostButton(
@@ -840,7 +906,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                         _recordingPath.text.trim(),
                                       ),
                                 icon: Icons.fingerprint_rounded,
-                                label: 'Распознать',
+                                label: context.tr('Распознать'),
                               );
                               if (constraints.maxWidth < 480) {
                                 return Column(
@@ -885,12 +951,16 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                           const SizedBox(height: OmniSpace.lg),
                           _GroupLabel(
                             icon: Icons.history_rounded,
-                            label: 'Что играло (${state.nowPlaying.length})',
+                            label: context.trArgs('Что играло ({0})', [
+                              state.nowPlaying.length,
+                            ]),
                           ),
                           const SizedBox(height: OmniSpace.sm),
                           if (state.nowPlaying.isEmpty)
                             Text(
-                              'Пока пусто — включите станцию или разберите ICY.',
+                              context.tr(
+                                'Пока пусто — включите станцию или разберите ICY.',
+                              ),
                               style: TextStyle(
                                 fontSize: 11.5,
                                 color: scheme.onSurfaceVariant,
@@ -937,12 +1007,14 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                       ),
                     ),
                     const SizedBox(height: OmniSpace.lg),
+                    const MicRecognizeCard(),
+                    const SizedBox(height: OmniSpace.lg),
                     _GlassCard(
                       icon: Icons.bedtime_rounded,
-                      title: 'Таймер сна',
+                      title: context.tr('Таймер сна'),
                       subtitle:
-                          'Остановить воспроизведение через заданное время или после текущего трека. '
-                          '${player.hasSleepTimer ? 'Активен: осталось ${player.sleepEndsAtMs == null ? 'до конца трека' : '${((player.sleepEndsAtMs! - DateTime.now().millisecondsSinceEpoch).clamp(0, 1 << 50)) ~/ 1000} с'}' : 'Не активен'}',
+                          '${context.tr('Остановить воспроизведение через заданное время или после текущего трека.')} '
+                          '$sleepStatus',
                       child: Wrap(
                         spacing: OmniSpace.sm,
                         runSpacing: OmniSpace.sm,
@@ -953,7 +1025,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                 .read(playerControllerProvider.notifier)
                                 .setSleepTimer(const Duration(minutes: 15)),
                             icon: Icons.bedtime_rounded,
-                            label: '15 мин',
+                            label: context.trArgs('{0} мин', [15]),
                           ),
                           _GhostButton(
                             key: const ValueKey('radio-sleep-30'),
@@ -961,7 +1033,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                 .read(playerControllerProvider.notifier)
                                 .setSleepTimer(const Duration(minutes: 30)),
                             icon: Icons.bedtime_rounded,
-                            label: '30 мин',
+                            label: context.trArgs('{0} мин', [30]),
                           ),
                           _GhostButton(
                             key: const ValueKey('radio-sleep-60'),
@@ -969,7 +1041,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                 .read(playerControllerProvider.notifier)
                                 .setSleepTimer(const Duration(minutes: 60)),
                             icon: Icons.bedtime_rounded,
-                            label: '60 мин',
+                            label: context.trArgs('{0} мин', [60]),
                           ),
                           _GhostButton(
                             key: const ValueKey('radio-sleep-track'),
@@ -980,7 +1052,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                   afterCurrentTrack: true,
                                 ),
                             icon: Icons.music_note_rounded,
-                            label: 'После трека',
+                            label: context.tr('После трека'),
                           ),
                           _GhostButton(
                             key: const ValueKey('radio-sleep-cancel'),
@@ -988,7 +1060,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                 .read(playerControllerProvider.notifier)
                                 .cancelSleepTimer(),
                             icon: Icons.close_rounded,
-                            label: 'Отменить',
+                            label: context.tr('Отменить'),
                           ),
                         ],
                       ),
@@ -996,8 +1068,10 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                     const SizedBox(height: OmniSpace.lg),
                     _GlassCard(
                       icon: Icons.alarm_rounded,
-                      title: 'Будильники',
-                      subtitle: 'Системный AlarmManager/notification на Android (GMS-free) + резервная проверка в приложении каждые 20 с.',
+                      title: context.tr('Будильники'),
+                      subtitle: context.tr(
+                        'Системный AlarmManager/notification на Android (GMS-free) + резервная проверка в приложении каждые 20 с.',
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -1008,7 +1082,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                 controller: _alarmLabel,
                                 decoration: _fieldDecoration(
                                   context,
-                                  label: 'Название',
+                                  label: context.tr('Название'),
                                 ),
                               );
                               final timeField = TextField(
@@ -1016,7 +1090,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                 controller: _alarmTime,
                                 decoration: _fieldDecoration(
                                   context,
-                                  label: 'ЧЧ:ММ',
+                                  label: context.tr('ЧЧ:ММ'),
                                 ),
                               );
                               if (constraints.maxWidth < 420) {
@@ -1045,7 +1119,9 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                             controller: _alarmSource,
                             decoration: _fieldDecoration(
                               context,
-                              label: 'URL потока или пусто = выбранная станция',
+                              label: context.tr(
+                                'URL потока или пусто = выбранная станция',
+                              ),
                             ),
                           ),
                           const SizedBox(height: OmniSpace.md),
@@ -1070,7 +1146,7 @@ class _RadioToolsPageState extends ConsumerState<RadioToolsPage> {
                                 );
                               },
                               icon: Icons.alarm_add_rounded,
-                              label: 'Сохранить будильник',
+                              label: context.tr('Сохранить будильник'),
                             ),
                           ),
                           if (state.alarms.isNotEmpty) ...[
@@ -1189,7 +1265,7 @@ class _StationRow extends StatelessWidget {
                       const SizedBox(height: 2),
                       Text(
                         '${station.countryCode} · ${station.codec} ${station.bitrateKbps} kbps'
-                        '${station.isCustom ? ' · своя' : ''}'
+                        '${station.isCustom ? ' · ${context.tr('своя')}' : ''}'
                         '${station.tags.isEmpty ? '' : ' · ${station.tags.take(3).join(', ')}'}',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
@@ -1203,7 +1279,7 @@ class _StationRow extends StatelessWidget {
                 ),
                 if (onSave != null)
                   IconButton(
-                    tooltip: 'Сохранить',
+                    tooltip: context.tr('Сохранить'),
                     visualDensity: VisualDensity.compact,
                     onPressed: onSave,
                     icon: Icon(
@@ -1215,7 +1291,7 @@ class _StationRow extends StatelessWidget {
                 if (onFavorite != null)
                   IconButton(
                     key: favoriteKey,
-                    tooltip: 'Избранное',
+                    tooltip: context.tr('Избранное'),
                     visualDensity: VisualDensity.compact,
                     onPressed: onFavorite,
                     icon: Icon(
@@ -1230,7 +1306,7 @@ class _StationRow extends StatelessWidget {
                   ),
                 if (onDelete != null)
                   IconButton(
-                    tooltip: 'Удалить',
+                    tooltip: context.tr('Удалить'),
                     visualDensity: VisualDensity.compact,
                     onPressed: onDelete,
                     icon: Icon(
@@ -1240,7 +1316,7 @@ class _StationRow extends StatelessWidget {
                     ),
                   ),
                 IconButton(
-                  tooltip: 'Слушать',
+                  tooltip: context.tr('Слушать'),
                   visualDensity: VisualDensity.compact,
                   onPressed: onPlay,
                   style: IconButton.styleFrom(
@@ -1322,9 +1398,10 @@ class _AlarmTile extends StatelessWidget {
                 ),
                 const SizedBox(height: 2),
                 Text(
-                  '${alarm.enabled ? 'вкл' : 'выкл'} · дней: ${alarm.daysMask} · '
-                  '${alarm.sourceRef == null ? 'текущая станция' : 'источник задан'}'
-                  '${alarm.lastFiredDate == null ? '' : ' · последний запуск ${alarm.lastFiredDate}'}',
+                  '${context.tr(alarm.enabled ? 'вкл' : 'выкл')} · '
+                  '${context.trArgs('дней: {0}', [alarm.daysMask])} · '
+                  '${context.tr(alarm.sourceRef == null ? 'текущая станция' : 'источник задан')}'
+                  '${alarm.lastFiredDate == null ? '' : ' · ${context.trArgs('последний запуск {0}', [alarm.lastFiredDate!])}'}',
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -1337,7 +1414,7 @@ class _AlarmTile extends StatelessWidget {
             ),
           ),
           IconButton(
-            tooltip: 'Удалить',
+            tooltip: context.tr('Удалить'),
             onPressed: onDelete,
             icon: Icon(
               Icons.delete_outline_rounded,
@@ -1962,7 +2039,7 @@ class _RadioPlaylistImportDialogState
   Future<void> _pickFile() async {
     try {
       final picked = await FilePicker.pickFile(
-        dialogTitle: 'Выберите плейлист M3U/PLS',
+        dialogTitle: context.tr('Выберите плейлист M3U/PLS'),
         type: FileType.custom,
         allowedExtensions: const ['m3u', 'm3u8', 'pls'],
       );
@@ -1974,15 +2051,19 @@ class _RadioPlaylistImportDialogState
       _reparse();
     } catch (error) {
       if (!mounted) return;
-      setState(() => _error = 'Не удалось прочитать файл: $error');
+      setState(
+        () =>
+            _error = context.trArgs('Не удалось прочитать файл: {0}', [error]),
+      );
     }
   }
 
-  String get _previewText {
+  String _previewText(BuildContext context) {
     final parts = [
-      'Станций: ${_parsed.entries.length}',
-      'отклонено строк: ${_parsed.rejected}',
-      if (_parsed.playlistName != null) 'плейлист: ${_parsed.playlistName}',
+      context.trArgs('Станций: {0}', [_parsed.entries.length]),
+      context.trArgs('отклонено строк: {0}', [_parsed.rejected]),
+      if (_parsed.playlistName != null)
+        context.trArgs('плейлист: {0}', [_parsed.playlistName]),
     ];
     return parts.join(' · ');
   }
@@ -1992,7 +2073,7 @@ class _RadioPlaylistImportDialogState
     final scheme = Theme.of(context).colorScheme;
     return AlertDialog(
       key: const ValueKey('radio-import-m3u-dialog'),
-      title: const Text('Импорт M3U/PLS'),
+      title: Text(context.tr('Импорт M3U/PLS')),
       content: SizedBox(
         width: 480,
         child: SingleChildScrollView(
@@ -2000,10 +2081,12 @@ class _RadioPlaylistImportDialogState
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
-                'Вставьте текст плейлиста или выберите файл .m3u/.m3u8/.pls. '
-                'Импортируются только http/https потоки, дубликаты пропускаются.',
-                style: TextStyle(fontSize: 12.5, height: 1.35),
+              Text(
+                context.tr(
+                  'Вставьте текст плейлиста или выберите файл .m3u/.m3u8/.pls. '
+                  'Импортируются только http/https потоки, дубликаты пропускаются.',
+                ),
+                style: const TextStyle(fontSize: 12.5, height: 1.35),
               ),
               const SizedBox(height: OmniSpace.sm),
               TextField(
@@ -2025,12 +2108,12 @@ class _RadioPlaylistImportDialogState
                     key: const ValueKey('radio-import-m3u-pick'),
                     onPressed: _pickFile,
                     icon: Icons.folder_open_rounded,
-                    label: 'Выбрать файл',
+                    label: context.tr('Выбрать файл'),
                   ),
                   const SizedBox(width: OmniSpace.sm),
                   Expanded(
                     child: Text(
-                      _previewText,
+                      _previewText(context),
                       key: const ValueKey('radio-import-m3u-preview'),
                       style: TextStyle(
                         fontSize: 12,
@@ -2055,14 +2138,14 @@ class _RadioPlaylistImportDialogState
         TextButton(
           key: const ValueKey('radio-import-m3u-cancel'),
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Отмена'),
+          child: Text(context.tr('Отмена')),
         ),
         FilledButton(
           key: const ValueKey('radio-import-m3u-confirm'),
           onPressed: _parsed.entries.isEmpty
               ? null
               : () => Navigator.of(context).pop(_parsed.entries),
-          child: const Text('Импортировать'),
+          child: Text(context.tr('Импортировать')),
         ),
       ],
     );

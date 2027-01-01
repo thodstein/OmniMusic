@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/app_settings.dart';
 import '../../core/artwork_palette.dart';
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../core/providers.dart';
 import '../../src/rust/api.dart' as rust;
@@ -19,14 +20,21 @@ import '../playlists/smart_rules.dart';
 import '../settings/sources_controller.dart';
 import 'wave_controller.dart';
 
-String _smartPlaylistSummary(String? raw) {
+String _smartPlaylistSummary(
+  String? raw, {
+  String Function(String source)? tr,
+  String Function(String template, List<Object?> args)? trArgs,
+}) {
   if (!isRulesetV1Json(raw)) {
     final trimmed = raw?.trim() ?? '';
     return trimmed.isEmpty ? '{}' : trimmed;
   }
   final ruleset = SmartRuleset.tryDecodeStrict(raw);
-  if (ruleset == null) return 'Правила нового формата содержат ошибку';
-  return describeSmartRuleset(ruleset);
+  if (ruleset == null) {
+    const message = 'Правила нового формата содержат ошибку';
+    return tr == null ? message : tr(message);
+  }
+  return describeSmartRuleset(ruleset, tr: tr, trArgs: trArgs);
 }
 
 /// Curated one-tap «Моя волна» presets. Each preset sets mood, vocal mode and discovery
@@ -106,6 +114,24 @@ const _presets = <_WavePreset>[
     discoveryRatio: 0.75,
     historyHours: 168,
   ),
+  _WavePreset(
+    id: 'focus',
+    label: 'Фокус',
+    icon: Icons.center_focus_strong_rounded,
+    mood: rust.WaveMood.focus,
+    vocalMode: rust.VocalMode.any,
+    discoveryRatio: 0.15,
+    historyHours: 72,
+  ),
+  _WavePreset(
+    id: 'comfort',
+    label: 'Комфорт',
+    icon: Icons.self_improvement_rounded,
+    mood: rust.WaveMood.calm,
+    vocalMode: rust.VocalMode.any,
+    discoveryRatio: 0.1,
+    historyHours: 168,
+  ),
 ];
 
 const _moodOptions = <(rust.WaveMood, String, IconData, Color)>[
@@ -166,8 +192,164 @@ class _WavePageState extends ConsumerState<WavePage> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      ref.read(waveControllerProvider.notifier).refresh();
+      if (!mounted) return;
+      final controller = ref.read(waveControllerProvider.notifier);
+      controller.refresh();
+      if (ref.read(sourcesControllerProvider).deezerLoggedIn) {
+        unawaited(controller.loadFlowTuners());
+      }
     });
+  }
+
+  /// Builds the Deezer Flow block: the start button plus the Flow tuner picker.
+  /// Without a Deezer account only the hint is shown.
+  Widget _buildFlowSection({
+    required WaveState wave,
+    required AppSettingsState settings,
+    required SourcesState sources,
+    required WaveController controller,
+    required ColorScheme scheme,
+  }) {
+    if (!sources.deezerLoggedIn) {
+      return Container(
+        key: const ValueKey('wave-deezer-hint'),
+        padding: const EdgeInsets.symmetric(
+          horizontal: OmniSpace.md,
+          vertical: OmniSpace.sm,
+        ),
+        decoration: BoxDecoration(
+          color: scheme.surfaceContainerLow.withValues(alpha: 0.7),
+          borderRadius: BorderRadius.circular(OmniRadii.lg),
+          border: Border.all(color: scheme.outlineVariant),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.info_outline_rounded,
+              size: 16,
+              color: scheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: OmniSpace.sm),
+            Expanded(
+              child: Text(
+                context.tr(
+                  'Flow Deezer: войдите в Deezer в настройках источников',
+                ),
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    final selected = settings.deezerFlowTuner.trim();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // `wave-deezer-flow` stays as a wrapper key for older finders; the start button
+        // itself is exposed as `wave-flow-start`.
+        KeyedSubtree(
+          key: const ValueKey('wave-deezer-flow'),
+          child: FilledButton.tonalIcon(
+            key: const ValueKey('wave-flow-start'),
+            onPressed: wave.busy ? null : () => controller.playDeezerFlow(),
+            icon: const Icon(Icons.auto_awesome_rounded, size: 18),
+            label: const Text('Flow Deezer'),
+          ),
+        ),
+        const SizedBox(height: 10),
+        _FieldLabel(context.tr('Тюнер Flow')),
+        if (wave.flowTunersLoading)
+          const Row(
+            key: ValueKey('wave-flow-tuners-loading'),
+            children: [
+              OmniSkeleton(width: 128, height: 32, radius: OmniRadii.pill),
+              SizedBox(width: 8),
+              OmniSkeleton(width: 96, height: 32, radius: OmniRadii.pill),
+            ],
+          )
+        else ...[
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              ChoiceChip(
+                key: const ValueKey('wave-flow-tuner-default'),
+                label: Text(context.tr('Обычный Flow')),
+                selected: selected.isEmpty,
+                onSelected: wave.busy
+                    ? null
+                    : (_) => controller.selectFlowTuner(''),
+              ),
+              for (final tuner in wave.flowTuners)
+                ChoiceChip(
+                  key: ValueKey('wave-flow-tuner-${tuner.id}'),
+                  label: Text(tuner.title),
+                  selected: selected == tuner.id,
+                  onSelected: wave.busy
+                      ? null
+                      : (_) => controller.selectFlowTuner(tuner.id),
+                ),
+            ],
+          ),
+          if (wave.flowTunersError != null)
+            Container(
+              key: const ValueKey('wave-flow-tuners-error'),
+              margin: const EdgeInsets.only(top: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: scheme.error.withValues(alpha: 0.10),
+                borderRadius: BorderRadius.circular(OmniRadii.md),
+                border: Border.all(color: scheme.error.withValues(alpha: 0.30)),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.error_outline_rounded,
+                    size: 16,
+                    color: scheme.error,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      context.trArgs('{0} — запустится обычный Flow.', [
+                        context.tr(wave.flowTunersError!),
+                      ]),
+                      style: const TextStyle(fontSize: 12, height: 1.35),
+                    ),
+                  ),
+                  TextButton(
+                    key: const ValueKey('wave-flow-tuners-retry'),
+                    style: TextButton.styleFrom(
+                      minimumSize: const Size(0, 30),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: wave.busy ? null : controller.loadFlowTuners,
+                    child: Text(context.tr('Повторить')),
+                  ),
+                ],
+              ),
+            )
+          else if (wave.flowTunersLoaded && wave.flowTuners.isEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                context.tr(
+                  'Тюнеры Deezer не найдены — используется обычный Flow.',
+                ),
+                key: const ValueKey('wave-flow-tuners-empty'),
+                style: TextStyle(
+                  fontSize: 12,
+                  height: 1.35,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+        ],
+      ],
+    );
   }
 
   @override
@@ -194,7 +376,11 @@ class _WavePageState extends ConsumerState<WavePage> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Не удалось воспроизвести: $error')),
+        SnackBar(
+          content: Text(
+            context.trArgs('Не удалось воспроизвести: {0}', [error]),
+          ),
+        ),
       );
     }
   }
@@ -218,14 +404,18 @@ class _WavePageState extends ConsumerState<WavePage> {
     if (name.isEmpty) return;
     ref.read(waveControllerProvider.notifier).addExcludedArtist(name);
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(content: Text('«$name» больше не появится в волне')),
+      SnackBar(
+        content: Text(
+          context.trArgs('«{0}» больше не появится в волне', [name]),
+        ),
+      ),
     );
   }
 
-  static String _sourceLabel(rust.CanonicalTrack track) {
+  static String _sourceLabel(BuildContext context, rust.CanonicalTrack track) {
     for (final raw in track.sourceHints.keys) {
       final key = raw.toLowerCase();
-      if (key == 'local') return 'Локально';
+      if (key == 'local') return context.tr('Локально');
       if (key == 'youtube' || key == 'ytm' || key.contains('youtube')) {
         return 'YouTube Music';
       }
@@ -235,18 +425,26 @@ class _WavePageState extends ConsumerState<WavePage> {
       if (key.contains('soundcloud')) return 'SoundCloud';
     }
     if (track.localPath != null && track.localPath!.isNotEmpty) {
-      return 'Локально';
+      return context.tr('Локально');
     }
-    return 'Каталог';
+    return context.tr('Каталог');
   }
 
   @override
   Widget build(BuildContext context) {
     final wave = ref.watch(waveControllerProvider);
     final sources = ref.watch(sourcesControllerProvider);
+    final settings = ref.watch(appSettingsProvider);
     final controller = ref.read(waveControllerProvider.notifier);
     final player = ref.watch(playerControllerProvider);
     final scheme = Theme.of(context).colorScheme;
+    // Deezer can be restored asynchronously (stored ARL): load Flow tuners as soon as
+    // the account becomes available.
+    ref.listen<SourcesState>(sourcesControllerProvider, (previous, next) {
+      if (next.deezerLoggedIn && previous?.deezerLoggedIn != true) {
+        unawaited(controller.loadFlowTuners());
+      }
+    });
     final seed = ref.watch(artworkPaletteProvider) ?? OmniPalette.brandViolet;
     final plan = wave.plan;
     final canPop = Navigator.maybeOf(context)?.canPop() ?? false;
@@ -283,54 +481,13 @@ class _WavePageState extends ConsumerState<WavePage> {
               ),
               Padding(
                 padding: const EdgeInsets.only(top: 8),
-                child: sources.deezerLoggedIn
-                    ? Align(
-                        alignment: Alignment.centerLeft,
-                        child: FilledButton.tonalIcon(
-                          key: const ValueKey('wave-deezer-flow'),
-                          onPressed: wave.busy
-                              ? null
-                              : () => controller.playDeezerFlow(),
-                          icon: const Icon(
-                            Icons.auto_awesome_rounded,
-                            size: 18,
-                          ),
-                          label: const Text('Flow Deezer'),
-                        ),
-                      )
-                    : Container(
-                        key: const ValueKey('wave-deezer-hint'),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: OmniSpace.md,
-                          vertical: OmniSpace.sm,
-                        ),
-                        decoration: BoxDecoration(
-                          color: scheme.surfaceContainerLow.withValues(
-                            alpha: 0.7,
-                          ),
-                          borderRadius: BorderRadius.circular(OmniRadii.lg),
-                          border: Border.all(color: scheme.outlineVariant),
-                        ),
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.info_outline_rounded,
-                              size: 16,
-                              color: scheme.onSurfaceVariant,
-                            ),
-                            const SizedBox(width: OmniSpace.sm),
-                            Expanded(
-                              child: Text(
-                                'Flow Deezer: войдите в Deezer в настройках источников',
-                                style: TextStyle(
-                                  fontSize: 12,
-                                  color: scheme.onSurfaceVariant,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                child: _buildFlowSection(
+                  wave: wave,
+                  settings: settings,
+                  sources: sources,
+                  controller: controller,
+                  scheme: scheme,
+                ),
               ),
               if (wave.error != null)
                 Container(
@@ -355,7 +512,7 @@ class _WavePageState extends ConsumerState<WavePage> {
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          wave.error!,
+                          context.tr(wave.error!),
                           style: const TextStyle(fontSize: 12.5, height: 1.35),
                         ),
                       ),
@@ -381,8 +538,10 @@ class _WavePageState extends ConsumerState<WavePage> {
                 Padding(
                   padding: const EdgeInsets.only(top: 12),
                   child: _SectionCard(
-                    title: 'Собираем волну…',
-                    subtitle: 'Подбираем треки под настроение и историю',
+                    title: context.tr('Собираем волну…'),
+                    subtitle: context.tr(
+                      'Подбираем треки под настроение и историю',
+                    ),
                     child: Column(
                       children: [
                         for (var i = 0; i < 3; i++)
@@ -440,10 +599,10 @@ class _WavePageState extends ConsumerState<WavePage> {
                             color: scheme.primary,
                           ),
                           const SizedBox(width: 8),
-                          const Expanded(
+                          Expanded(
                             child: Text(
-                              'Медиатека пока пуста',
-                              style: TextStyle(
+                              context.tr('Медиатека пока пуста'),
+                              style: const TextStyle(
                                 fontWeight: FontWeight.w700,
                                 fontSize: 14,
                               ),
@@ -453,7 +612,9 @@ class _WavePageState extends ConsumerState<WavePage> {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'В медиатеке пока нет треков — волна соберёт подборку из каталога Deezer/iTunes/YouTube. Добавьте свою музыку кнопкой сканирования в Медиатеке.',
+                        context.tr(
+                          'В медиатеке пока нет треков — волна соберёт подборку из каталога Deezer/iTunes/YouTube. Добавьте свою музыку кнопкой сканирования в Медиатеке.',
+                        ),
                         style: TextStyle(
                           color: scheme.onSurfaceVariant,
                           fontSize: 12.5,
@@ -472,7 +633,7 @@ class _WavePageState extends ConsumerState<WavePage> {
                           onPressed: () =>
                               ref.read(tabIndexProvider.notifier).select(2),
                           icon: const Icon(Icons.folder_open_rounded, size: 18),
-                          label: const Text('Открыть Медиатеку'),
+                          label: Text(context.tr('Открыть Медиатеку')),
                         ),
                       ),
                     ],
@@ -503,11 +664,15 @@ class _WavePageState extends ConsumerState<WavePage> {
                 },
               ),
               const SizedBox(height: 12),
+              const _HowItWorksCard(),
+              const SizedBox(height: 2),
               const _PlaybackOptionsCard(),
               const SizedBox(height: 4),
               _AdvancedTile(
-                title: 'Запрещённые исполнители и треки',
-                subtitle: 'Глобальный запрет: скрывает исполнителя или трек из волны и подборок',
+                title: context.tr('Запрещённые исполнители и треки'),
+                subtitle: context.tr(
+                  'Глобальный запрет: скрывает исполнителя или трек из волны и подборок',
+                ),
                 child: PageStorage(
                   bucket: _banStorageBucket,
                   child: Column(
@@ -519,9 +684,9 @@ class _WavePageState extends ConsumerState<WavePage> {
                             child: TextField(
                               key: const ValueKey('wave-ban-artist-field'),
                               controller: _banArtistController,
-                              decoration: const InputDecoration(
+                              decoration: InputDecoration(
                                 isDense: true,
-                                hintText: 'Исполнитель',
+                                hintText: context.tr('Исполнитель'),
                               ),
                             ),
                           ),
@@ -530,7 +695,7 @@ class _WavePageState extends ConsumerState<WavePage> {
                             key: const ValueKey('wave-ban-artist-add'),
                             onPressed: () =>
                                 _addBan('artist', _banArtistController),
-                            child: const Text('Запретить'),
+                            child: Text(context.tr('Запретить')),
                           ),
                         ],
                       ),
@@ -541,9 +706,9 @@ class _WavePageState extends ConsumerState<WavePage> {
                             child: TextField(
                               key: const ValueKey('wave-ban-track-field'),
                               controller: _banTrackController,
-                              decoration: const InputDecoration(
+                              decoration: InputDecoration(
                                 isDense: true,
-                                hintText: 'Трек (название или ID)',
+                                hintText: context.tr('Трек (название или ID)'),
                               ),
                             ),
                           ),
@@ -552,15 +717,15 @@ class _WavePageState extends ConsumerState<WavePage> {
                             key: const ValueKey('wave-ban-track-add'),
                             onPressed: () =>
                                 _addBan('track', _banTrackController),
-                            child: const Text('Запретить'),
+                            child: Text(context.tr('Запретить')),
                           ),
                         ],
                       ),
                       const SizedBox(height: 10),
                       if (wave.banEntries.isEmpty)
-                        const Text(
-                          'Запретов пока нет.',
-                          style: TextStyle(fontSize: 12.5, height: 1.35),
+                        Text(
+                          context.tr('Запретов пока нет.'),
+                          style: const TextStyle(fontSize: 12.5, height: 1.35),
                         )
                       else
                         for (var i = 0; i < wave.banEntries.length; i++)
@@ -577,7 +742,7 @@ class _WavePageState extends ConsumerState<WavePage> {
                               IconButton(
                                 key: ValueKey('wave-ban-remove-$i'),
                                 visualDensity: VisualDensity.compact,
-                                tooltip: 'Снять запрет',
+                                tooltip: context.tr('Снять запрет'),
                                 onPressed: () => controller.removeBan(
                                   wave.banEntries[i].type,
                                   wave.banEntries[i].key,
@@ -595,8 +760,10 @@ class _WavePageState extends ConsumerState<WavePage> {
               ),
               const SizedBox(height: 4),
               _AdvancedTile(
-                title: 'Итоги прослушиваний',
-                subtitle: 'Wrapped: часы, топ-исполнители, альбомы и треки',
+                title: context.tr('Итоги прослушиваний'),
+                subtitle: context.tr(
+                  'Wrapped: часы, топ-исполнители, альбомы и треки',
+                ),
                 child: _WrappedSection(
                   wave: wave,
                   onCompute: (days) {
@@ -605,15 +772,17 @@ class _WavePageState extends ConsumerState<WavePage> {
                 ),
               ),
               _AdvancedTile(
-                title: 'Вкусовой профиль и запреты',
-                subtitle: 'Веса вкуса и скрытые исполнители',
+                title: context.tr('Вкусовой профиль и запреты'),
+                subtitle: context.tr('Веса вкуса и скрытые исполнители'),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (wave.weights.isEmpty)
-                      const Text(
-                        'Пока нет данных: прослушайте треки, и вкусы появятся автоматически.',
-                        style: TextStyle(fontSize: 12.5, height: 1.35),
+                      Text(
+                        context.tr(
+                          'Пока нет данных: прослушайте треки, и вкусы появятся автоматически.',
+                        ),
+                        style: const TextStyle(fontSize: 12.5, height: 1.35),
                       )
                     else
                       for (final entry in _topWeights(wave.weights))
@@ -636,7 +805,7 @@ class _WavePageState extends ConsumerState<WavePage> {
                             ),
                             IconButton(
                               visualDensity: VisualDensity.compact,
-                              tooltip: 'Меньше похожего',
+                              tooltip: context.tr('Меньше похожего'),
                               onPressed: () {
                                 controller.adjustWeight(entry.key, -0.2);
                               },
@@ -647,7 +816,7 @@ class _WavePageState extends ConsumerState<WavePage> {
                             ),
                             IconButton(
                               visualDensity: VisualDensity.compact,
-                              tooltip: 'Больше похожего',
+                              tooltip: context.tr('Больше похожего'),
                               onPressed: () {
                                 controller.adjustWeight(entry.key, 0.2);
                               },
@@ -681,15 +850,17 @@ class _WavePageState extends ConsumerState<WavePage> {
                           icon: const Icon(Icons.block_rounded, size: 18),
                           label: Text(
                             firstArtist == null
-                                ? 'Скрыть исполнителя из плана'
-                                : 'Скрыть «$firstArtist» из волны',
+                                ? context.tr('Скрыть исполнителя из плана')
+                                : context.trArgs('Скрыть «{0}» из волны', [
+                                    firstArtist,
+                                  ]),
                           ),
                         );
                       },
                     ),
                     if (wave.bans.isNotEmpty) ...[
                       const SizedBox(height: 6),
-                      const _FieldLabel('Запрещённые'),
+                      _FieldLabel(context.tr('Запрещённые')),
                       Wrap(
                         spacing: 6,
                         runSpacing: 4,
@@ -711,8 +882,10 @@ class _WavePageState extends ConsumerState<WavePage> {
                 ),
               ),
               _AdvancedTile(
-                title: 'Радар релизов',
-                subtitle: 'Новые альбомы и синглы любимых исполнителей',
+                title: context.tr('Радар релизов'),
+                subtitle: context.tr(
+                  'Новые альбомы и синглы любимых исполнителей',
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -722,9 +895,9 @@ class _WavePageState extends ConsumerState<WavePage> {
                           child: TextField(
                             key: const ValueKey('wave-artist-field'),
                             controller: _artistController,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               isDense: true,
-                              hintText: 'Исполнитель',
+                              hintText: context.tr('Исполнитель'),
                             ),
                           ),
                         ),
@@ -737,7 +910,7 @@ class _WavePageState extends ConsumerState<WavePage> {
                             );
                             _artistController.clear();
                           },
-                          child: const Text('Добавить'),
+                          child: Text(context.tr('Добавить')),
                         ),
                       ],
                     ),
@@ -766,7 +939,7 @@ class _WavePageState extends ConsumerState<WavePage> {
                               controller.checkReleases();
                             },
                       icon: const Icon(Icons.radar_rounded, size: 18),
-                      label: const Text('Проверить новые релизы'),
+                      label: Text(context.tr('Проверить новые релизы')),
                     ),
                     if (wave.radar.isNotEmpty) ...[
                       const SizedBox(height: 6),
@@ -793,23 +966,25 @@ class _WavePageState extends ConsumerState<WavePage> {
                 ),
               ),
               _AdvancedTile(
-                title: 'Плейлисты и умные подборки',
-                subtitle: 'Сохранённые плейлисты и правила Smart Playlist',
+                title: context.tr('Плейлисты и умные подборки'),
+                subtitle: context.tr(
+                  'Сохранённые плейлисты и правила Smart Playlist',
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     TextField(
                       key: const ValueKey('wave-playlist-name'),
                       controller: _playlistNameController,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         isDense: true,
-                        hintText: 'Название плейлиста',
+                        hintText: context.tr('Название плейлиста'),
                       ),
                     ),
                     SwitchListTile(
                       key: const ValueKey('wave-playlist-smart'),
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('Умный плейлист'),
+                      title: Text(context.tr('Умный плейлист')),
                       value: _smart,
                       onChanged: (value) => setState(() => _smart = value),
                     ),
@@ -818,12 +993,13 @@ class _WavePageState extends ConsumerState<WavePage> {
                         key: const ValueKey('wave-playlist-rules'),
                         controller: _playlistRulesController,
                         maxLines: 2,
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           isDense: true,
-                          labelText: 'Правила (JSON)',
-                          helperText:
-                              'Необязательно: artist, only_lossless, min_bpm, max_bpm, '
-                              'limit или новый формат (schema_version: 1)',
+                          labelText: context.tr('Правила (JSON)'),
+                          helperText: context.tr(
+                            'Необязательно: artist, only_lossless, min_bpm, max_bpm, '
+                            'limit или новый формат (schema_version: 1)',
+                          ),
                           helperMaxLines: 2,
                         ),
                       ),
@@ -844,7 +1020,7 @@ class _WavePageState extends ConsumerState<WavePage> {
                         _playlistNameController.clear();
                       },
                       icon: const Icon(Icons.playlist_add_rounded),
-                      label: const Text('Создать плейлист'),
+                      label: Text(context.tr('Создать плейлист')),
                     ),
                     for (final playlist in wave.playlists) ...[
                       const Divider(height: 20),
@@ -864,6 +1040,8 @@ class _WavePageState extends ConsumerState<WavePage> {
                                   Text(
                                     _smartPlaylistSummary(
                                       playlist.smartRulesJson,
+                                      tr: context.tr,
+                                      trArgs: context.trArgs,
                                     ),
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
@@ -881,13 +1059,13 @@ class _WavePageState extends ConsumerState<WavePage> {
                               onPressed: () {
                                 controller.runSmartPlaylist(playlist);
                               },
-                              child: const Text('Подобрать'),
+                              child: Text(context.tr('Подобрать')),
                             ),
                           IconButton(
                             key: ValueKey(
                               'wave-playlist-delete-${playlist.id}',
                             ),
-                            tooltip: 'Удалить плейлист',
+                            tooltip: context.tr('Удалить плейлист'),
                             onPressed: () {
                               controller.deletePlaylist(playlist.id);
                             },
@@ -897,7 +1075,9 @@ class _WavePageState extends ConsumerState<WavePage> {
                       ),
                       if (wave.smartResults[playlist.id] != null) ...[
                         Text(
-                          'Найдено: ${wave.smartResults[playlist.id]!.length}',
+                          context.trArgs('Найдено: {0}', [
+                            wave.smartResults[playlist.id]!.length,
+                          ]),
                           style: TextStyle(
                             fontSize: 11.5,
                             color: scheme.secondary,
@@ -926,7 +1106,7 @@ class _WavePageState extends ConsumerState<WavePage> {
                                   context: 'smart_playlist',
                                 );
                               },
-                              child: const Text('Слушать все'),
+                              child: Text(context.tr('Слушать все')),
                             ),
                           ),
                       ],
@@ -935,14 +1115,18 @@ class _WavePageState extends ConsumerState<WavePage> {
                 ),
               ),
               _AdvancedTile(
-                title: 'Анализ BPM и тональности',
-                subtitle: 'Для гармонических подборок и умных плейлистов',
+                title: context.tr('Анализ BPM и тональности'),
+                subtitle: context.tr(
+                  'Для гармонических подборок и умных плейлистов',
+                ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Определяет темп, тональность и энергию локальных треков. '
-                      'WAV обрабатывается встроенным анализатором, FLAC/MP3/Opus — через ffmpeg.',
+                      context.tr(
+                        'Определяет темп, тональность и энергию локальных треков. '
+                        'WAV обрабатывается встроенным анализатором, FLAC/MP3/Opus — через ffmpeg.',
+                      ),
                       style: TextStyle(
                         fontSize: 12.5,
                         height: 1.35,
@@ -958,7 +1142,7 @@ class _WavePageState extends ConsumerState<WavePage> {
                               controller.analyzeLocalTracks();
                             },
                       icon: const Icon(Icons.analytics_rounded, size: 18),
-                      label: const Text('Проанализировать треки'),
+                      label: Text(context.tr('Проанализировать треки')),
                     ),
                   ],
                 ),
@@ -1081,12 +1265,12 @@ class _HeroCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 10),
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        'Моя волна',
+                        context.tr('Моя волна'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
+                        style: const TextStyle(
                           fontSize: 25,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -0.5,
@@ -1096,14 +1280,18 @@ class _HeroCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    _HeroBadge(label: '$planCount треков'),
+                    _HeroBadge(
+                      label: context.trArgs('{0} треков', [planCount]),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 4),
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 430),
                   child: Text(
-                    'Поток из вашей медиатеки и каталога — настроение, новизна и история под вас',
+                    context.tr(
+                      'Поток из вашей медиатеки и каталога — настроение, новизна и история под вас',
+                    ),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -1142,7 +1330,11 @@ class _HeroCard extends StatelessWidget {
                               ),
                             )
                           : const Icon(Icons.play_arrow_rounded, size: 22),
-                      label: Text(busy ? 'Собираем волну…' : 'Слушать волну'),
+                      label: Text(
+                        busy
+                            ? context.tr('Собираем волну…')
+                            : context.tr('Слушать волну'),
+                      ),
                     ),
                     OutlinedButton.icon(
                       key: const ValueKey('wave-generate'),
@@ -1160,7 +1352,7 @@ class _HeroCard extends StatelessWidget {
                       ),
                       onPressed: busy ? null : onGenerate,
                       icon: const Icon(Icons.auto_awesome_rounded, size: 18),
-                      label: const Text('Обновить'),
+                      label: Text(context.tr('Обновить')),
                     ),
                   ],
                 ),
@@ -1168,7 +1360,7 @@ class _HeroCard extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(top: 10),
                     child: Text(
-                      info!,
+                      context.tr(info!),
                       key: const ValueKey('wave-info'),
                       style: TextStyle(
                         fontSize: 12,
@@ -1235,7 +1427,10 @@ class _WaveReadyCard extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              'В медиатеке $count треков — нажмите «Слушать волну», чтобы собрать подборку.',
+              context.trArgs(
+                'В медиатеке {0} треков — нажмите «Слушать волну», чтобы собрать подборку.',
+                [count],
+              ),
               style: TextStyle(
                 fontSize: 12.5,
                 height: 1.35,
@@ -1275,13 +1470,15 @@ class _QueueCard extends StatelessWidget {
     final tracks = plan.tracks;
     final visible = showAll ? tracks : tracks.take(4).toList();
     return _SectionCard(
-      title: 'Очередь волны',
+      title: context.tr('Очередь волны'),
       subtitle: tracks.isEmpty
-          ? 'План пока пуст'
-          : '${tracks.length} треков готовы к воспроизведению',
+          ? context.tr('План пока пуст')
+          : context.trArgs('{0} треков готовы к воспроизведению', [
+              tracks.length,
+            ]),
       trailing: IconButton(
         key: const ValueKey('wave-automix'),
-        tooltip: 'Гармонический автомикс',
+        tooltip: context.tr('Гармонический автомикс'),
         onPressed: tracks.isEmpty || busy ? null : onAutomix,
         icon: const Icon(Icons.shuffle_rounded),
       ),
@@ -1297,16 +1494,18 @@ class _QueueCard extends StatelessWidget {
               ),
             ),
           if (tracks.isEmpty)
-            const Text(
-              'В плане пока нет треков. Попробуйте сгенерировать волну ещё раз.',
-              style: TextStyle(fontSize: 12.5),
+            Text(
+              context.tr(
+                'В плане пока нет треков. Попробуйте сгенерировать волну ещё раз.',
+              ),
+              style: const TextStyle(fontSize: 12.5),
             )
           else
             for (final track in visible)
               _WaveTrackRow(
                 key: ValueKey('wave-track-${track.id}'),
                 track: track,
-                sourceLabel: _WavePageState._sourceLabel(track),
+                sourceLabel: _WavePageState._sourceLabel(context, track),
                 playing: currentTrackId == track.id,
                 onTap: () => onPlayTrack(track),
                 onExclude: track.artists.isEmpty
@@ -1325,7 +1524,9 @@ class _QueueCard extends StatelessWidget {
                       : Icons.expand_more_rounded,
                 ),
                 label: Text(
-                  showAll ? 'Свернуть' : 'Показать все ${tracks.length}',
+                  showAll
+                      ? context.tr('Свернуть')
+                      : context.trArgs('Показать все {0}', [tracks.length]),
                 ),
               ),
             ),
@@ -1355,7 +1556,7 @@ class _WaveTrackRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final artists = track.artists.isEmpty
-        ? 'Неизвестный исполнитель'
+        ? context.tr('Неизвестный исполнитель')
         : track.artists.join(', ');
     final durationMs = track.durationMs.toInt();
     return Padding(
@@ -1439,7 +1640,7 @@ class _WaveTrackRow extends StatelessWidget {
                   ),
                 IconButton(
                   key: ValueKey('wave-exclude-${track.id}'),
-                  tooltip: 'Исключить артиста',
+                  tooltip: context.tr('Исключить артиста'),
                   visualDensity: VisualDensity.compact,
                   onPressed: onExclude,
                   icon: const Icon(Icons.person_off_rounded, size: 18),
@@ -1468,6 +1669,232 @@ class _WaveTrackRow extends StatelessWidget {
   }
 }
 
+/// Expandable Russian explanation of the current «Моя волна» pipeline. The text is
+/// generated from the live config, taste weights, bans and playback settings so the
+/// summary always matches what the user actually hears.
+class _HowItWorksCard extends ConsumerWidget {
+  const _HowItWorksCard();
+
+  static String _moodLabel(rust.WaveMood mood) {
+    for (final option in _moodOptions) {
+      if (option.$1 == mood) return option.$2;
+    }
+    return 'Любое';
+  }
+
+  static String _vocalLabel(rust.VocalMode mode) {
+    for (final option in _vocalOptions) {
+      if (option.$1 == mode) return option.$2;
+    }
+    return 'Любой';
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = scheme.brightness == Brightness.dark;
+    final wave = ref.watch(waveControllerProvider);
+    final settings = ref.watch(appSettingsProvider);
+    final sources = ref.watch(sourcesControllerProvider);
+    final config = wave.config;
+    final mood = context.tr(_moodLabel(config.mood));
+    final vocal = context.tr(_vocalLabel(config.vocalMode));
+    final percent = (config.discoveryRatio * 100).round();
+    final familiarPercent = (100 - percent).clamp(0, 100);
+    final excluded = config.excludeArtists.length;
+    final bans = wave.banEntries.length;
+    final weights = wave.weights.length;
+    final historyHours = config.historyWindowHours;
+    final planCount = wave.plan?.tracks.length ?? 0;
+    final summary = context.trArgs(
+      'Текущие настройки: настроение — {0}, вокал и язык — {1}, '
+      'открытия — {2}%, окно истории — {3} ч, '
+      'исключено исполнителей — {4}, запретов — {5}, '
+      'вкусовых весов — {6}, в плане — {7} треков, '
+      'инкогнито — {8}, Smart Autoplay — {9}, '
+      'Flow Deezer — {10}.',
+      [
+        mood,
+        vocal,
+        percent,
+        historyHours,
+        excluded,
+        bans,
+        weights,
+        planCount,
+        context.tr(settings.incognito ? 'вкл' : 'выкл'),
+        context.tr(settings.smartAutoplay ? 'вкл' : 'выкл'),
+        context.tr(sources.deezerLoggedIn ? 'доступен' : 'недоступен'),
+      ],
+    );
+    final paragraphs = <(IconData, String, String)>[
+      (
+        Icons.psychology_alt_rounded,
+        context.tr('Вкусы и история'),
+        context.trArgs(
+          'Вкусовой профиль (сейчас {0} весов) обновляется по прослушиваниям: '
+          'любимые исполнители и жанры поднимаются выше, недавние повторы '
+          'понижаются. При подборе учитывается история за последние {1} ч.',
+          [weights, historyHours],
+        ),
+      ),
+      (
+        Icons.tune_rounded,
+        context.tr('Настроение, вокал и исключения'),
+        context.trArgs(
+          'Выбраны настроение «{0}» и вокал «{1}». Исключённые исполнители '
+          '({2}) и запреты ({3}) не попадают в план ни при локальном '
+          'подборе, ни при расширении из каталога.',
+          [mood, vocal, excluded, bans],
+        ),
+      ),
+      (
+        Icons.explore_rounded,
+        context.tr('Новизна и каталог'),
+        context.trArgs(
+          'Доля открытий — {0}%: примерно {1}% плана добирается из '
+          'онлайн-каталога (Deezer, iTunes, YouTube Music), а остальные '
+          '{2}% — знакомые треки из медиатеки и вкусового профиля.',
+          [percent, percent, familiarPercent],
+        ),
+      ),
+      (
+        Icons.block_rounded,
+        context.tr('Запреты и дизлайки'),
+        context.tr(
+          'Дизлайки, запрещённые исполнители и треки фильтруются при каждой '
+          'сборке волны и в умных подборках; снять запрет можно ниже в разделе '
+          '«Запрещённые исполнители и треки».',
+        ),
+      ),
+      (
+        Icons.auto_awesome_rounded,
+        context.tr('Автопродолжение и интеграции'),
+        context.trArgs('Smart Autoplay {0}. Инкогнито {1}. Flow Deezer {2}.', [
+          context.tr(
+            settings.smartAutoplay
+                ? 'включён — волна продолжит закончившуюся очередь'
+                : 'выключен — очередь остановится на последнем треке',
+          ),
+          context.tr(
+            settings.incognito
+                ? 'включён — история, вкусы и скробблинг не записываются'
+                : 'выключен — прослушивания учитываются во вкусах',
+          ),
+          context.tr(
+            sources.deezerLoggedIn
+                ? 'подключён — кнопка Flow Deezer запускает персональный поток Deezer'
+                : 'недоступен — войдите в Deezer в настройках источников',
+          ),
+        ]),
+      ),
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        key: const ValueKey('wave-how-it-works'),
+        color: scheme.surfaceContainerLow.withValues(alpha: 0.90),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(OmniRadii.xl),
+          side: BorderSide(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.07)
+                : scheme.outlineVariant.withValues(alpha: 0.6),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: ExpansionTile(
+          key: const PageStorageKey<String>('wave-how-it-works'),
+          shape: const Border(),
+          collapsedShape: const Border(),
+          tilePadding: const EdgeInsets.symmetric(horizontal: 14),
+          childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+          iconColor: scheme.primary,
+          collapsedIconColor: scheme.onSurfaceVariant,
+          title: Text(
+            context.tr('Как работает «Моя волна»'),
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurface,
+            ),
+          ),
+          subtitle: Text(
+            context.tr('Пайплайн подбора, текущие параметры и интеграции'),
+            style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+          ),
+          children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: scheme.primary.withValues(alpha: 0.08),
+                      borderRadius: BorderRadius.circular(OmniRadii.md),
+                      border: Border.all(
+                        color: scheme.primary.withValues(alpha: 0.20),
+                      ),
+                    ),
+                    child: Text(
+                      summary,
+                      key: const ValueKey('wave-current-settings'),
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        height: 1.35,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  for (final paragraph in paragraphs)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 10),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(paragraph.$1, size: 18, color: scheme.primary),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  paragraph.$2,
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  paragraph.$3,
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    height: 1.35,
+                                    color: scheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _PlaybackOptionsCard extends ConsumerWidget {
   const _PlaybackOptionsCard();
 
@@ -1481,18 +1908,18 @@ class _PlaybackOptionsCard extends ConsumerWidget {
     final config = dsp.config;
     final crossfadeSeconds = config.crossfadeMs.clamp(0, 12000) / 1000.0;
     final crossfadeLabel = config.crossfadeMs <= 0
-        ? 'Выкл (gapless)'
-        : '${crossfadeSeconds.toStringAsFixed(1)} с';
+        ? context.tr('Выкл (gapless)')
+        : context.trArgs('{0} с', [crossfadeSeconds.toStringAsFixed(1)]);
     final microFadeMs = config.microFadeMs <= 0
         ? 0
         : config.microFadeMs.clamp(5, 30);
     return _SectionCard(
-      title: 'Воспроизведение',
-      subtitle: 'Плавные переходы, Smart Autoplay и инкогнито',
+      title: context.tr('Воспроизведение'),
+      subtitle: context.tr('Плавные переходы, Smart Autoplay и инкогнито'),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _FieldLabel('Crossfade: $crossfadeLabel'),
+          _FieldLabel(context.trArgs('Crossfade: {0}', [crossfadeLabel])),
           Slider(
             key: const ValueKey('crossfade-slider'),
             min: 0,
@@ -1507,8 +1934,10 @@ class _PlaybackOptionsCard extends ConsumerWidget {
             onChangeEnd: (_) => unawaited(dspController.apply()),
           ),
           Text(
-            '0–12 с: плавное затухание текущего трека перед переключением и '
-            'плавное появление следующего. 0 — gapless.',
+            context.tr(
+              '0–12 с: плавное затухание текущего трека перед переключением и '
+              'плавное появление следующего. 0 — gapless.',
+            ),
             style: TextStyle(
               fontSize: 11.5,
               height: 1.3,
@@ -1516,13 +1945,13 @@ class _PlaybackOptionsCard extends ConsumerWidget {
             ),
           ),
           const SizedBox(height: 8),
-          _FieldLabel('Микро-фейд: $microFadeMs мс'),
+          _FieldLabel(context.trArgs('Микро-фейд: {0} мс', [microFadeMs])),
           Slider(
             key: const ValueKey('microfade-slider'),
             min: 5,
             max: 30,
             divisions: 25,
-            label: '$microFadeMs мс',
+            label: context.trArgs('{0} мс', [microFadeMs]),
             value: microFadeMs.clamp(5, 30).toDouble(),
             onChanged: (value) {
               dspController.update(
@@ -1535,9 +1964,11 @@ class _PlaybackOptionsCard extends ConsumerWidget {
           SwitchListTile(
             key: const ValueKey('incognito-toggle'),
             contentPadding: EdgeInsets.zero,
-            title: const Text('Режим инкогнито'),
-            subtitle: const Text(
-              'Не записывать историю прослушиваний, вкусы и скробблинг.',
+            title: Text(context.tr('Режим инкогнито')),
+            subtitle: Text(
+              context.tr(
+                'Не записывать историю прослушиваний, вкусы и скробблинг.',
+              ),
             ),
             value: settings.incognito,
             onChanged: (value) {
@@ -1548,8 +1979,10 @@ class _PlaybackOptionsCard extends ConsumerWidget {
             key: const ValueKey('autoplay-toggle'),
             contentPadding: EdgeInsets.zero,
             title: const Text('Smart Autoplay'),
-            subtitle: const Text(
-              'Продолжать волну, когда обычная очередь закончилась.',
+            subtitle: Text(
+              context.tr(
+                'Продолжать волну, когда обычная очередь закончилась.',
+              ),
             ),
             value: settings.smartAutoplay,
             onChanged: (value) {
@@ -1588,12 +2021,12 @@ class _TuningCard extends StatelessWidget {
     final historyValues = _historyOptions.map((option) => option.$1).toSet();
 
     return _SectionCard(
-      title: 'Настройка волны',
-      subtitle: 'Настроение, вокал, новизна и окно истории',
+      title: context.tr('Настройка волны'),
+      subtitle: context.tr('Настроение, вокал, новизна и окно истории'),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const _FieldLabel('Настроение'),
+          _FieldLabel(context.tr('Настроение')),
           Wrap(
             spacing: 8,
             runSpacing: 8,
@@ -1601,7 +2034,7 @@ class _TuningCard extends StatelessWidget {
               for (final option in _moodOptions)
                 _MoodCard(
                   key: ValueKey('wave-mood-${option.$1.name}'),
-                  label: option.$2,
+                  label: context.tr(option.$2),
                   icon: option.$3,
                   accent: option.$4,
                   selected: config.mood == option.$1,
@@ -1612,7 +2045,7 @@ class _TuningCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 14),
-          const _FieldLabel('Вокал и язык'),
+          _FieldLabel(context.tr('Вокал и язык')),
           Wrap(
             spacing: 8,
             runSpacing: 6,
@@ -1620,7 +2053,7 @@ class _TuningCard extends StatelessWidget {
               for (final option in _vocalOptions)
                 _ChoicePill(
                   key: ValueKey('wave-vocal-${option.$1.name}'),
-                  label: option.$2,
+                  label: context.tr(option.$2),
                   icon: option.$3,
                   selected: config.vocalMode == option.$1,
                   onTap: () => onConfig(
@@ -1633,12 +2066,15 @@ class _TuningCard extends StatelessWidget {
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
-              const Expanded(
+              Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _FieldLabel('Насколько новое для вас'),
-                    Text('Проверенное', style: TextStyle(fontSize: 11)),
+                    _FieldLabel(context.tr('Насколько новое для вас')),
+                    Text(
+                      context.tr('Проверенное'),
+                      style: const TextStyle(fontSize: 11),
+                    ),
                   ],
                 ),
               ),
@@ -1657,7 +2093,10 @@ class _TuningCard extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(height: 2),
-                  const Text('Открытия', style: TextStyle(fontSize: 11)),
+                  Text(
+                    context.tr('Открытия'),
+                    style: const TextStyle(fontSize: 11),
+                  ),
                 ],
               ),
             ],
@@ -1676,7 +2115,7 @@ class _TuningCard extends StatelessWidget {
             },
           ),
           const SizedBox(height: 4),
-          const _FieldLabel('Окно истории'),
+          _FieldLabel(context.tr('Окно истории')),
           Wrap(
             spacing: 8,
             runSpacing: 6,
@@ -1684,7 +2123,7 @@ class _TuningCard extends StatelessWidget {
               for (final option in _historyOptions)
                 _ChoicePill(
                   key: ValueKey('wave-history-${option.$1}'),
-                  label: option.$2,
+                  label: context.tr(option.$2),
                   icon: Icons.schedule_rounded,
                   selected: config.historyWindowHours == option.$1,
                   onTap: () => onConfig(
@@ -1697,7 +2136,7 @@ class _TuningCard extends StatelessWidget {
               if (!historyValues.contains(config.historyWindowHours))
                 _ChoicePill(
                   key: ValueKey('wave-history-${config.historyWindowHours}'),
-                  label: '${config.historyWindowHours} ч',
+                  label: context.trArgs('{0} ч', [config.historyWindowHours]),
                   icon: Icons.schedule_rounded,
                   selected: true,
                   onTap: () {},
@@ -1705,10 +2144,12 @@ class _TuningCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 14),
-          const _FieldLabel('Исключённые исполнители'),
+          _FieldLabel(context.tr('Исключённые исполнители')),
           if (excluded.isEmpty)
             Text(
-              'Все исполнители допущены — добавьте тех, кого не хотите слышать в волне.',
+              context.tr(
+                'Все исполнители допущены — добавьте тех, кого не хотите слышать в волне.',
+              ),
               style: TextStyle(
                 fontSize: 12,
                 height: 1.35,
@@ -1739,7 +2180,7 @@ class _TuningCard extends StatelessWidget {
               final name = await showDialog<String>(
                 context: context,
                 builder: (dialogContext) => AlertDialog(
-                  title: const Text('Исключить исполнителя'),
+                  title: Text(dialogContext.tr('Исключить исполнителя')),
                   content: TextField(
                     key: const ValueKey('wave-exclude-field'),
                     controller: dialogController,
@@ -1747,22 +2188,25 @@ class _TuningCard extends StatelessWidget {
                     textInputAction: TextInputAction.done,
                     onSubmitted: (value) =>
                         Navigator.of(dialogContext).pop(value),
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       isDense: true,
-                      hintText: 'Имя исполнителя',
-                      prefixIcon: Icon(Icons.person_off_rounded, size: 18),
+                      hintText: dialogContext.tr('Имя исполнителя'),
+                      prefixIcon: const Icon(
+                        Icons.person_off_rounded,
+                        size: 18,
+                      ),
                     ),
                   ),
                   actions: [
                     TextButton(
                       onPressed: () => Navigator.of(dialogContext).pop(),
-                      child: const Text('Отмена'),
+                      child: Text(dialogContext.tr('Отмена')),
                     ),
                     FilledButton(
                       onPressed: () =>
                           Navigator.of(dialogContext)
                               .pop(dialogController.text),
-                      child: const Text('Исключить'),
+                      child: Text(dialogContext.tr('Исключить')),
                     ),
                   ],
                 ),
@@ -1773,10 +2217,10 @@ class _TuningCard extends StatelessWidget {
               onAddExcluded();
             },
             icon: const Icon(Icons.block_rounded, size: 18),
-            label: const Text('Добавить исполнителя'),
+            label: Text(context.tr('Добавить исполнителя')),
           ),
           const SizedBox(height: 16),
-          const _FieldLabel('Быстрые пресеты'),
+          _FieldLabel(context.tr('Быстрые пресеты')),
           Wrap(
             spacing: 8,
             runSpacing: 6,
@@ -1784,7 +2228,7 @@ class _TuningCard extends StatelessWidget {
               for (final preset in _presets)
                 _ChoicePill(
                   key: ValueKey('wave-preset-${preset.id}'),
-                  label: preset.label,
+                  label: context.tr(preset.label),
                   icon: preset.icon,
                   selected:
                       config.mood == preset.mood &&
@@ -2275,7 +2719,7 @@ class _WrappedSection extends StatelessWidget {
         for (final period in periods)
           ChoiceChip(
             key: ValueKey('wave-wrapped-period-${period.$1}'),
-            label: Text(period.$2),
+            label: Text(context.tr(period.$2)),
             selected: wave.wrappedDays == period.$1,
             onSelected: (_) => onCompute(period.$1),
           ),
@@ -2287,15 +2731,15 @@ class _WrappedSection extends StatelessWidget {
         children: [
           periodChips,
           const SizedBox(height: 10),
-          const Text(
-            'Статистика ещё не рассчитана.',
-            style: TextStyle(fontSize: 12.5),
+          Text(
+            context.tr('Статистика ещё не рассчитана.'),
+            style: const TextStyle(fontSize: 12.5),
           ),
           const SizedBox(height: 8),
           FilledButton.tonal(
             key: const ValueKey('wave-wrapped'),
             onPressed: () => onCompute(30),
-            child: const Text('Показать за 30 дней'),
+            child: Text(context.tr('Показать за 30 дней')),
           ),
         ],
       );
@@ -2317,11 +2761,14 @@ class _WrappedSection extends StatelessWidget {
         periodChips,
         const SizedBox(height: 10),
         Text(
-          'Прослушиваний: ${wrapped.playCount} · часов: $hours',
+          context.trArgs('Прослушиваний: {0} · часов: {1}', [
+            wrapped.playCount,
+            hours,
+          ]),
           style: const TextStyle(fontSize: 13),
         ),
         const SizedBox(height: 8),
-        const _FieldLabel('Часовая активность (UTC)'),
+        _FieldLabel(context.tr('Часовая активность (UTC)')),
         Wrap(
           spacing: 3,
           runSpacing: 3,
@@ -2344,14 +2791,14 @@ class _WrappedSection extends StatelessWidget {
         ),
         if (daily.isNotEmpty) ...[
           const SizedBox(height: 10),
-          const _FieldLabel('Активность по дням'),
+          _FieldLabel(context.tr('Активность по дням')),
           Wrap(
             spacing: 2,
             runSpacing: 2,
             children: [
               for (var d = 0; d < daily.length; d++)
                 Tooltip(
-                  message: 'День ${d + 1}: ${daily[d]}',
+                  message: context.trArgs('День {0}: {1}', [d + 1, daily[d]]),
                   child: Container(
                     width: 6,
                     height: 4 + (maxDay > 0 ? 22 * (daily[d] / maxDay) : 0),
@@ -2368,7 +2815,7 @@ class _WrappedSection extends StatelessWidget {
         ],
         if (wrapped.topArtists.isNotEmpty) ...[
           const SizedBox(height: 10),
-          const _FieldLabel('Топ-исполнители'),
+          _FieldLabel(context.tr('Топ-исполнители')),
           for (final item in wrapped.topArtists.take(5))
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 2),
@@ -2395,7 +2842,7 @@ class _WrappedSection extends StatelessWidget {
         ],
         if (wrapped.topAlbums.isNotEmpty) ...[
           const SizedBox(height: 8),
-          const _FieldLabel('Топ-альбомы'),
+          _FieldLabel(context.tr('Топ-альбомы')),
           for (final item in wrapped.topAlbums.take(5))
             Text(
               '${item.label} — ${item.playCount}',
@@ -2404,7 +2851,7 @@ class _WrappedSection extends StatelessWidget {
         ],
         if (wrapped.topTracks.isNotEmpty) ...[
           const SizedBox(height: 8),
-          const _FieldLabel('Топ-треки'),
+          _FieldLabel(context.tr('Топ-треки')),
           for (final item in wrapped.topTracks.take(5))
             Text(
               '${item.label} — ${item.playCount}',

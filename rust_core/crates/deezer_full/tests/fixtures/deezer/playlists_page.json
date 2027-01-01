@@ -1,0 +1,44 @@
+{
+  "error": [],
+  "results": {
+    "TAB": {
+      "playlists": {
+        "total": 4,
+        "data": [
+          {
+            "PLAYLIST_ID": "900",
+            "TITLE": "My Private Mix",
+            "DESCRIPTION": "Synthetic description",
+            "NB_SONG": 3,
+            "PLAYLIST_PICTURE": "pic1",
+            "STATUS": 1,
+            "PARENT_USER_ID": "1000001",
+            "PARENT_USERNAME": "Test Listener"
+          },
+          {
+            "PLAYLIST_ID": 901,
+            "TITLE": "Shared Mix",
+            "DESCRIPTION": "",
+            "NB_SONG": "9",
+            "PLAYLIST_PICTURE": "pic2",
+            "STATUS": 2,
+            "PARENT_USER_ID": "7",
+            "PARENT_USERNAME": "Sam"
+          },
+          {
+            "PLAYLIST_ID": "902",
+            "TITLE": "Public Mix",
+            "NB_SONG": 0,
+            "STATUS": 0,
+            "PARENT_USER_ID": "1000001",
+            "PARENT_USERNAME": "Test Listener"
+          },
+          {
+            "PLAYLIST_ID": "bad",
+            "TITLE": "Invalid Id"
+          }
+        ]
+      }
+    }
+  }
+}

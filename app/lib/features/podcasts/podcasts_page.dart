@@ -3,30 +3,35 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../src/rust/api.dart' as rust;
 import 'podcasts_controller.dart';
 
 const double _maxContentWidth = 1100;
 
-String _pluralSubscriptions(int count) {
+String _pluralSubscriptions(BuildContext context, int count) {
   final mod10 = count % 10;
   final mod100 = count % 100;
-  if (mod10 == 1 && mod100 != 11) return '$count подписка';
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
-    return '$count подписки';
+  if (mod10 == 1 && mod100 != 11) {
+    return context.trArgs('{0} подписка', [count]);
   }
-  return '$count подписок';
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return context.trArgs('{0} подписки', [count]);
+  }
+  return context.trArgs('{0} подписок', [count]);
 }
 
-String _pluralEpisodes(int count) {
+String _pluralEpisodes(BuildContext context, int count) {
   final mod10 = count % 10;
   final mod100 = count % 100;
-  if (mod10 == 1 && mod100 != 11) return '$count эпизод';
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
-    return '$count эпизода';
+  if (mod10 == 1 && mod100 != 11) {
+    return context.trArgs('{0} эпизод', [count]);
   }
-  return '$count эпизодов';
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return context.trArgs('{0} эпизода', [count]);
+  }
+  return context.trArgs('{0} эпизодов', [count]);
 }
 
 InputDecoration _fieldDecoration(
@@ -47,8 +52,8 @@ InputDecoration _fieldDecoration(
   );
   return InputDecoration(
     isDense: true,
-    labelText: label,
-    hintText: hint,
+    labelText: context.tr(label),
+    hintText: hint == null ? null : context.tr(hint),
     prefixIcon: prefixIcon,
     filled: true,
     fillColor: isDark
@@ -99,7 +104,7 @@ class _PodcastsPageState extends ConsumerState<PodcastsPage> {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(OmniRadii.xxl),
         ),
-        title: const Text('OPML подписок'),
+        title: Text(dialogContext.tr('OPML подписок')),
         content: SizedBox(
           width: 520,
           child: Container(
@@ -119,7 +124,7 @@ class _PodcastsPageState extends ConsumerState<PodcastsPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Закрыть'),
+            child: Text(dialogContext.tr('Закрыть')),
           ),
         ],
       ),
@@ -137,7 +142,7 @@ class _PodcastsPageState extends ConsumerState<PodcastsPage> {
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(OmniRadii.xxl),
         ),
-        title: const Text('Импорт OPML'),
+        title: Text(dialogContext.tr('Импорт OPML')),
         content: SizedBox(
           width: 520,
           child: TextField(
@@ -154,7 +159,7 @@ class _PodcastsPageState extends ConsumerState<PodcastsPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Отмена'),
+            child: Text(dialogContext.tr('Отмена')),
           ),
           FilledButton(
             key: const ValueKey('podcasts-opml-import-confirm'),
@@ -165,11 +170,12 @@ class _PodcastsPageState extends ConsumerState<PodcastsPage> {
                 if (dialogContext.mounted) Navigator.of(dialogContext).pop();
               } catch (error) {
                 if (!context.mounted) return;
-                ScaffoldMessenger.of(context)
-                    .showSnackBar(SnackBar(content: Text('OPML: $error')));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(context.trArgs('OPML: {0}', [error]))),
+                );
               }
             },
-            child: const Text('Импортировать'),
+            child: Text(dialogContext.tr('Импортировать')),
           ),
         ],
       ),
@@ -231,31 +237,36 @@ class _PodcastsPageState extends ConsumerState<PodcastsPage> {
                   children: [
                     _PageHero(
                       icon: Icons.podcasts_rounded,
-                      title: 'Подкасты и аудиокниги',
-                      subtitle: 'iTunes Search, RSS-ленты и офлайн-эпизоды',
+                      title: context.tr('Подкасты и аудиокниги'),
+                      subtitle: context.tr(
+                        'iTunes Search, RSS-ленты и офлайн-эпизоды',
+                      ),
                       chips: [
                         _HeroStatChip(
                           icon: Icons.subscriptions_rounded,
                           label: _pluralSubscriptions(
+                            context,
                             state.subscriptions.length,
                           ),
                         ),
                         if (state.results.isNotEmpty)
                           _HeroStatChip(
                             icon: Icons.travel_explore_rounded,
-                            label: 'Найдено: ${state.results.length}',
+                            label: context.trArgs('Найдено: {0}', [
+                              state.results.length,
+                            ]),
                           ),
                         if (state.busy)
-                          const _HeroStatChip(
+                          _HeroStatChip(
                             icon: Icons.hourglass_top_rounded,
-                            label: 'Загрузка…',
+                            label: context.tr('Загрузка…'),
                           ),
                       ],
                     ),
                     if (state.error != null) ...[
                       const SizedBox(height: OmniSpace.md),
                       _Banner(
-                        text: state.error!,
+                        text: context.tr(state.error!),
                         color: scheme.error,
                         icon: Icons.error_outline_rounded,
                       ),
@@ -263,7 +274,7 @@ class _PodcastsPageState extends ConsumerState<PodcastsPage> {
                     if (state.info != null) ...[
                       const SizedBox(height: OmniSpace.md),
                       _Banner(
-                        text: state.info!,
+                        text: context.tr(state.info!),
                         color: scheme.primary,
                         icon: Icons.check_circle_outline_rounded,
                       ),
@@ -271,8 +282,10 @@ class _PodcastsPageState extends ConsumerState<PodcastsPage> {
                     const SizedBox(height: OmniSpace.lg),
                     _GlassCard(
                       icon: Icons.search_rounded,
-                      title: 'Поиск подкастов',
-                      subtitle: 'Найдите шоу или аудиокнигу в каталоге iTunes и подпишитесь на ленту.',
+                      title: context.tr('Поиск подкастов'),
+                      subtitle: context.tr(
+                        'Найдите шоу или аудиокнигу в каталоге iTunes и подпишитесь на ленту.',
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -300,7 +313,7 @@ class _PodcastsPageState extends ConsumerState<PodcastsPage> {
                                     ? null
                                     : () => controller.search(_query.text),
                                 icon: Icons.search_rounded,
-                                label: 'Найти',
+                                label: context.tr('Найти'),
                               );
                               if (constraints.maxWidth < 520) {
                                 return Column(
@@ -334,14 +347,14 @@ class _PodcastsPageState extends ConsumerState<PodcastsPage> {
                                 key: const ValueKey('podcasts-opml-export'),
                                 onPressed: () => _showOpmlExport(controller),
                                 icon: Icons.upload_file_rounded,
-                                label: 'Экспорт OPML',
+                                label: context.tr('Экспорт OPML'),
                               ),
                               _GhostButton(
                                 key: const ValueKey('podcasts-opml-import'),
                                 onPressed: () =>
                                     _showOpmlImport(context, controller),
                                 icon: Icons.download_rounded,
-                                label: 'Импорт OPML',
+                                label: context.tr('Импорт OPML'),
                               ),
                             ],
                           ),
@@ -352,8 +365,10 @@ class _PodcastsPageState extends ConsumerState<PodcastsPage> {
                       const SizedBox(height: OmniSpace.lg),
                       _GlassCard(
                         icon: Icons.travel_explore_rounded,
-                        title: 'Результаты поиска',
-                        subtitle: 'Найдено шоу: ${state.results.length}',
+                        title: context.tr('Результаты поиска'),
+                        subtitle: context.trArgs('Найдено шоу: {0}', [
+                          state.results.length,
+                        ]),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
@@ -376,8 +391,9 @@ class _PodcastsPageState extends ConsumerState<PodcastsPage> {
                       const SizedBox(height: OmniSpace.lg),
                       _GlassCard(
                         icon: Icons.subscriptions_rounded,
-                        title: 'Мои подписки',
+                        title: context.tr('Мои подписки'),
                         subtitle: _pluralSubscriptions(
+                          context,
                           state.subscriptions.length,
                         ),
                         child: Column(
@@ -410,8 +426,11 @@ class _PodcastsPageState extends ConsumerState<PodcastsPage> {
                       const SizedBox(height: OmniSpace.md),
                       _GlassCard(
                         icon: Icons.queue_music_rounded,
-                        title: 'Эпизоды',
-                        subtitle: _pluralEpisodes(feed.episodes.length),
+                        title: context.tr('Эпизоды'),
+                        subtitle: _pluralEpisodes(
+                          context,
+                          feed.episodes.length,
+                        ),
                         child: feed.episodes.isEmpty
                             ? Padding(
                                 padding: const EdgeInsets.symmetric(
@@ -419,7 +438,7 @@ class _PodcastsPageState extends ConsumerState<PodcastsPage> {
                                 ),
                                 child: Center(
                                   child: Text(
-                                    'В ленте нет эпизодов',
+                                    context.tr('В ленте нет эпизодов'),
                                     style: TextStyle(
                                       fontSize: 12.5,
                                       color: scheme.onSurfaceVariant,
@@ -471,15 +490,17 @@ class _PodcastsPageState extends ConsumerState<PodcastsPage> {
                       const SizedBox(height: OmniSpace.lg),
                       _GlassCard(
                         icon: Icons.podcasts_rounded,
-                        title: 'Начните слушать',
+                        title: context.tr('Начните слушать'),
                         child: Padding(
                           padding: const EdgeInsets.symmetric(
                             vertical: OmniSpace.lg,
                           ),
                           child: _EmptyState(
                             icon: Icons.podcasts_rounded,
-                            title: 'Подкастов пока нет',
-                            message: 'Найдите подкаст через iTunes Search или откройте сохранённую подписку',
+                            title: context.tr('Подкастов пока нет'),
+                            message: context.tr(
+                              'Найдите подкаст через iTunes Search или откройте сохранённую подписку',
+                            ),
                           ),
                         ),
                       ),
@@ -542,7 +563,7 @@ class _ShowResultCard extends StatelessWidget {
               ),
               const SizedBox(height: 3),
               Text(
-                '${show.author}${show.episodeCount > 0 ? ' · ${show.episodeCount} эп.' : ''}',
+                '${show.author}${show.episodeCount > 0 ? ' · ${context.trArgs('{0} эп.', [show.episodeCount])}' : ''}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
@@ -560,21 +581,21 @@ class _ShowResultCard extends StatelessWidget {
           key: ValueKey('podcast-open-${show.id}'),
           onPressed: busy ? null : onOpen,
           icon: Icons.rss_feed_rounded,
-          label: 'Лента',
+          label: context.tr('Лента'),
         ),
         if (subscribed)
           _GhostButton(
             key: ValueKey('podcast-subscribe-${show.id}'),
             onPressed: onSubscribe,
             icon: Icons.check_rounded,
-            label: 'Подписан',
+            label: context.tr('Подписан'),
           )
         else
           _PrimaryButton(
             key: ValueKey('podcast-subscribe-${show.id}'),
             onPressed: onSubscribe,
             icon: Icons.add_rounded,
-            label: 'Подписаться',
+            label: context.tr('Подписаться'),
           ),
       ],
     );
@@ -707,12 +728,12 @@ class _SubscriptionRow extends StatelessWidget {
             ),
           ),
           IconButton(
-            tooltip: 'Открыть ленту',
+            tooltip: context.tr('Открыть ленту'),
             onPressed: busy ? null : onOpen,
             icon: Icon(Icons.rss_feed_rounded, size: 20, color: scheme.primary),
           ),
           IconButton(
-            tooltip: 'Отписаться',
+            tooltip: context.tr('Отписаться'),
             onPressed: onUnsubscribe,
             icon: Icon(
               Icons.delete_outline_rounded,
@@ -832,7 +853,7 @@ class _FeedHeader extends StatelessWidget {
                       key: const ValueKey('podcasts-subscribe-feed'),
                       onPressed: busy ? null : onSubscribe,
                       icon: Icons.add_rounded,
-                      label: 'Подписаться',
+                      label: context.tr('Подписаться'),
                     );
               if (constraints.maxWidth < 560) {
                 return Column(
@@ -856,7 +877,7 @@ class _FeedHeader extends StatelessWidget {
                     key: const ValueKey('podcasts-subscribe-feed'),
                     onPressed: busy ? null : onSubscribe,
                     icon: Icons.add_rounded,
-                    label: 'Подписаться',
+                    label: context.tr('Подписаться'),
                   ),
                 ],
               );
@@ -892,9 +913,12 @@ class _EpisodeRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final flags = [if (played) 'Прослушано', if (downloaded) 'Скачано'];
+    final flags = [
+      if (played) context.tr('Прослушано'),
+      if (downloaded) context.tr('Скачано'),
+    ];
     final meta =
-        '${_formatDate(episode.publishedAtMs)}'
+        '${_formatDate(context, episode.publishedAtMs)}'
         '${episode.durationMs > BigInt.zero ? ' · ${_formatDuration(episode.durationMs.toInt())}' : ''}'
         '${flags.isEmpty ? '' : ' · ${flags.join(' · ')}'}';
     return Container(
@@ -999,7 +1023,9 @@ class _EpisodeRow extends StatelessWidget {
               ),
               IconButton(
                 key: ValueKey('podcast-download-${episode.id}'),
-                tooltip: downloaded ? 'Скачано' : 'Скачать эпизод',
+                tooltip: downloaded
+                    ? context.tr('Скачано')
+                    : context.tr('Скачать эпизод'),
                 onPressed: busy || downloaded ? null : onDownload,
                 icon: Icon(
                   downloaded
@@ -1014,8 +1040,8 @@ class _EpisodeRow extends StatelessWidget {
               IconButton(
                 key: ValueKey('podcast-played-${episode.id}'),
                 tooltip: played
-                    ? 'Отметить непрослушанным'
-                    : 'Отметить прослушанным',
+                    ? context.tr('Отметить непрослушанным')
+                    : context.tr('Отметить прослушанным'),
                 onPressed: onTogglePlayed,
                 icon: Icon(
                   played
@@ -1569,8 +1595,8 @@ class _Banner extends StatelessWidget {
   }
 }
 
-String _formatDate(int? epochMs) {
-  if (epochMs == null || epochMs <= 0) return 'Дата неизвестна';
+String _formatDate(BuildContext context, int? epochMs) {
+  if (epochMs == null || epochMs <= 0) return context.tr('Дата неизвестна');
   final date = DateTime.fromMillisecondsSinceEpoch(epochMs);
   String two(int v) => v.toString().padLeft(2, '0');
   return '${date.year}-${two(date.month)}-${two(date.day)}';

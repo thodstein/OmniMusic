@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
@@ -209,6 +210,7 @@ class PlayerState {
     this.lyricsLoading = false,
     this.lyricsError,
     this.lyricsVisible = false,
+    this.skipRanges = const [],
     this.resolvedSourceId,
     this.shuffleEnabled = false,
     this.repeatMode = QueueRepeatMode.off,
@@ -253,6 +255,10 @@ class PlayerState {
   final String? lyricsError;
   final bool lyricsVisible;
 
+  /// SponsorBlock non-music ranges of the current playback request (intro/outro/…).
+  /// Used by the lyrics panel for the automatic intro-skip offset.
+  final List<rust.TimeRange> skipRanges;
+
   /// Whether the current track is persisted in the local `favorites` table.
   final bool currentFavorite;
 
@@ -290,6 +296,7 @@ class PlayerState {
     String? lyricsError,
     bool clearLyricsError = false,
     bool? lyricsVisible,
+    List<rust.TimeRange>? skipRanges,
     String? resolvedSourceId,
     bool clearResolvedSource = false,
     bool? shuffleEnabled,
@@ -319,10 +326,13 @@ class PlayerState {
       lyricsLoading: clearLyrics
           ? false
           : (lyricsLoading ?? this.lyricsLoading),
-      lyricsError: clearLyrics
-          ? null
-          : (clearLyricsError ? null : (lyricsError ?? this.lyricsError)),
+      // An explicit error wins over `clearLyrics`: "text not found" is reported together with
+      // the cleared bundle so the lyrics panel can explain why nothing is shown.
+      lyricsError:
+          lyricsError ??
+          (clearLyrics || clearLyricsError ? null : this.lyricsError),
       lyricsVisible: lyricsVisible ?? this.lyricsVisible,
+      skipRanges: skipRanges ?? this.skipRanges,
       resolvedSourceId: clearResolvedSource
           ? null
           : (resolvedSourceId ?? this.resolvedSourceId),
@@ -741,6 +751,8 @@ class PlayerController extends Notifier<PlayerState> {
       clearError: true,
       clearRichLyrics: true,
       clearAiTranslation: true,
+      // Never carry the previous track's SponsorBlock ranges into the new track.
+      skipRanges: const [],
     );
     try {
       var request = await _resolve(item);
@@ -769,6 +781,7 @@ class PlayerController extends Notifier<PlayerState> {
       state = state.copyWith(
         loading: false,
         resolvedSourceId: request.sourceId,
+        skipRanges: request.skipRanges,
       );
       _resumeAfterInterruption = false;
       // Artwork caching on Android downloads the cover over HTTP; it must never delay the
@@ -866,6 +879,11 @@ class PlayerController extends Notifier<PlayerState> {
               durationMs: item.duration?.inMilliseconds ?? 0,
             ),
       );
+      final deezerId = item.track?.sourceHints['deezer']?.trim() ?? '';
+      if (deezerId.isNotEmpty &&
+          ref.read(appSettingsProvider).deezerListenLog) {
+        unawaited(_logDeezerListen(deezerId));
+      }
     }
     if (item.kind == PlaybackKind.radio && !incognito) {
       final stationId = item.id.startsWith('radio:')
@@ -1307,6 +1325,24 @@ class PlayerController extends Notifier<PlayerState> {
       context: 'podcast',
     );
     return playItem(item);
+  }
+
+  /// Reports one listen of a Deezer-origin track (`deezer.log.listen`) when the user enabled
+  /// the listen-log setting. Best-effort: failures never interrupt playback and are logged
+  /// without any track secrets.
+  Future<void> _logDeezerListen(String trackId) async {
+    try {
+      final (mode, proxyPort) = _route();
+      await _bridge.deezerLogListen(
+        trackId: trackId,
+        mode: mode,
+        socksPort: proxyPort,
+      );
+    } catch (error) {
+      debugPrint(
+        'OmniMusic: deezer listen log skipped: ${_describeError(error)}',
+      );
+    }
   }
 
   (rust.VpnMode, int?) _route() {
@@ -2084,6 +2120,7 @@ class PlayerController extends Notifier<PlayerState> {
       clearRichLyrics: true,
       clearAiTranslation: true,
       lyricsVisible: false,
+      skipRanges: const [],
       clearResolvedSource: true,
       currentFavorite: false,
       quickMuted: false,
@@ -2119,6 +2156,7 @@ class PlayerController extends Notifier<PlayerState> {
       clearRichLyrics: true,
       clearAiTranslation: true,
       lyricsVisible: false,
+      skipRanges: const [],
       clearResolvedSource: true,
       shuffleEnabled: false,
       repeatMode: QueueRepeatMode.off,
@@ -2309,8 +2347,21 @@ class PlayerController extends Notifier<PlayerState> {
         socksPort: proxyPort,
       );
       if (stale()) return;
-      final lyrics = bundle.lyrics;
-      final translation = bundle.translation;
+      var resolved = bundle;
+      if (bundle.lyrics == null &&
+          bundle.translation == null &&
+          translateTo == null) {
+        final spotify = await _spotifyLyricsBundle(
+          track,
+          mode: mode,
+          socksPort: proxyPort,
+          previousAttempts: bundle.attempts,
+        );
+        if (stale()) return;
+        if (spotify != null) resolved = spotify;
+      }
+      final lyrics = resolved.lyrics;
+      final translation = resolved.translation;
       if (lyrics != null) {
         await db.saveLyricsCache(
           trackKey: key,
@@ -2329,9 +2380,9 @@ class PlayerController extends Notifier<PlayerState> {
         );
       }
       if (stale()) return;
-      final rich = _richForBundle(item, bundle);
+      final rich = _richForBundle(item, resolved);
       state = state.copyWith(
-        lyrics: bundle,
+        lyrics: resolved,
         clearLyrics: lyrics == null && translation == null,
         richLyrics: rich,
         clearRichLyrics: rich == null,
@@ -2348,6 +2399,97 @@ class PlayerController extends Notifier<PlayerState> {
         lyricsError: 'Текст: $error',
       );
     }
+  }
+
+  /// Spotify color-lyrics fallback for tracks carrying a `spotify` source hint.
+  ///
+  /// Returns `null` for non-Spotify tracks, a signed-out account or a payload without usable
+  /// lines. Never throws: a Spotify failure must not replace the regular "text not found"
+  /// outcome of the lyrics pipeline.
+  Future<rust.LyricsBundle?> _spotifyLyricsBundle(
+    rust.CanonicalTrack track, {
+    required rust.VpnMode mode,
+    int? socksPort,
+    List<String> previousAttempts = const [],
+  }) async {
+    final spotifyId = (track.sourceHints['spotify'] ?? '').trim();
+    if (spotifyId.isEmpty) return null;
+    String? raw;
+    try {
+      raw = await _bridge.spotifyLyricsJson(
+        trackId: spotifyId,
+        mode: mode,
+        socksPort: socksPort,
+      );
+    } catch (error) {
+      debugPrint('OmniMusic: spotify lyrics skipped: ${_describeError(error)}');
+      return null;
+    }
+    final payload = _parseSpotifyLyrics(raw);
+    if (payload == null) return null;
+    return rust.LyricsBundle(
+      lyrics: payload,
+      translation: null,
+      attempts: [...previousAttempts, 'spotify'],
+    );
+  }
+
+  /// Converts the Rust `spotify_lyrics_json` payload (`{synced, sync_type, language, lines}`)
+  /// into a [rust.LyricsPayload]. Synced payloads keep their timestamps; unsynced ones fall
+  /// back to a plain text block with no timed lines.
+  static rust.LyricsPayload? _parseSpotifyLyrics(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (trimmed.isEmpty) return null;
+    Object? decoded;
+    try {
+      decoded = jsonDecode(trimmed);
+    } catch (error) {
+      debugPrint(
+        'OmniMusic: spotify lyrics JSON skipped (${error.runtimeType})',
+      );
+      return null;
+    }
+    if (decoded is! Map) return null;
+    final rawLines = decoded['lines'];
+    if (rawLines is! List) return null;
+    final entries = <({int startMs, String text})>[];
+    for (final item in rawLines) {
+      if (item is! Map) continue;
+      final text = (item['words'] ?? '').toString().trim();
+      if (text.isEmpty) continue;
+      final start = _intOfValue(item['start_ms']);
+      entries.add((startMs: start < 0 ? 0 : start, text: text));
+    }
+    if (entries.isEmpty) return null;
+    final language = (decoded['language'] ?? '').toString().trim();
+    final synced = decoded['synced'] == true;
+    if (!synced) {
+      return rust.LyricsPayload(
+        provider: 'Spotify',
+        plain: entries.map((entry) => entry.text).join('\n'),
+        synced: const [],
+        language: language.isEmpty ? null : language,
+      );
+    }
+    return rust.LyricsPayload(
+      provider: 'Spotify',
+      plain: null,
+      synced: [
+        for (final entry in entries)
+          rust.LyricsLine(
+            timestampMs: BigInt.from(entry.startMs),
+            text: entry.text,
+          ),
+      ],
+      language: language.isEmpty ? null : language,
+    );
+  }
+
+  static int _intOfValue(Object? raw) {
+    if (raw is int) return raw;
+    if (raw is num) return raw.toInt();
+    if (raw is String) return int.tryParse(raw.trim()) ?? 0;
+    return 0;
   }
 
   /// Returns the active lyric line for [position] when synced lines are available.

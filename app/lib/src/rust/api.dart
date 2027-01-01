@@ -7,7 +7,7 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `audio_enabled`, `base_for`, `build_cascade_scoped`, `build_cascade_with_sources`, `cast_http_client`, `cast_media_slot`, `clear`, `crash_log_dir`, `current_config`, `deezer_clear_decrypt_routes`, `deezer_full_source`, `discord_slot`, `download_cancel_registry`, `endpoint_base`, `endpoints_lock`, `endpoints`, `ensure_vpn_engine`, `extra_source_available`, `extra_source_cooldown_message`, `extra_source_health`, `extra_str`, `file_modified_ms`, `get`, `insert`, `jiosaavn_source`, `lan_client_for`, `lan_server_slot`, `lastfm_base_url`, `lastfm_client`, `listenbrainz_base_url`, `looks_like_playable_prefix`, `mark_extra_source_down`, `mark_extra_source_up`, `merge_catalog_tracks`, `monochrome_base`, `monochrome_error`, `monochrome_source`, `mpd_slot`, `network_client`, `new`, `new`, `parse_deezer_chart`, `parse_monochrome_servers`, `parse_monochrome_session`, `parse_qobuz_credentials`, `plugin_manager`, `plugin_slot`, `push`, `qobuz_credentials_json`, `qobuz_source`, `recording_engines`, `router`, `run_download`, `sanitize_diagnostics_text`, `search_extra_sources`, `set_sources_runtime`, `snapshot`, `sources_runtime_snapshot`, `sources_runtime`, `spectrum_cache`, `sync_tls_config`, `timed_probe`, `track_index_by_id`, `validate_dial_location`, `vpn_settings`, `vpn_slot`, `with_state`, `ytm_base_url`
+// These functions are ignored because they are not marked as `pub`: `accounts_runtime_snapshot`, `accounts_runtime`, `audio_enabled`, `base_for`, `build_cascade_scoped`, `build_cascade_with_sources`, `cast_http_client`, `cast_media_slot`, `clear`, `crash_log_dir`, `current_config`, `deezer_clear_decrypt_routes`, `deezer_full_source`, `discord_slot`, `download_cancel_registry`, `endpoint_base`, `endpoints_lock`, `endpoints`, `ensure_vpn_engine`, `extra_source_available`, `extra_source_cooldown_message`, `extra_source_health`, `extra_str`, `file_modified_ms`, `get`, `insert`, `jiosaavn_source`, `lan_client_for`, `lan_server_slot`, `lastfm_base_url`, `lastfm_client`, `library_limit`, `listenbrainz_base_url`, `looks_like_playable_prefix`, `mark_extra_source_down`, `mark_extra_source_up`, `merge_catalog_tracks`, `monochrome_base`, `monochrome_error`, `monochrome_source`, `mpd_slot`, `network_client`, `new`, `new`, `parse_monochrome_servers`, `parse_monochrome_session`, `parse_qobuz_credentials`, `plugin_manager`, `plugin_slot`, `push`, `qobuz_credentials_json`, `qobuz_source`, `record_spotify_result`, `record_youtube_result`, `recording_engines`, `router`, `run_download`, `sanitize_diagnostics_text`, `search_extra_sources`, `set_accounts_runtime`, `set_sources_runtime`, `snapshot`, `sources_runtime_snapshot`, `sources_runtime`, `spectrum_cache`, `stored_deezer_session`, `stored_spotify_credentials`, `stored_youtube_cookie`, `sync_tls_config`, `timed_probe`, `track_index_by_id`, `validate_account_secret`, `validate_dial_location`, `vpn_settings`, `vpn_slot`, `with_state`, `youtube_error`, `ytm_base_url`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AutoEqPreset`, `CoreMpdBackend`, `DownloadCancelGuard`, `DownloadStatus`, `EqPreset`, `ExtraSourceHealth`, `HttpStreamValidator`, `IcyStreamMetadata`, `MpdRuntime`, `SpectrumPcmCache`, `SpectrumPcmEntry`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `add`, `clear`, `clone`, `drop`, `move_pos`, `next`, `pause`, `play_id`, `play_index`, `previous`, `remove_id`, `remove`, `scan`, `seek_id`, `seek`, `set_flags`, `set_volume`, `shuffle`, `state`, `stop`, `swap`, `validate`
 
@@ -539,6 +539,136 @@ Future<List<CanonicalTrack>> deezerFlowTracks({
   socksPort: socksPort,
 );
 
+/// Deezer Flow tuners as JSON (`[{"id","title"}]`) for the Wave/Flow tuner picker.
+Future<String> deezerFlowTunersJson({required VpnMode mode, int? socksPort}) =>
+    RustLib.instance.api.crateApiDeezerFlowTunersJson(
+      mode: mode,
+      socksPort: socksPort,
+    );
+
+/// Fetches Deezer Flow tracks for an optional tuner id (`limit` is clamped to 1..=50).
+Future<List<CanonicalTrack>> deezerFlowTracksWithTuner({
+  required int limit,
+  String? tuner,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiDeezerFlowTracksWithTuner(
+  limit: limit,
+  tuner: tuner,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Fetches the signed-in Deezer user's favorite tracks.
+Future<List<CanonicalTrack>> deezerFetchFavorites({
+  required int limit,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiDeezerFetchFavorites(
+  limit: limit,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Fetches the signed-in Deezer user's playlists as a JSON array (`DeezerPlaylistInfo`).
+Future<String> deezerFetchPlaylistsJson({
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiDeezerFetchPlaylistsJson(
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Fetches the tracks of one Deezer playlist.
+Future<List<CanonicalTrack>> deezerFetchPlaylistTracks({
+  required String playlistId,
+  required int limit,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiDeezerFetchPlaylistTracks(
+  playlistId: playlistId,
+  limit: limit,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Adds or removes a Deezer track from the user's favorites.
+Future<void> deezerSetFavorite({
+  required String trackId,
+  required bool liked,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiDeezerSetFavorite(
+  trackId: trackId,
+  liked: liked,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Creates a Deezer playlist from optional track ids and returns the new playlist id.
+Future<String> deezerCreatePlaylist({
+  required String title,
+  required List<String> trackIds,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiDeezerCreatePlaylist(
+  title: title,
+  trackIds: trackIds,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Adds tracks to an existing Deezer playlist.
+Future<void> deezerAddToPlaylist({
+  required String playlistId,
+  required List<String> trackIds,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiDeezerAddToPlaylist(
+  playlistId: playlistId,
+  trackIds: trackIds,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Removes tracks from an existing Deezer playlist.
+Future<void> deezerRemoveFromPlaylist({
+  required String playlistId,
+  required List<String> trackIds,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiDeezerRemoveFromPlaylist(
+  playlistId: playlistId,
+  trackIds: trackIds,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Reports one listen of a Deezer track (playback history/logging).
+Future<void> deezerLogListen({
+  required String trackId,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiDeezerLogListen(
+  trackId: trackId,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Fetches the current chart for `provider` (`"deezer"` or `"apple"`). Apple Music accepts an
+/// optional two-letter storefront `country` (defaults to `us`). Returns up to 30 tracks.
+Future<List<CanonicalTrack>> catalogChartsProvider({
+  required String provider,
+  String? country,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiCatalogChartsProvider(
+  provider: provider,
+  country: country,
+  mode: mode,
+  socksPort: socksPort,
+);
+
 /// Deezer global top-30 tracks chart for the Discover screen.
 Future<List<CanonicalTrack>> catalogCharts({
   required VpnMode mode,
@@ -547,6 +677,248 @@ Future<List<CanonicalTrack>> catalogCharts({
   mode: mode,
   socksPort: socksPort,
 );
+
+/// Validates and stores Spotify (`sp_dc`, optional `sp_key`) and YouTube (cookie header)
+/// credentials without any network I/O. Changing credentials clears the cached profile/error for
+/// that provider. Returns the same JSON as [`accounts_status_json`].
+Future<String> accountsConfigure({
+  required String spotifySpDc,
+  required String spotifySpKey,
+  required String youtubeCookie,
+}) => RustLib.instance.api.crateApiAccountsConfigure(
+  spotifySpDc: spotifySpDc,
+  spotifySpKey: spotifySpKey,
+  youtubeCookie: youtubeCookie,
+);
+
+/// Account configuration status as JSON. Never fails.
+String accountsStatusJson() =>
+    RustLib.instance.api.crateApiAccountsStatusJson();
+
+/// Logs in to Spotify with the web-player cookie pair (`sp_dc`, optional `sp_key`), verifies the
+/// token via the profile endpoint, stores credentials/profile and returns the profile JSON.
+Future<String> spotifyLogin({
+  required String spDc,
+  required String spKey,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiSpotifyLogin(
+  spDc: spDc,
+  spKey: spKey,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Clears stored Spotify credentials, cached profile and error; returns [`accounts_status_json`].
+String spotifyLogout() => RustLib.instance.api.crateApiSpotifyLogout();
+
+/// Fetches (and caches in the runtime) the signed-in Spotify profile as JSON.
+Future<String> spotifyProfile({required VpnMode mode, int? socksPort}) =>
+    RustLib.instance.api.crateApiSpotifyProfile(
+      mode: mode,
+      socksPort: socksPort,
+    );
+
+/// Fetches the signed-in Spotify user's saved ("Liked Songs") tracks.
+Future<List<CanonicalTrack>> spotifySavedTracks({
+  required int limit,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiSpotifySavedTracks(
+  limit: limit,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Fetches the signed-in Spotify user's playlists as a JSON array (`SpotifyPlaylistInfo`).
+Future<String> spotifyPlaylistsJson({
+  required int limit,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiSpotifyPlaylistsJson(
+  limit: limit,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Fetches the tracks of one Spotify playlist (id, URI or URL).
+Future<List<CanonicalTrack>> spotifyPlaylistTracks({
+  required String playlistId,
+  required int limit,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiSpotifyPlaylistTracks(
+  playlistId: playlistId,
+  limit: limit,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Track recommendations from seed track/artist ids (at least one seed required).
+Future<List<CanonicalTrack>> spotifyRecommendations({
+  required List<String> seedTracks,
+  required List<String> seedArtists,
+  required int limit,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiSpotifyRecommendations(
+  seedTracks: seedTracks,
+  seedArtists: seedArtists,
+  limit: limit,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Canvas (looping video) URL for a Spotify track, when one exists.
+Future<String?> spotifyCanvasUrl({
+  required String trackId,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiSpotifyCanvasUrl(
+  trackId: trackId,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Spotify color-lyrics for a track as JSON (`{synced,sync_type,language,lines:[...]}`), when
+/// available.
+Future<String?> spotifyLyricsJson({
+  required String trackId,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiSpotifyLyricsJson(
+  trackId: trackId,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Adds or removes a track from the signed-in Spotify user's saved tracks.
+Future<void> spotifySetSaved({
+  required String trackId,
+  required bool saved,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiSpotifySetSaved(
+  trackId: trackId,
+  saved: saved,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Logs in to YouTube Music with a browser cookie header (`Cookie:` prefix optional) containing
+/// `SAPISID` or `__Secure-3PAPISID`, verifies it via the account profile, stores cookie/profile
+/// and returns the profile JSON (`{name,photo_url}`).
+Future<String> youtubeLogin({
+  required String cookie,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiYoutubeLogin(
+  cookie: cookie,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Clears the stored YouTube cookie, cached profile and error; returns [`accounts_status_json`].
+String youtubeLogout() => RustLib.instance.api.crateApiYoutubeLogout();
+
+/// Fetches (and caches in the runtime) the signed-in YouTube profile as JSON.
+Future<String> youtubeProfile({required VpnMode mode, int? socksPort}) =>
+    RustLib.instance.api.crateApiYoutubeProfile(
+      mode: mode,
+      socksPort: socksPort,
+    );
+
+/// Fetches the signed-in YouTube account's liked songs.
+Future<List<CanonicalTrack>> youtubeLikedSongs({
+  required int limit,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiYoutubeLikedSongs(
+  limit: limit,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Fetches the signed-in YouTube account's playlists as a JSON array (`YtPlaylistInfo`).
+Future<String> youtubePlaylistsJson({
+  required int limit,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiYoutubePlaylistsJson(
+  limit: limit,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Fetches the tracks of one YouTube Music playlist (`VL` prefix is optional).
+Future<List<CanonicalTrack>> youtubePlaylistTracks({
+  required String playlistId,
+  required int limit,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiYoutubePlaylistTracks(
+  playlistId: playlistId,
+  limit: limit,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Fetches the signed-in YouTube account's recently played history.
+Future<List<CanonicalTrack>> youtubeHistory({
+  required int limit,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiYoutubeHistory(
+  limit: limit,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Likes or unlikes a YouTube video for the signed-in account.
+Future<void> youtubeSetLiked({
+  required String videoId,
+  required bool liked,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiYoutubeSetLiked(
+  videoId: videoId,
+  liked: liked,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Fetches the latest uploads of a YouTube channel (id, URL, `@handle`, `/c/` or `/user/` link)
+/// through its public Atom feed. Returns up to 50 entries.
+Future<List<CanonicalTrack>> youtubeRssFetch({
+  required String input,
+  required int limit,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiYoutubeRssFetch(
+  input: input,
+  limit: limit,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Imports a public playlist/album/track link from Spotify, Apple Music, Deezer, Tidal or Amazon
+/// Music into a normalized [`ServicePlaylistImport`].
+Future<ServicePlaylistImport> importServicePlaylist({
+  required String input,
+  required int limit,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiImportServicePlaylist(
+  input: input,
+  limit: limit,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Detects a supported service link synchronously (no network). Returns JSON
+/// `{"service","kind","id","storefront"}` or `None` for unsupported input.
+String? detectServiceLinkJson({required String input}) =>
+    RustLib.instance.api.crateApiDetectServiceLinkJson(input: input);
 
 /// Aggregated catalog search: keyless aggregator (Deezer + iTunes + MusicBrainz + optional YTM)
 /// plus enabled JioSaavn / Monochrome / Qobuz sources, deduplicated with merged source hints.
@@ -1579,6 +1951,17 @@ Future<List<String>> lanDiscoverHosts({
 /// compatibility.
 Future<String> radioFpcalcJson({required String path}) =>
     RustLib.instance.api.crateApiRadioFpcalcJson(path: path);
+
+/// Computes the built-in Chromaprint fingerprint from mono 16-bit little-endian PCM captured
+/// from the microphone (no `fpcalc` binary) and returns `{"fingerprint":"...","duration_s":N}`.
+/// Rejects empty/odd-length buffers, unsupported sample rates and buffers over 60 seconds.
+Future<String> micFingerprintPcmJson({
+  required List<int> pcmLeBytes,
+  required int sampleRate,
+}) => RustLib.instance.api.crateApiMicFingerprintPcmJson(
+  pcmLeBytes: pcmLeBytes,
+  sampleRate: sampleRate,
+);
 
 /// Looks up a Chromaprint fingerprint on AcoustID. Requires a real AcoustID application API key;
 /// an optional personal user key is sent as `user=<key>` (error 21 mapped to a clear message).
@@ -3296,6 +3679,53 @@ class ScanIssue {
           runtimeType == other.runtimeType &&
           path == other.path &&
           message == other.message;
+}
+
+class ServicePlaylistImport {
+  final String service;
+  final String kind;
+  final String id;
+  final String name;
+  final String? owner;
+  final String? description;
+  final String? coverUrl;
+  final List<CanonicalTrack> tracks;
+
+  const ServicePlaylistImport({
+    required this.service,
+    required this.kind,
+    required this.id,
+    required this.name,
+    this.owner,
+    this.description,
+    this.coverUrl,
+    required this.tracks,
+  });
+
+  @override
+  int get hashCode =>
+      service.hashCode ^
+      kind.hashCode ^
+      id.hashCode ^
+      name.hashCode ^
+      owner.hashCode ^
+      description.hashCode ^
+      coverUrl.hashCode ^
+      tracks.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ServicePlaylistImport &&
+          runtimeType == other.runtimeType &&
+          service == other.service &&
+          kind == other.kind &&
+          id == other.id &&
+          name == other.name &&
+          owner == other.owner &&
+          description == other.description &&
+          coverUrl == other.coverUrl &&
+          tracks == other.tracks;
 }
 
 class StorageEntry {

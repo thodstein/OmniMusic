@@ -634,6 +634,22 @@ pub fn parse_deep_link(url: &str) -> Option<DeepLink> {
             }
         }
     }
+    if let Some(link) = crate::service_import::detect_service_link(url) {
+        if link.kind != "redirect" {
+            let service = match link.service {
+                crate::service_import::ImportService::Spotify => "spotify",
+                crate::service_import::ImportService::AppleMusic => "apple",
+                crate::service_import::ImportService::Deezer => "deezer",
+                crate::service_import::ImportService::Tidal => "tidal",
+                crate::service_import::ImportService::AmazonMusic => "amazon",
+            };
+            return Some(DeepLink {
+                service: service.into(),
+                kind: link.kind,
+                id: link.id,
+            });
+        }
+    }
     None
 }
 
@@ -726,6 +742,17 @@ mod tests {
             parse_deep_link("https://example.com/track/1").map(|d| d.service),
             None
         );
+        let tidal = parse_deep_link(
+            "https://listen.tidal.com/playlist/72d9ce98-87ae-4eea-b470-b72b2f543db0",
+        )
+        .unwrap();
+        assert_eq!(tidal.service, "tidal");
+        assert_eq!(tidal.kind, "playlist");
+        assert_eq!(tidal.id, "72d9ce98-87ae-4eea-b470-b72b2f543db0");
+        let amazon = parse_deep_link("https://music.amazon.com/albums/B0025ZS3YS").unwrap();
+        assert_eq!(amazon.service, "amazon");
+        assert_eq!(amazon.kind, "album");
+        assert_eq!(amazon.id, "B0025ZS3YS");
     }
 
     fn export_fixture() -> Vec<CanonicalTrack> {

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../core/l10n.dart';
+
 /// Unified cover art renderer for OmniMusic.
 ///
 /// Supports remote `http(s)` artwork (with resize-on-decode and a soft fade-in),
@@ -174,7 +176,7 @@ class OmniArtwork extends StatelessWidget {
     if (heroTag != null) {
       artwork = Hero(tag: heroTag!, child: artwork);
     }
-    return Semantics(image: true, label: 'Обложка', child: artwork);
+    return Semantics(image: true, label: context.tr('Обложка'), child: artwork);
   }
 
   Widget _buildPlaceholder(BuildContext context, ColorScheme scheme) {

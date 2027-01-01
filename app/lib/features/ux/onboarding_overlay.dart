@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_settings.dart';
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 
 /// Controls visibility of the first-launch coach overlay.
@@ -134,7 +135,10 @@ class _OnboardingOverlayState extends ConsumerState<OnboardingOverlay> {
                               ),
                             ),
                             child: Text(
-                              'Шаг ${_step + 1} из ${onboardingSteps.length}',
+                              context.trArgs('Шаг {0} из {1}', [
+                                _step + 1,
+                                onboardingSteps.length,
+                              ]),
                               style: TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w700,
@@ -152,7 +156,7 @@ class _OnboardingOverlayState extends ConsumerState<OnboardingOverlay> {
                                 alpha: 0.72,
                               ),
                             ),
-                            child: const Text('Пропустить'),
+                            child: Text(context.tr('Пропустить')),
                           ),
                         ],
                       ),
@@ -193,7 +197,7 @@ class _OnboardingOverlayState extends ConsumerState<OnboardingOverlay> {
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             Text(
-                              step.title,
+                              context.tr(step.title),
                               key: const ValueKey('onboarding-title'),
                               style: const TextStyle(
                                 fontSize: 22,
@@ -204,7 +208,7 @@ class _OnboardingOverlayState extends ConsumerState<OnboardingOverlay> {
                             ),
                             const SizedBox(height: OmniSpace.sm),
                             Text(
-                              step.description,
+                              context.tr(step.description),
                               key: const ValueKey('onboarding-description'),
                               style: TextStyle(
                                 fontSize: 13.5,
@@ -249,14 +253,18 @@ class _OnboardingOverlayState extends ConsumerState<OnboardingOverlay> {
                                 ),
                                 backgroundColor: Colors.transparent,
                               ),
-                              child: const Text('Назад'),
+                              child: Text(context.tr('Назад')),
                             ),
                             const SizedBox(width: OmniSpace.sm),
                           ],
                           FilledButton(
                             key: const ValueKey('onboarding-next'),
                             onPressed: _next,
-                            child: Text(isLast ? 'Готово' : 'Далее'),
+                            child: Text(
+                              isLast
+                                  ? context.tr('Готово')
+                                  : context.tr('Далее'),
+                            ),
                           ),
                         ],
                       ),

@@ -44,6 +44,8 @@ enum Commands {
     ApkSizeCheck(commands::apk_size_check::ApkSizeCheckArgs),
     /// Run offline benchmarks (10k wave/resolver/SQLite/stream_cache/router) with CI-safe budgets.
     Bench(commands::bench::BenchArgs),
+    /// Validate Flutter ARB catalogs (ru/en parity, placeholders) and embed English into Dart.
+    L10n(commands::l10n::L10nArgs),
 }
 
 fn main() {
@@ -65,6 +67,7 @@ fn main() {
         Commands::DbMigrationTest(args) => commands::db_migration_test::run(&root, args),
         Commands::ApkSizeCheck(args) => commands::apk_size_check::run(&root, args),
         Commands::Bench(args) => commands::bench::run(&root, args),
+        Commands::L10n(args) => commands::l10n::run(&root, args),
     };
     match result {
         Ok(()) => {}

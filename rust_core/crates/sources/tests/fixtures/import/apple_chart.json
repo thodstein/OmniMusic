@@ -1,0 +1,36 @@
+{
+  "feed": {
+    "title": "Most Played Songs",
+    "country": "us",
+    "updated": "2027-01-01T00:00:00.000Z",
+    "results": [
+      {
+        "artistName": "Daft Punk",
+        "id": "1440833098",
+        "name": "One More Time",
+        "releaseDate": "2001-03-05",
+        "kind": "song",
+        "artistId": "5468295",
+        "artistUrl": "https://music.apple.com/us/artist/daft-punk/5468295",
+        "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/example/100x100bb.jpg",
+        "genres": [{ "name": "Electronic", "id": "7" }],
+        "url": "https://music.apple.com/us/song/one-more-time/1440833098"
+      },
+      {
+        "artistName": "Avicii",
+        "id": "1440833099",
+        "name": "Levels",
+        "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/example2/100x100bb.jpg",
+        "url": "https://music.apple.com/us/song/levels/1440833099"
+      },
+      {
+        "artistName": "Missing Name",
+        "id": "1440833100"
+      },
+      {
+        "name": "Missing Artist",
+        "id": "1440833101"
+      }
+    ]
+  }
+}

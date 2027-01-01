@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/core_bridge.dart';
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../core/providers.dart';
 import '../library/track_features_autofill.dart';
@@ -136,7 +137,7 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
     await Clipboard.setData(ClipboardData(text: content));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Лог скопирован в буфер обмена')),
+      SnackBar(content: Text(context.tr('Лог скопирован в буфер обмена'))),
     );
   }
 
@@ -155,7 +156,7 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
         actions: [
           IconButton(
             key: const ValueKey('diagnostics-refresh'),
-            tooltip: 'Обновить',
+            tooltip: context.tr('Обновить'),
             onPressed: _loading ? null : _refresh,
             icon: const Icon(Icons.refresh_rounded),
           ),
@@ -185,9 +186,19 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
                   children: [
                     _InfoPill(label: 'Rust core', value: _coreVersion),
                     _InfoPill(label: 'VPN', value: vpn.status.state.name),
-                    _InfoPill(label: 'Узлов', value: '${vpn.nodes.length}'),
-                    _InfoPill(label: 'Порт', value: '${vpn.status.proxyPort}'),
-                    _InfoPill(label: 'Логи', value: logsDir, maxWidth: 220),
+                    _InfoPill(
+                      label: context.tr('Узлов'),
+                      value: '${vpn.nodes.length}',
+                    ),
+                    _InfoPill(
+                      label: context.tr('Порт'),
+                      value: '${vpn.status.proxyPort}',
+                    ),
+                    _InfoPill(
+                      label: context.tr('Логи'),
+                      value: logsDir,
+                      maxWidth: 220,
+                    ),
                   ],
                 ),
               ),
@@ -195,14 +206,16 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
                 const SizedBox(height: OmniSpace.md),
                 _Banner(text: _error!, color: scheme.error),
               ],
-              const _SectionLabel('VPN · Clash API (только чтение)'),
+              _SectionLabel(context.tr('VPN · Clash API (только чтение)')),
               _GlassCard(
                 padding: const EdgeInsets.all(OmniSpace.md),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Трафик, активные соединения и группы прокси из loopback-контроллера sing-box. Запросы только GET (чтение).',
+                      context.tr(
+                        'Трафик, активные соединения и группы прокси из loopback-контроллера sing-box. Запросы только GET (чтение).',
+                      ),
                       style: TextStyle(
                         fontSize: 11.5,
                         color: scheme.onSurfaceVariant,
@@ -218,7 +231,9 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
                           onPressed: _clashBusy ? null : _loadClash,
                           icon: const Icon(Icons.speed_rounded, size: 16),
                           label: Text(
-                            _clashBusy ? 'Загрузка…' : 'Проверить Clash API',
+                            _clashBusy
+                                ? context.tr('Загрузка…')
+                                : context.tr('Проверить Clash API'),
                           ),
                         ),
                       ],
@@ -252,7 +267,7 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
                   ],
                 ),
               ),
-              const _SectionLabel('Отчёты об ошибках'),
+              _SectionLabel(context.tr('Отчёты об ошибках')),
               Row(
                 children: [
                   Container(
@@ -269,10 +284,10 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
                     ),
                   ),
                   const SizedBox(width: OmniSpace.sm),
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'Локальные отчёты об ошибках',
-                      style: TextStyle(
+                      context.tr('Локальные отчёты об ошибках'),
+                      style: const TextStyle(
                         fontWeight: FontWeight.w800,
                         fontSize: 16,
                         letterSpacing: -0.2,
@@ -320,7 +335,9 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
                       const SizedBox(width: OmniSpace.sm),
                       Expanded(
                         child: Text(
-                          'Краш-логов нет — это хорошо. Flutter-ошибки, необработанные ошибки зоны и Rust panic пишутся сюда автоматически.',
+                          context.tr(
+                            'Краш-логов нет — это хорошо. Flutter-ошибки, необработанные ошибки зоны и Rust panic пишутся сюда автоматически.',
+                          ),
                           style: TextStyle(
                             color: scheme.onSurfaceVariant,
                             height: 1.4,
@@ -338,7 +355,7 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
                     onTap: () => _openLog(log),
                   ),
               const SizedBox(height: OmniSpace.lg),
-              const _SectionLabel('YouTube Music (InnerTube + зеркала)'),
+              _SectionLabel(context.tr('YouTube Music (InnerTube + зеркала)')),
               _GlassCard(
                 padding: const EdgeInsets.all(OmniSpace.md),
                 child: _YtmDiagnostics(
@@ -347,7 +364,9 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
                 ),
               ),
               const SizedBox(height: OmniSpace.lg),
-              const _SectionLabel('Анализ треков (BPM · Camelot · энергия)'),
+              _SectionLabel(
+                context.tr('Анализ треков (BPM · Camelot · энергия)'),
+              ),
               _GlassCard(
                 padding: const EdgeInsets.all(OmniSpace.md),
                 child: Column(
@@ -355,8 +374,11 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
                   children: [
                     Text(
                       autofill.running
-                          ? 'Анализ в фоне: ${autofill.processed}/${autofill.total}'
-                          : 'Очередь анализа пуста',
+                          ? context.trArgs('Анализ в фоне: {0}/{1}', [
+                              autofill.processed,
+                              autofill.total,
+                            ])
+                          : context.tr('Очередь анализа пуста'),
                       style: const TextStyle(
                         fontSize: 12,
                         fontWeight: FontWeight.w700,
@@ -374,7 +396,10 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
                       ),
                     const SizedBox(height: OmniSpace.xs),
                     Text(
-                      'Проанализировано: ${autofill.analyzed} · ошибок: ${autofill.failed}',
+                      context.trArgs('Проанализировано: {0} · ошибок: {1}', [
+                        autofill.analyzed,
+                        autofill.failed,
+                      ]),
                       style: TextStyle(
                         fontSize: 11,
                         color: scheme.onSurfaceVariant,
@@ -402,20 +427,20 @@ class _DiagnosticsPageState extends ConsumerState<DiagnosticsPage> {
                                     )
                                     .fillMissing(),
                           icon: const Icon(Icons.auto_graph_rounded, size: 16),
-                          label: const Text('Заполнить анализ'),
+                          label: Text(context.tr('Заполнить анализ')),
                         ),
                         OutlinedButton.icon(
                           key: const ValueKey('diagnostics-clear-spectrum'),
                           onPressed: () {
                             ref.read(coreBridgeProvider).spectrumClearCache();
                             ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text('Кэш спектра очищен'),
+                              SnackBar(
+                                content: Text(context.tr('Кэш спектра очищен')),
                               ),
                             );
                           },
                           icon: const Icon(Icons.memory_rounded, size: 16),
-                          label: const Text('Очистить кэш спектра'),
+                          label: Text(context.tr('Очистить кэш спектра')),
                         ),
                       ],
                     ),
@@ -464,22 +489,33 @@ class _YtmDiagnostics extends StatelessWidget {
           children: [
             _InfoPill(
               label: 'Egress',
-              value: egressAvailable ? 'доступен' : 'пауза $cooldown мс',
+              value: egressAvailable
+                  ? context.tr('доступен')
+                  : context.trArgs('пауза {0} мс', [cooldown]),
             ),
             _InfoPill(
               label: 'InnerTube',
               value: '${_int('innertube_attempts')}',
             ),
             _InfoPill(label: 'OK', value: '${_int('innertube_successes')}'),
-            _InfoPill(label: 'Ошибки', value: '${_int('innertube_failures')}'),
-            _InfoPill(label: 'Зеркала', value: '${_int('mirror_attempts')}'),
-            _InfoPill(label: 'Победы', value: '${_int('mirror_wins')}'),
             _InfoPill(
-              label: 'Ошибки зеркал',
+              label: context.tr('Ошибки'),
+              value: '${_int('innertube_failures')}',
+            ),
+            _InfoPill(
+              label: context.tr('Зеркала'),
+              value: '${_int('mirror_attempts')}',
+            ),
+            _InfoPill(
+              label: context.tr('Победы'),
+              value: '${_int('mirror_wins')}',
+            ),
+            _InfoPill(
+              label: context.tr('Ошибки зеркал'),
               value: '${_int('mirror_failures')}',
             ),
             _InfoPill(
-              label: 'Egress ошибки',
+              label: context.tr('Egress ошибки'),
               value: '${_int('egress_failures')}',
             ),
           ],
@@ -487,7 +523,7 @@ class _YtmDiagnostics extends StatelessWidget {
         if (clients.isNotEmpty) ...[
           const SizedBox(height: OmniSpace.sm),
           Text(
-            'InnerTube-клиенты',
+            context.tr('InnerTube-клиенты'),
             style: TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w700,
@@ -497,10 +533,8 @@ class _YtmDiagnostics extends StatelessWidget {
           for (final client in clients) ...[
             const SizedBox(height: OmniSpace.xs),
             Text(
-              '${client['name'] ?? '?'} · попытки ${client['attempts'] ?? 0}'
-              ' · OK ${client['successes'] ?? 0}'
-              ' · ошибки ${client['failures'] ?? 0}'
-              '${(client['cooldown_remaining_ms'] ?? 0) != 0 ? ' · пауза ${client['cooldown_remaining_ms']} мс' : ''}'
+              '${context.trArgs('{0} · попытки {1} · OK {2} · ошибки {3}', [client['name'] ?? '?', client['attempts'] ?? 0, client['successes'] ?? 0, client['failures'] ?? 0])}'
+              '${(client['cooldown_remaining_ms'] ?? 0) != 0 ? context.trArgs(' · пауза {0} мс', [client['cooldown_remaining_ms']]) : ''}'
               '${(client['last_error'] ?? '').toString().isNotEmpty ? ' · ${client['last_error']}' : ''}',
               style: const TextStyle(fontSize: 11, height: 1.35),
             ),
@@ -509,7 +543,7 @@ class _YtmDiagnostics extends StatelessWidget {
         if (mirrors.isNotEmpty) ...[
           const SizedBox(height: OmniSpace.sm),
           Text(
-            'Зеркала Piped/Invidious',
+            context.tr('Зеркала Piped/Invidious'),
             style: TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w700,
@@ -519,10 +553,16 @@ class _YtmDiagnostics extends StatelessWidget {
           for (final mirror in mirrors) ...[
             const SizedBox(height: OmniSpace.xs),
             Text(
-              '${mirror['kind'] ?? '?'} · ${mirror['mirror'] ?? '?'}'
-              ' · попытки ${mirror['attempts'] ?? 0}'
-              ' · победы ${mirror['wins'] ?? 0}'
-              ' · ошибки ${mirror['failures'] ?? 0}',
+              context.trArgs(
+                '{0} · {1} · попытки {2} · победы {3} · ошибки {4}',
+                [
+                  mirror['kind'] ?? '?',
+                  mirror['mirror'] ?? '?',
+                  mirror['attempts'] ?? 0,
+                  mirror['wins'] ?? 0,
+                  mirror['failures'] ?? 0,
+                ],
+              ),
               style: const TextStyle(fontSize: 11, height: 1.35),
             ),
           ],
@@ -530,7 +570,7 @@ class _YtmDiagnostics extends StatelessWidget {
         if (lastError.isNotEmpty) ...[
           const SizedBox(height: OmniSpace.xs),
           Text(
-            'Последняя ошибка: $lastError',
+            context.trArgs('Последняя ошибка: {0}', [lastError]),
             style: TextStyle(fontSize: 11, color: scheme.error),
           ),
         ],
@@ -543,7 +583,7 @@ class _YtmDiagnostics extends StatelessWidget {
               key: const ValueKey('diagnostics-ytm-refresh'),
               onPressed: onReset == null ? null : () => onReset!(),
               icon: const Icon(Icons.restart_alt_rounded, size: 16),
-              label: const Text('Сбросить счётчики YTM'),
+              label: Text(context.tr('Сбросить счётчики YTM')),
             ),
           ],
         ),
@@ -668,7 +708,7 @@ class _LogSheet extends StatelessWidget {
                 ),
                 IconButton(
                   key: const ValueKey('diagnostics-copy-log'),
-                  tooltip: 'Скопировать',
+                  tooltip: context.tr('Скопировать'),
                   onPressed: onCopy,
                   icon: const Icon(Icons.copy_rounded, size: 18),
                 ),
@@ -802,7 +842,7 @@ class _DiagnosticsHero extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Здоровье и краш-логи',
+                        context.tr('Здоровье и краш-логи'),
                         style: TextStyle(
                           fontSize: 28,
                           fontWeight: FontWeight.w800,
@@ -813,7 +853,7 @@ class _DiagnosticsHero extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Ядро, VPN и локальные отчёты об ошибках',
+                        context.tr('Ядро, VPN и локальные отчёты об ошибках'),
                         style: TextStyle(
                           fontSize: 12.5,
                           color: foreground.withValues(alpha: 0.78),
@@ -1001,7 +1041,12 @@ class _Banner extends StatelessWidget {
         children: [
           Icon(Icons.error_outline_rounded, size: 18, color: color),
           const SizedBox(width: OmniSpace.sm),
-          Expanded(child: Text(text, style: const TextStyle(fontSize: 12.2))),
+          Expanded(
+            child: Text(
+              context.tr(text),
+              style: const TextStyle(fontSize: 12.2),
+            ),
+          ),
         ],
       ),
     );

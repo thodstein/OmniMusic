@@ -5,8 +5,10 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/app_settings.dart';
 import '../../core/artwork_palette.dart';
 import '../../core/database/app_database_repo.dart';
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../core/providers.dart';
 import '../../src/rust/api.dart' as rust;
@@ -18,6 +20,7 @@ import '../player/player_controller.dart';
 import '../radio/radio_catalog.dart';
 import '../settings/sources_controller.dart';
 import '../wave/wave_controller.dart';
+import 'home_charts_controller.dart';
 
 /// Poster cards on the home shelves (Yandex Music / Spotify 2026 scale).
 const double _shelfCardSize = 172;
@@ -135,7 +138,7 @@ class HomeWavePage extends ConsumerWidget {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    _greeting(now.hour),
+                                    context.tr(_greeting(now.hour)),
                                     maxLines: 2,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
@@ -148,7 +151,7 @@ class HomeWavePage extends ConsumerWidget {
                                   ),
                                   const SizedBox(height: OmniSpace.xs),
                                   Text(
-                                    'Что послушаем?',
+                                    context.tr('Что послушаем?'),
                                     style: TextStyle(
                                       fontSize: 14,
                                       color: scheme.onSurfaceVariant,
@@ -192,7 +195,7 @@ class HomeWavePage extends ConsumerWidget {
                               const SizedBox(width: OmniSpace.xs),
                               Expanded(
                                 child: Text(
-                                  wave.error!,
+                                  context.tr(wave.error!),
                                   style: TextStyle(
                                     fontSize: 12,
                                     height: 1.3,
@@ -212,7 +215,7 @@ class HomeWavePage extends ConsumerWidget {
                             0,
                           ),
                           child: _LibraryErrorBanner(
-                            text: library.error!,
+                            text: context.tr(library.error!),
                             scheme: scheme,
                           ),
                         ),
@@ -236,7 +239,7 @@ class HomeWavePage extends ConsumerWidget {
                               ),
                               const SizedBox(width: OmniSpace.sm),
                               Text(
-                                'Сканирование медиатеки…',
+                                context.tr('Сканирование медиатеки…'),
                                 style: TextStyle(
                                   fontSize: 12,
                                   color: scheme.onSurfaceVariant,
@@ -261,8 +264,8 @@ class HomeWavePage extends ConsumerWidget {
                       ),
                       if (player.current != null)
                         OmniSectionHeader(
-                          title: 'Продолжить',
-                          actionLabel: 'Открыть плеер',
+                          title: context.tr('Продолжить'),
+                          actionLabel: context.tr('Открыть плеер'),
                           onAction: () => context.push('/player'),
                           padding: const EdgeInsets.fromLTRB(
                             OmniSpace.xxl,
@@ -299,22 +302,22 @@ class HomeWavePage extends ConsumerWidget {
                           ),
                         )
                       else if (library.scanning && recent.isEmpty)
-                        const OmniShelfSkeleton(
-                          title: 'Недавние треки',
+                        OmniShelfSkeleton(
+                          title: context.tr('Недавние треки'),
                           itemCount: 4,
                           cardSize: _shelfCardSize,
                         )
                       else if (recent.isNotEmpty)
                         OmniSectionShelf(
-                          title: 'Недавние треки',
-                          actionLabel: 'Показать все',
+                          title: context.tr('Недавние треки'),
+                          actionLabel: context.tr('Показать все'),
                           onAction: () => selectTab(2),
                           height: _shelfHeight,
                           itemCount: recent.length,
                           itemBuilder: (context, index) {
                             final track = recent[index];
                             final artists = track.artists.isEmpty
-                                ? 'Неизвестный исполнитель'
+                                ? context.tr('Неизвестный исполнитель')
                                 : track.artists.join(', ');
                             return CoverCard(
                               key: ValueKey('home-track-${track.id}'),
@@ -330,9 +333,11 @@ class HomeWavePage extends ConsumerWidget {
                         ),
                       if (waveTracks.isNotEmpty)
                         OmniSectionShelf(
-                          title: 'Очередь волны',
-                          subtitle: '${waveTracks.length} треков в подборке',
-                          actionLabel: 'Настроить',
+                          title: context.tr('Очередь волны'),
+                          subtitle: context.trArgs('{0} треков в подборке', [
+                            waveTracks.length,
+                          ]),
+                          actionLabel: context.tr('Настроить'),
                           onAction: () => context.push('/wave'),
                           height: _shelfHeight,
                           itemCount: waveTracks.length > 14
@@ -341,7 +346,7 @@ class HomeWavePage extends ConsumerWidget {
                           itemBuilder: (context, index) {
                             final track = waveTracks[index];
                             final artists = track.artists.isEmpty
-                                ? 'Неизвестный исполнитель'
+                                ? context.tr('Неизвестный исполнитель')
                                 : track.artists.join(', ');
                             return CoverCard(
                               key: ValueKey('home-wave-track-${track.id}'),
@@ -366,9 +371,11 @@ class HomeWavePage extends ConsumerWidget {
                           },
                         ),
                       _DbTrackShelf(
-                        title: 'В этот день',
-                        subtitle:
-                            '${now.day} ${_DateBadge._months[now.month - 1]} · прошлые годы',
+                        title: context.tr('В этот день'),
+                        subtitle: context.trArgs('{0} {1} · прошлые годы', [
+                          now.day,
+                          context.tr(_DateBadge._months[now.month - 1]),
+                        ]),
                         keyPrefix: 'home-on-this-day-',
                         fallbackIcon: Icons.history_toggle_off_rounded,
                         context: 'on_this_day',
@@ -384,8 +391,10 @@ class HomeWavePage extends ConsumerWidget {
                       ),
                       const _ChartsShelf(),
                       _DbTrackShelf(
-                        title: 'На репите',
-                        subtitle: 'Самые частые треки за последние 7 дней',
+                        title: context.tr('На репите'),
+                        subtitle: context.tr(
+                          'Самые частые треки за последние 7 дней',
+                        ),
                         keyPrefix: 'home-replay-',
                         fallbackIcon: Icons.repeat_rounded,
                         context: 'replay',
@@ -410,8 +419,10 @@ class HomeWavePage extends ConsumerWidget {
                         },
                       ),
                       _DbTrackShelf(
-                        title: 'Забытые',
-                        subtitle: 'Треки, которые не звучали больше 90 дней',
+                        title: context.tr('Забытые'),
+                        subtitle: context.tr(
+                          'Треки, которые не звучали больше 90 дней',
+                        ),
                         keyPrefix: 'home-forgotten-',
                         fallbackIcon: Icons.hourglass_bottom_rounded,
                         context: 'forgotten',
@@ -426,8 +437,8 @@ class HomeWavePage extends ConsumerWidget {
                       const _FavoritesShelf(),
                       const _PlaylistsShelf(),
                       radio.when(
-                        loading: () => const OmniShelfSkeleton(
-                          title: 'Радио',
+                        loading: () => OmniShelfSkeleton(
+                          title: context.tr('Радио'),
                           itemCount: 4,
                           cardSize: _shelfCardSize,
                         ),
@@ -438,9 +449,9 @@ class HomeWavePage extends ConsumerWidget {
                           }
                           final top = stations.take(10).toList();
                           return OmniSectionShelf(
-                            title: 'Радио',
-                            subtitle: 'Станции РФ и мира',
-                            actionLabel: 'Показать все',
+                            title: context.tr('Радио'),
+                            subtitle: context.tr('Станции РФ и мира'),
+                            actionLabel: context.tr('Показать все'),
                             onAction: () => selectTab(3),
                             height: _shelfHeight,
                             itemCount: top.length,
@@ -512,8 +523,11 @@ class _DateBadge extends StatelessWidget {
 
   static const _weekdays = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
 
-  String get _label =>
-      '${date.day} ${_months[date.month - 1]}, ${_weekdays[date.weekday - 1]}';
+  String _label(BuildContext context) => context.trArgs('{0} {1}, {2}', [
+    date.day,
+    context.tr(_months[date.month - 1]),
+    context.tr(_weekdays[date.weekday - 1]),
+  ]);
 
   @override
   Widget build(BuildContext context) {
@@ -540,7 +554,7 @@ class _DateBadge extends StatelessWidget {
           ),
           const SizedBox(width: OmniSpace.xs),
           Text(
-            _label,
+            _label(context),
             style: TextStyle(
               fontSize: 12,
               fontWeight: FontWeight.w600,
@@ -577,7 +591,9 @@ class _QuickAccessPills extends StatelessWidget {
           _GlassPill(
             key: const ValueKey('home-scan-button'),
             icon: Icons.folder_open_rounded,
-            label: scanning ? 'Сканирование…' : 'Сканировать',
+            label: scanning
+                ? context.tr('Сканирование…')
+                : context.tr('Сканировать'),
             busy: scanning,
             onTap: scanning ? null : onScan,
           ),
@@ -585,14 +601,14 @@ class _QuickAccessPills extends StatelessWidget {
           _GlassPill(
             key: const ValueKey('home-search-button'),
             icon: Icons.search_rounded,
-            label: 'Найти музыку',
+            label: context.tr('Найти музыку'),
             onTap: onSearch,
           ),
           const SizedBox(width: OmniSpace.sm),
           _GlassPill(
             key: const ValueKey('home-radio-button'),
             icon: Icons.radio_rounded,
-            label: 'Радио онлайн',
+            label: context.tr('Радио онлайн'),
             onTap: onRadio,
           ),
         ],
@@ -779,12 +795,12 @@ class _WaveHero extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(width: OmniSpace.sm),
-                    const Expanded(
+                    Expanded(
                       child: Text(
-                        'Моя волна',
+                        context.tr('Моя волна'),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
+                        style: const TextStyle(
                           fontSize: 27,
                           fontWeight: FontWeight.w800,
                           letterSpacing: -0.5,
@@ -808,7 +824,7 @@ class _WaveHero extends StatelessWidget {
                           ),
                         ),
                         child: Text(
-                          '$planCount треков',
+                          context.trArgs('{0} треков', [planCount]),
                           maxLines: 1,
                           style: const TextStyle(
                             fontSize: 11,
@@ -824,8 +840,10 @@ class _WaveHero extends StatelessWidget {
                 ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 460),
                   child: Text(
-                    'Персональный поток из вашей музыки и каталога — '
-                    'подстроится под настроение и историю прослушиваний',
+                    context.tr(
+                      'Персональный поток из вашей музыки и каталога — '
+                      'подстроится под настроение и историю прослушиваний',
+                    ),
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
@@ -867,7 +885,9 @@ class _WaveHero extends StatelessWidget {
                             )
                           : const Icon(Icons.play_arrow_rounded, size: 22),
                       label: Text(
-                        wave.busy ? 'Собираем волну…' : 'Слушать волну',
+                        wave.busy
+                            ? context.tr('Собираем волну…')
+                            : context.tr('Слушать волну'),
                       ),
                     ),
                     OutlinedButton.icon(
@@ -888,7 +908,7 @@ class _WaveHero extends StatelessWidget {
                         ),
                       ),
                       icon: const Icon(Icons.tune_rounded, size: 18),
-                      label: const Text('Настроить'),
+                      label: Text(context.tr('Настроить')),
                     ),
                   ],
                 ),
@@ -1121,7 +1141,7 @@ class _ContinueCard extends StatelessWidget {
                     const SizedBox(height: 1),
                     Text(
                       current.artists.isEmpty
-                          ? 'Неизвестный исполнитель'
+                          ? context.tr('Неизвестный исполнитель')
                           : current.artists.join(', '),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -1147,7 +1167,9 @@ class _ContinueCard extends StatelessWidget {
               const SizedBox(width: OmniSpace.sm),
               IconButton.filled(
                 key: const ValueKey('home-continue-toggle'),
-                tooltip: audio.playing ? 'Пауза' : 'Играть',
+                tooltip: audio.playing
+                    ? context.tr('Пауза')
+                    : context.tr('Играть'),
                 onPressed: controller.togglePlayPause,
                 icon: Icon(
                   audio.playing
@@ -1196,7 +1218,7 @@ class _OnboardingCard extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Начните слушать',
+            context.tr('Начните слушать'),
             style: TextStyle(
               fontSize: 20,
               fontWeight: FontWeight.w800,
@@ -1206,7 +1228,9 @@ class _OnboardingCard extends StatelessWidget {
           ),
           const SizedBox(height: OmniSpace.xxs),
           Text(
-            'Добавьте свою музыку или откройте онлайн-каталог — всё в одном приложении',
+            context.tr(
+              'Добавьте свою музыку или откройте онлайн-каталог — всё в одном приложении',
+            ),
             style: TextStyle(
               fontSize: 12.5,
               height: 1.35,
@@ -1221,7 +1245,7 @@ class _OnboardingCard extends StatelessWidget {
               _OnboardTile(
                 key: const ValueKey('home-empty-scan'),
                 icon: Icons.folder_open_rounded,
-                title: 'Своя музыка',
+                title: context.tr('Своя музыка'),
                 subtitle: 'FLAC/MP3/CUE',
                 isDark: isDark,
                 onTap: onScan,
@@ -1229,7 +1253,7 @@ class _OnboardingCard extends StatelessWidget {
               _OnboardTile(
                 key: const ValueKey('home-empty-search'),
                 icon: Icons.search_rounded,
-                title: 'Онлайн-поиск',
+                title: context.tr('Онлайн-поиск'),
                 subtitle: 'Deezer · iTunes · YTM',
                 isDark: isDark,
                 onTap: onSearch,
@@ -1237,8 +1261,8 @@ class _OnboardingCard extends StatelessWidget {
               _OnboardTile(
                 key: const ValueKey('home-empty-radio'),
                 icon: Icons.radio_rounded,
-                title: 'Радио',
-                subtitle: 'РФ и мир',
+                title: context.tr('Радио'),
+                subtitle: context.tr('РФ и мир'),
                 isDark: isDark,
                 onTap: onRadio,
               ),
@@ -1433,7 +1457,7 @@ class _DbTrackShelfState extends ConsumerState<_DbTrackShelf> {
           itemBuilder: (context, index) {
             final track = tracks[index];
             final artists = track.artists.isEmpty
-                ? 'Неизвестный исполнитель'
+                ? context.tr('Неизвестный исполнитель')
                 : track.artists.join(', ');
             return CoverCard(
               key: ValueKey('${widget.keyPrefix}${track.id}'),
@@ -1452,7 +1476,9 @@ class _DbTrackShelfState extends ConsumerState<_DbTrackShelf> {
   }
 }
 
-/// Deezer charts shelf backed by the built-in catalog; hidden while empty or on error.
+/// Charts shelf (Deezer chart or Apple Music RSS chart) with a provider switch and an
+/// Apple Music country picker. Loading, empty and error states are rendered inline so
+/// the home screen keeps working even when the charts request fails.
 class _ChartsShelf extends ConsumerStatefulWidget {
   const _ChartsShelf();
 
@@ -1461,13 +1487,18 @@ class _ChartsShelf extends ConsumerStatefulWidget {
 }
 
 class _ChartsShelfState extends ConsumerState<_ChartsShelf> {
-  late Future<List<rust.CanonicalTrack>> _charts;
   String? _sourceSignature;
+  String? _chartSelection;
 
   @override
   void initState() {
     super.initState();
-    _charts = _load();
+    _sourceSignature = _signature(ref.read(sourcesControllerProvider));
+    _chartSelection = _selection(ref.read(appSettingsProvider));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _load();
+    });
   }
 
   static String _signature(SourcesState state) => [
@@ -1483,14 +1514,11 @@ class _ChartsShelfState extends ConsumerState<_ChartsShelf> {
     state.cascadeOrder.join(','),
   ].join('|');
 
-  Future<List<rust.CanonicalTrack>> _load() async {
-    _sourceSignature = _signature(ref.read(sourcesControllerProvider));
-    try {
-      return await ref.read(sourcesControllerProvider.notifier).loadCharts();
-    } catch (error) {
-      debugPrint('OmniMusic: charts shelf load skipped (${error.runtimeType})');
-      return const [];
-    }
+  static String _selection(AppSettingsState settings) =>
+      '${settings.chartProvider}|${settings.chartCountry}';
+
+  void _load() {
+    ref.read(homeChartsControllerProvider.notifier).load();
   }
 
   void _reloadIfSourcesChanged(SourcesState state) {
@@ -1498,9 +1526,15 @@ class _ChartsShelfState extends ConsumerState<_ChartsShelf> {
     if (nextSignature == _sourceSignature) return;
     _sourceSignature = nextSignature;
     if (!mounted) return;
-    setState(() {
-      _charts = _load();
-    });
+    _load();
+  }
+
+  void _reloadIfSelectionChanged(AppSettingsState settings) {
+    final nextSelection = _selection(settings);
+    if (nextSelection == _chartSelection) return;
+    _chartSelection = nextSelection;
+    if (!mounted) return;
+    _load();
   }
 
   void _play(List<rust.CanonicalTrack> tracks, int index) {
@@ -1511,41 +1545,229 @@ class _ChartsShelfState extends ConsumerState<_ChartsShelf> {
     ], startIndex: index);
   }
 
+  Widget _messageBox({
+    required Key key,
+    required IconData icon,
+    required String text,
+    required Color color,
+    required Color background,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        OmniSpace.xxl,
+        OmniSpace.md,
+        OmniSpace.xxl,
+        0,
+      ),
+      child: Container(
+        key: key,
+        padding: const EdgeInsets.symmetric(
+          horizontal: OmniSpace.md,
+          vertical: OmniSpace.sm,
+        ),
+        decoration: BoxDecoration(
+          color: background,
+          borderRadius: BorderRadius.circular(OmniRadii.lg),
+          border: Border.all(color: color.withValues(alpha: 0.35)),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, size: 16, color: color),
+            const SizedBox(width: OmniSpace.sm),
+            Expanded(
+              child: Text(
+                text,
+                style: TextStyle(fontSize: 12.5, height: 1.35, color: color),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     ref.listen<SourcesState>(sourcesControllerProvider, (previous, next) {
       _reloadIfSourcesChanged(next);
     });
-    return FutureBuilder<List<rust.CanonicalTrack>>(
-      future: _charts,
-      builder: (context, snapshot) {
-        if (snapshot.hasError) return const SizedBox.shrink();
-        final tracks = snapshot.data;
-        if (tracks == null || tracks.isEmpty) return const SizedBox.shrink();
-        return OmniSectionShelf(
-          key: const ValueKey('home-charts-shelf'),
-          title: 'Чарты Deezer',
-          subtitle: '${tracks.length} треков',
-          height: _shelfHeight,
-          itemCount: tracks.length,
-          itemBuilder: (context, index) {
-            final track = tracks[index];
-            final artists = track.artists.isEmpty
-                ? 'Неизвестный исполнитель'
-                : track.artists.join(', ');
-            return CoverCard(
-              key: ValueKey('home-charts-tile-$index'),
-              size: _shelfCardSize,
-              coverUrl: HomeWavePage._trackCover(track),
-              title: track.title,
-              subtitle: artists,
-              fallbackIcon: Icons.trending_up_rounded,
-              onTap: () => _play(tracks, index),
-              onPlay: () => _play(tracks, index),
-            );
-          },
-        );
-      },
+    ref.listen<AppSettingsState>(appSettingsProvider, (previous, next) {
+      _reloadIfSelectionChanged(next);
+    });
+    final charts = ref.watch(homeChartsControllerProvider);
+    final settings = ref.watch(appSettingsProvider);
+    final scheme = Theme.of(context).colorScheme;
+    final isApple = settings.chartProvider == 'apple';
+    final title = isApple
+        ? context.tr('Чарты Apple Music')
+        : context.tr('Чарты Deezer');
+    final tracks = charts.tracks;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            OmniSpace.xxl,
+            OmniSpace.xl,
+            OmniSpace.xxl,
+            0,
+          ),
+          child: _ChartsControls(
+            provider: settings.chartProvider,
+            country: settings.chartCountry,
+            onProvider: (provider) => ref
+                .read(appSettingsProvider.notifier)
+                .setChartProvider(provider),
+            onCountry: (country) =>
+                ref.read(appSettingsProvider.notifier).setChartCountry(country),
+          ),
+        ),
+        if (charts.loading)
+          OmniShelfSkeleton(
+            title: title,
+            itemCount: 4,
+            cardSize: _shelfCardSize,
+          )
+        else if (charts.error != null)
+          _messageBox(
+            key: const ValueKey('home-charts-error'),
+            icon: Icons.error_outline_rounded,
+            text: context.tr(charts.error!),
+            color: scheme.error,
+            background: scheme.error.withValues(alpha: 0.10),
+          )
+        else if (tracks.isEmpty)
+          _messageBox(
+            key: const ValueKey('home-charts-empty'),
+            icon: Icons.trending_up_rounded,
+            text: context.trArgs(
+              '{0}: треков пока нет. Выберите другой провайдер или страну.',
+              [title],
+            ),
+            color: scheme.onSurfaceVariant,
+            background: scheme.surfaceContainerLow,
+          )
+        else
+          OmniSectionShelf(
+            key: const ValueKey('home-charts-shelf'),
+            title: title,
+            subtitle: context.trArgs('{0} треков', [tracks.length]),
+            height: _shelfHeight,
+            itemCount: tracks.length,
+            itemBuilder: (context, index) {
+              final track = tracks[index];
+              final artists = track.artists.isEmpty
+                  ? context.tr('Неизвестный исполнитель')
+                  : track.artists.join(', ');
+              return CoverCard(
+                key: ValueKey('home-charts-tile-$index'),
+                size: _shelfCardSize,
+                coverUrl: HomeWavePage._trackCover(track),
+                title: track.title,
+                subtitle: artists,
+                fallbackIcon: Icons.trending_up_rounded,
+                onTap: () => _play(tracks, index),
+                onPlay: () => _play(tracks, index),
+              );
+            },
+          ),
+      ],
+    );
+  }
+}
+
+/// Provider chips («Deezer» / «Apple Music») and the Apple Music country dropdown.
+class _ChartsControls extends StatelessWidget {
+  const _ChartsControls({
+    required this.provider,
+    required this.country,
+    required this.onProvider,
+    required this.onCountry,
+  });
+
+  final String provider;
+  final String country;
+  final ValueChanged<String> onProvider;
+  final ValueChanged<String> onCountry;
+
+  /// ISO-3166 storefronts offered for Apple Music RSS charts (`''` = default US).
+  static const countries = <(String, String)>[
+    ('', 'По умолчанию (US)'),
+    ('US', 'США'),
+    ('RU', 'Россия'),
+    ('GB', 'Великобритания'),
+    ('DE', 'Германия'),
+    ('FR', 'Франция'),
+    ('IT', 'Италия'),
+    ('ES', 'Испания'),
+    ('JP', 'Япония'),
+    ('BR', 'Бразилия'),
+    ('KZ', 'Казахстан'),
+    ('UA', 'Украина'),
+    ('CA', 'Канада'),
+    ('AU', 'Австралия'),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isApple = provider == 'apple';
+    final known = countries.any((entry) => entry.$1 == country);
+    final value = known ? country : '';
+    // The home page can be rendered without a Scaffold (embedded shells), so the chips
+    // and the dropdown need their own transparent Material ancestor.
+    return Material(
+      type: MaterialType.transparency,
+      child: Wrap(
+        spacing: OmniSpace.sm,
+        runSpacing: OmniSpace.xs,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          ChoiceChip(
+            key: const ValueKey('home-charts-provider-deezer'),
+            label: const Text('Deezer'),
+            selected: !isApple,
+            onSelected: (_) => onProvider('deezer'),
+          ),
+          ChoiceChip(
+            key: const ValueKey('home-charts-provider-apple'),
+            label: const Text('Apple Music'),
+            selected: isApple,
+            onSelected: (_) => onProvider('apple'),
+          ),
+          if (isApple)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(
+                color: scheme.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(OmniRadii.pill),
+                border: Border.all(color: scheme.outlineVariant),
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  key: const ValueKey('home-charts-country'),
+                  value: value,
+                  isDense: true,
+                  borderRadius: BorderRadius.circular(OmniRadii.lg),
+                  dropdownColor: scheme.surfaceContainerHigh,
+                  style: TextStyle(fontSize: 12.5, color: scheme.onSurface),
+                  items: [
+                    for (final entry in countries)
+                      DropdownMenuItem<String>(
+                        value: entry.$1,
+                        child: Text(
+                          context.tr(entry.$2),
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                  ],
+                  onChanged: (next) => onCountry(next ?? ''),
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }
@@ -1589,8 +1811,8 @@ class _FavoritesShelfState extends ConsumerState<_FavoritesShelf> {
       builder: (context, snapshot) {
         if (snapshot.hasError) return const SizedBox.shrink();
         if (!snapshot.hasData) {
-          return const OmniShelfSkeleton(
-            title: 'Избранное',
+          return OmniShelfSkeleton(
+            title: context.tr('Избранное'),
             itemCount: 4,
             cardSize: _shelfCardSize,
           );
@@ -1598,16 +1820,16 @@ class _FavoritesShelfState extends ConsumerState<_FavoritesShelf> {
         final tracks = snapshot.data!;
         if (tracks.isEmpty) return const SizedBox.shrink();
         return OmniSectionShelf(
-          title: 'Избранное',
-          subtitle: '${tracks.length} треков',
-          actionLabel: 'Показать все',
+          title: context.tr('Избранное'),
+          subtitle: context.trArgs('{0} треков', [tracks.length]),
+          actionLabel: context.tr('Показать все'),
           onAction: () => ref.read(tabIndexProvider.notifier).select(2),
           height: _shelfHeight,
           itemCount: tracks.length,
           itemBuilder: (context, index) {
             final track = tracks[index];
             final artists = track.artists.isEmpty
-                ? 'Неизвестный исполнитель'
+                ? context.tr('Неизвестный исполнитель')
                 : track.artists.join(', ');
             return CoverCard(
               key: ValueKey('home-favorite-${track.id}'),
@@ -1651,8 +1873,8 @@ class _PlaylistsShelfState extends ConsumerState<_PlaylistsShelf> {
           return const SizedBox.shrink();
         }
         if (!snapshot.hasData) {
-          return const OmniShelfSkeleton(
-            title: 'Плейлисты',
+          return OmniShelfSkeleton(
+            title: context.tr('Плейлисты'),
             itemCount: 4,
             cardSize: _shelfCardSize,
           );
@@ -1662,8 +1884,8 @@ class _PlaylistsShelfState extends ConsumerState<_PlaylistsShelf> {
           return const SizedBox.shrink();
         }
         return OmniSectionShelf(
-          title: 'Плейлисты',
-          actionLabel: 'Показать все',
+          title: context.tr('Плейлисты'),
+          actionLabel: context.tr('Показать все'),
           onAction: () => context.push('/playlists'),
           height: _shelfHeight,
           itemCount: items.length,
@@ -1673,7 +1895,9 @@ class _PlaylistsShelfState extends ConsumerState<_PlaylistsShelf> {
               key: ValueKey('home-playlist-${playlist.id}'),
               size: _shelfCardSize,
               title: playlist.name,
-              subtitle: playlist.isSmart ? 'Smart-плейлист' : 'Плейлист',
+              subtitle: playlist.isSmart
+                  ? context.tr('Smart-плейлист')
+                  : context.tr('Плейлист'),
               fallbackIcon: Icons.queue_music_rounded,
               showPlayBadge: false,
               onTap: () => context.push('/playlists'),

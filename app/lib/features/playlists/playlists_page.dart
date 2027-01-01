@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/artwork_palette.dart';
 import '../../core/database/app_database_repo.dart';
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../src/rust/api.dart' as rust;
 import '../../widgets/media_tile.dart' show formatDuration;
@@ -14,24 +15,28 @@ import '../player/player_controller.dart';
 import 'playlists_controller.dart';
 import 'smart_rules.dart';
 
-String _pluralPlaylists(int count) {
+String _pluralPlaylists(BuildContext context, int count) {
   final mod10 = count % 10;
   final mod100 = count % 100;
-  if (mod10 == 1 && mod100 != 11) return '$count плейлист';
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
-    return '$count плейлиста';
+  if (mod10 == 1 && mod100 != 11) {
+    return context.trArgs('{0} плейлист', [count]);
   }
-  return '$count плейлистов';
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return context.trArgs('{0} плейлиста', [count]);
+  }
+  return context.trArgs('{0} плейлистов', [count]);
 }
 
-String _pluralTracks(int count) {
+String _pluralTracks(BuildContext context, int count) {
   final mod10 = count % 10;
   final mod100 = count % 100;
-  if (mod10 == 1 && mod100 != 11) return '$count трек';
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
-    return '$count трека';
+  if (mod10 == 1 && mod100 != 11) {
+    return context.trArgs('{0} трек', [count]);
   }
-  return '$count треков';
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return context.trArgs('{0} трека', [count]);
+  }
+  return context.trArgs('{0} треков', [count]);
 }
 
 String _formatTotal(int totalSeconds) {
@@ -176,7 +181,7 @@ class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
                             Padding(
                               padding: const EdgeInsets.only(top: OmniSpace.sm),
                               child: _Banner(
-                                text: state.error!,
+                                text: context.tr(state.error!),
                                 color: scheme.error,
                                 icon: Icons.error_outline_rounded,
                               ),
@@ -185,7 +190,7 @@ class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
                             Padding(
                               padding: const EdgeInsets.only(top: OmniSpace.sm),
                               child: _Banner(
-                                text: state.info!,
+                                text: context.tr(state.info!),
                                 color: scheme.primary,
                                 icon: Icons.check_circle_outline_rounded,
                               ),
@@ -297,9 +302,10 @@ class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
                         sliver: SliverToBoxAdapter(
                           child: _Banner(
                             key: const ValueKey('smart-legacy-banner'),
-                            text:
-                                'Правила старого формата (Wave) — при сохранении будут '
-                                'преобразованы в новый формат',
+                            text: context.tr(
+                              'Правила старого формата (Wave) — при сохранении будут '
+                              'преобразованы в новый формат',
+                            ),
                             color: scheme.primary,
                             icon: Icons.info_outline_rounded,
                           ),
@@ -495,7 +501,7 @@ class _PlaylistsHero extends StatelessWidget {
                     ),
                     const SizedBox(width: OmniSpace.md),
                     Text(
-                      'Плейлисты',
+                      context.tr('Плейлисты'),
                       style: TextStyle(
                         fontSize: 30,
                         fontWeight: FontWeight.w800,
@@ -508,7 +514,9 @@ class _PlaylistsHero extends StatelessWidget {
                 ),
                 const SizedBox(height: OmniSpace.xs),
                 Text(
-                  'Собирайте подборки, сохраняйте очередь и экспортируйте треки',
+                  context.tr(
+                    'Собирайте подборки, сохраняйте очередь и экспортируйте треки',
+                  ),
                   style: TextStyle(
                     fontSize: 13,
                     color: foreground.withValues(alpha: 0.78),
@@ -521,7 +529,7 @@ class _PlaylistsHero extends StatelessWidget {
                   children: [
                     _HeroChip(
                       icon: Icons.library_music_rounded,
-                      label: _pluralPlaylists(playlistCount),
+                      label: _pluralPlaylists(context, playlistCount),
                     ),
                     const _HeroChip(
                       icon: Icons.file_download_outlined,
@@ -637,7 +645,7 @@ class _CreatePlaylistCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Новый плейлист',
+                      context.tr('Новый плейлист'),
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w800,
@@ -646,7 +654,9 @@ class _CreatePlaylistCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 1),
                     Text(
-                      'Создайте подборку или сохраните текущую очередь',
+                      context.tr(
+                        'Создайте подборку или сохраните текущую очередь',
+                      ),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -669,7 +679,7 @@ class _CreatePlaylistCard extends StatelessWidget {
             },
             decoration: InputDecoration(
               isDense: true,
-              hintText: 'Название нового плейлиста',
+              hintText: context.tr('Название нового плейлиста'),
               prefixIcon: const Icon(Icons.edit_rounded, size: 18),
               filled: true,
               fillColor: isDark
@@ -701,7 +711,7 @@ class _CreatePlaylistCard extends StatelessWidget {
               selected: smart,
               onSelected: busy ? null : onSmartChanged,
               avatar: const Icon(Icons.auto_awesome_rounded, size: 16),
-              label: const Text('Smart-плейлист (по правилам)'),
+              label: Text(context.tr('Smart-плейлист (по правилам)')),
             ),
           ),
           const SizedBox(height: OmniSpace.sm),
@@ -714,14 +724,14 @@ class _CreatePlaylistCard extends StatelessWidget {
                 style: FilledButton.styleFrom(shape: const StadiumBorder()),
                 onPressed: busy ? null : onCreate,
                 icon: const Icon(Icons.playlist_add_rounded, size: 18),
-                label: const Text('Создать плейлист'),
+                label: Text(context.tr('Создать плейлист')),
               ),
               OutlinedButton.icon(
                 key: const ValueKey('playlists-save-queue'),
                 style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
                 onPressed: busy ? null : onSaveQueue,
                 icon: const Icon(Icons.save_alt_rounded, size: 18),
-                label: const Text('Сохранить очередь как плейлист'),
+                label: Text(context.tr('Сохранить очередь как плейлист')),
               ),
             ],
           ),
@@ -734,7 +744,7 @@ class _CreatePlaylistCard extends StatelessWidget {
           ),
           const SizedBox(height: OmniSpace.md),
           Text(
-            'Экспорт M3U',
+            context.tr('Экспорт M3U'),
             style: TextStyle(
               fontSize: 11.5,
               fontWeight: FontWeight.w700,
@@ -752,14 +762,14 @@ class _CreatePlaylistCard extends StatelessWidget {
                 style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
                 onPressed: busy ? null : onExportFavorites,
                 icon: const Icon(Icons.favorite_border_rounded, size: 18),
-                label: const Text('Экспорт избранного (M3U)'),
+                label: Text(context.tr('Экспорт избранного (M3U)')),
               ),
               OutlinedButton.icon(
                 key: const ValueKey('playlists-export-radio'),
                 style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
                 onPressed: busy ? null : onExportRadio,
                 icon: const Icon(Icons.radio_rounded, size: 18),
-                label: const Text('Экспорт радиостанций (M3U)'),
+                label: Text(context.tr('Экспорт радиостанций (M3U)')),
               ),
             ],
           ),
@@ -965,7 +975,7 @@ class _PlaylistCardState extends ConsumerState<_PlaylistCard> {
         const SizedBox(height: 3),
         Text(
           [
-            playlist.isSmart ? 'Smart Playlist' : 'Плейлист',
+            playlist.isSmart ? 'Smart Playlist' : context.tr('Плейлист'),
             countLabel,
           ].join(' · '),
           maxLines: 1,
@@ -982,7 +992,7 @@ class _PlaylistCardState extends ConsumerState<_PlaylistCard> {
             Expanded(
               child: Text(
                 playlist.description == null || playlist.description!.isEmpty
-                    ? 'Открыть подборку'
+                    ? context.tr('Открыть подборку')
                     : playlist.description!,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -994,7 +1004,7 @@ class _PlaylistCardState extends ConsumerState<_PlaylistCard> {
             ),
             IconButton(
               key: ValueKey('playlists-open-${playlist.id}'),
-              tooltip: 'Открыть',
+              tooltip: context.tr('Открыть'),
               onPressed: widget.onOpen,
               icon: const Icon(Icons.open_in_new_rounded, size: 17),
               constraints: const BoxConstraints.tightFor(width: 32, height: 32),
@@ -1003,7 +1013,7 @@ class _PlaylistCardState extends ConsumerState<_PlaylistCard> {
             ),
             IconButton(
               key: ValueKey('playlists-delete-${playlist.id}'),
-              tooltip: 'Удалить плейлист',
+              tooltip: context.tr('Удалить плейлист'),
               onPressed: widget.onDelete,
               icon: const Icon(Icons.delete_outline_rounded, size: 18),
               constraints: const BoxConstraints.tightFor(width: 32, height: 32),
@@ -1016,10 +1026,14 @@ class _PlaylistCardState extends ConsumerState<_PlaylistCard> {
     );
   }
 
-  String _countLabel(_PlaylistPreview? preview, bool hasError) {
-    if (preview != null) return _pluralTracks(preview.trackCount);
-    if (hasError) return 'Нет данных о треках';
-    return 'Загрузка…';
+  String _countLabel(
+    BuildContext context,
+    _PlaylistPreview? preview,
+    bool hasError,
+  ) {
+    if (preview != null) return _pluralTracks(context, preview.trackCount);
+    if (hasError) return context.tr('Нет данных о треках');
+    return context.tr('Загрузка…');
   }
 
   @override
@@ -1058,7 +1072,7 @@ class _PlaylistCardState extends ConsumerState<_PlaylistCard> {
         : baseColor;
     final mosaicSize = widget.horizontal ? 98.0 : widget.tileWidth;
     final covers = preview?.covers ?? const <String>[];
-    final countLabel = _countLabel(preview, hasError);
+    final countLabel = _countLabel(context, preview, hasError);
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -1326,7 +1340,9 @@ class _PlaylistDetailHero extends StatelessWidget {
             ),
           ),
           child: Text(
-            playlist.isSmart ? 'SMART-ПЛЕЙЛИСТ' : 'ПЛЕЙЛИСТ',
+            playlist.isSmart
+                ? context.tr('SMART-ПЛЕЙЛИСТ')
+                : context.tr('ПЛЕЙЛИСТ'),
             style: TextStyle(
               fontSize: 10,
               fontWeight: FontWeight.w800,
@@ -1365,7 +1381,7 @@ class _PlaylistDetailHero extends StatelessWidget {
           children: [
             _DetailChip(
               icon: Icons.music_note_rounded,
-              label: _pluralTracks(trackCount),
+              label: _pluralTracks(context, trackCount),
               emphasized: true,
             ),
             if (durationLabel.isNotEmpty)
@@ -1485,7 +1501,7 @@ class _PlaylistDetailHero extends StatelessWidget {
                       ),
                       onPressed: empty ? null : onPlay,
                       icon: const Icon(Icons.play_arrow_rounded, size: 22),
-                      label: const Text('Играть'),
+                      label: Text(context.tr('Играть')),
                     ),
                     OutlinedButton.icon(
                       key: const ValueKey('playlist-shuffle'),
@@ -1500,7 +1516,7 @@ class _PlaylistDetailHero extends StatelessWidget {
                       ),
                       onPressed: busy || empty ? null : onShuffle,
                       icon: const Icon(Icons.shuffle_rounded, size: 18),
-                      label: const Text('Перемешать'),
+                      label: Text(context.tr('Перемешать')),
                     ),
                   ],
                 ),
@@ -1532,7 +1548,7 @@ class _PlaylistDetailHero extends StatelessWidget {
                           size: 16,
                         ),
                         label: Text(
-                          'Экспорт ${fmt.toUpperCase()}',
+                          context.trArgs('Экспорт {0}', [fmt.toUpperCase()]),
                           style: const TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w700,
@@ -1648,7 +1664,7 @@ class _EmptyPlaylistsState extends StatelessWidget {
           ),
           const SizedBox(height: OmniSpace.md),
           Text(
-            'Плейлистов пока нет',
+            context.tr('Плейлистов пока нет'),
             style: TextStyle(
               fontSize: 16,
               fontWeight: FontWeight.w800,
@@ -1657,7 +1673,9 @@ class _EmptyPlaylistsState extends StatelessWidget {
           ),
           const SizedBox(height: OmniSpace.xxs),
           Text(
-            'Создайте первый плейлист выше или сохраните текущую очередь.',
+            context.tr(
+              'Создайте первый плейлист выше или сохраните текущую очередь.',
+            ),
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
           ),
@@ -1698,7 +1716,7 @@ class _EmptyTracksState extends StatelessWidget {
           ),
           const SizedBox(height: OmniSpace.sm),
           Text(
-            title,
+            context.tr(title),
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 13.5,
@@ -1708,7 +1726,7 @@ class _EmptyTracksState extends StatelessWidget {
           ),
           const SizedBox(height: OmniSpace.xxs),
           Text(
-            hint,
+            context.tr(hint),
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
           ),
@@ -1740,7 +1758,7 @@ class _RulesErrorState extends StatelessWidget {
           Icon(Icons.error_outline_rounded, size: 28, color: scheme.error),
           const SizedBox(height: OmniSpace.sm),
           Text(
-            'Правила плейлиста содержат ошибки',
+            context.tr('Правила плейлиста содержат ошибки'),
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 13.5,
@@ -1753,14 +1771,14 @@ class _RulesErrorState extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.only(bottom: 2),
               child: Text(
-                error,
+                context.tr(error),
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12, color: scheme.error),
               ),
             ),
           const SizedBox(height: OmniSpace.xxs),
           Text(
-            'Исправьте правила в редакторе выше.',
+            context.tr('Исправьте правила в редакторе выше.'),
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
           ),
@@ -1788,8 +1806,8 @@ class _TrackTile extends StatelessWidget {
   final VoidCallback? onDown;
   final VoidCallback? onRemove;
 
-  String get _artists {
-    if (track.artists.isEmpty) return 'Неизвестный исполнитель';
+  String _artists(BuildContext context) {
+    if (track.artists.isEmpty) return context.tr('Неизвестный исполнитель');
     return track.artists.join(', ');
   }
 
@@ -1860,7 +1878,7 @@ class _TrackTile extends StatelessWidget {
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      _artists,
+                      _artists(context),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -1886,7 +1904,7 @@ class _TrackTile extends StatelessWidget {
               if (!smart) ...[
                 IconButton(
                   key: ValueKey('playlist-track-${track.id}-up'),
-                  tooltip: 'Выше',
+                  tooltip: context.tr('Выше'),
                   onPressed: onUp,
                   icon: const Icon(Icons.arrow_upward_rounded, size: 18),
                   constraints: const BoxConstraints.tightFor(
@@ -1898,7 +1916,7 @@ class _TrackTile extends StatelessWidget {
                 ),
                 IconButton(
                   key: ValueKey('playlist-track-${track.id}-down'),
-                  tooltip: 'Ниже',
+                  tooltip: context.tr('Ниже'),
                   onPressed: onDown,
                   icon: const Icon(Icons.arrow_downward_rounded, size: 18),
                   constraints: const BoxConstraints.tightFor(
@@ -1910,7 +1928,7 @@ class _TrackTile extends StatelessWidget {
                 ),
                 IconButton(
                   key: ValueKey('playlist-track-${track.id}-remove'),
-                  tooltip: 'Удалить из плейлиста',
+                  tooltip: context.tr('Удалить из плейлиста'),
                   onPressed: onRemove,
                   icon: const Icon(Icons.close_rounded, size: 18),
                   constraints: const BoxConstraints.tightFor(
@@ -2134,7 +2152,9 @@ class _SmartRulesEditorState extends ConsumerState<_SmartRulesEditor> {
       if (!mounted) return;
       setState(() {
         _loading = false;
-        _errors = ['Не удалось загрузить библиотеку: $error'];
+        _errors = [
+          context.trArgs('Не удалось загрузить библиотеку: {0}', [error]),
+        ];
       });
     }
   }
@@ -2167,7 +2187,11 @@ class _SmartRulesEditorState extends ConsumerState<_SmartRulesEditor> {
   void _addRule() {
     if (_drafts.length >= SmartRuleset.maxRules) {
       setState(
-        () => _errors = ['Достигнут лимит правил: ${SmartRuleset.maxRules}'],
+        () => _errors = [
+          context.trArgs('Достигнут лимит правил: {0}', [
+            SmartRuleset.maxRules,
+          ]),
+        ],
       );
       return;
     }
@@ -2299,7 +2323,10 @@ class _SmartRulesEditorState extends ConsumerState<_SmartRulesEditor> {
         for (final field in SmartRuleField.values)
           DropdownMenuItem(
             value: field,
-            child: Text(field.label, overflow: TextOverflow.ellipsis),
+            child: Text(
+              context.tr(field.label),
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
       ],
       onChanged: (value) {
@@ -2313,7 +2340,10 @@ class _SmartRulesEditorState extends ConsumerState<_SmartRulesEditor> {
         for (final operator in draft.field.operators)
           DropdownMenuItem(
             value: operator,
-            child: Text(operator.label, overflow: TextOverflow.ellipsis),
+            child: Text(
+              context.tr(operator.label),
+              overflow: TextOverflow.ellipsis,
+            ),
           ),
       ],
       onChanged: (value) {
@@ -2324,9 +2354,9 @@ class _SmartRulesEditorState extends ConsumerState<_SmartRulesEditor> {
         ? _dropdown<String>(
             key: ValueKey('smart-rule-$index-value'),
             value: draft.value.text == 'false' ? 'false' : 'true',
-            items: const [
-              DropdownMenuItem(value: 'true', child: Text('Да')),
-              DropdownMenuItem(value: 'false', child: Text('Нет')),
+            items: [
+              DropdownMenuItem(value: 'true', child: Text(context.tr('Да'))),
+              DropdownMenuItem(value: 'false', child: Text(context.tr('Нет'))),
             ],
             onChanged: (value) {
               if (value == null) return;
@@ -2348,8 +2378,8 @@ class _SmartRulesEditorState extends ConsumerState<_SmartRulesEditor> {
             decoration: InputDecoration(
               isDense: true,
               hintText: draft.operator == SmartOperator.between
-                  ? 'От'
-                  : 'Значение',
+                  ? context.tr('От')
+                  : context.tr('Значение'),
             ),
           );
     final Widget secondField = draft.operator == SmartOperator.between
@@ -2361,12 +2391,15 @@ class _SmartRulesEditorState extends ConsumerState<_SmartRulesEditor> {
               _clearDecodeErrors();
               _recompute();
             },
-            decoration: const InputDecoration(isDense: true, hintText: 'До'),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: context.tr('До'),
+            ),
           )
         : const SizedBox.shrink();
     final removeButton = IconButton(
       key: ValueKey('smart-rule-$index-remove'),
-      tooltip: 'Удалить правило',
+      tooltip: context.tr('Удалить правило'),
       onPressed: () => _removeRule(index),
       icon: const Icon(Icons.close_rounded, size: 18),
       constraints: const BoxConstraints.tightFor(width: 34, height: 34),
@@ -2476,7 +2509,7 @@ class _SmartRulesEditorState extends ConsumerState<_SmartRulesEditor> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Правила',
+                      context.tr('Правила'),
                       style: TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w800,
@@ -2485,7 +2518,7 @@ class _SmartRulesEditorState extends ConsumerState<_SmartRulesEditor> {
                     ),
                     const SizedBox(height: 1),
                     Text(
-                      'Треки подбираются автоматически по условиям',
+                      context.tr('Треки подбираются автоматически по условиям'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -2515,8 +2548,10 @@ class _SmartRulesEditorState extends ConsumerState<_SmartRulesEditor> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Старый формат (Wave): эти условия не переносятся в новый формат '
-                    'и будут потеряны при сохранении:',
+                    context.tr(
+                      'Старый формат (Wave): эти условия не переносятся в новый формат '
+                      'и будут потеряны при сохранении:',
+                    ),
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w600,
@@ -2528,7 +2563,7 @@ class _SmartRulesEditorState extends ConsumerState<_SmartRulesEditor> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 2),
                       child: Text(
-                        '• $note',
+                        '• ${context.tr(note)}',
                         style: TextStyle(
                           fontSize: 11.5,
                           color: scheme.onSurfaceVariant,
@@ -2546,7 +2581,7 @@ class _SmartRulesEditorState extends ConsumerState<_SmartRulesEditor> {
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(
-                'Совпадение',
+                context.tr('Совпадение'),
                 style: TextStyle(
                   fontSize: 11.5,
                   fontWeight: FontWeight.w600,
@@ -2556,7 +2591,7 @@ class _SmartRulesEditorState extends ConsumerState<_SmartRulesEditor> {
               ChoiceChip(
                 key: const ValueKey('smart-match-all'),
                 selected: _match == SmartMatch.all,
-                label: Text(SmartMatch.all.label),
+                label: Text(context.tr(SmartMatch.all.label)),
                 onSelected: (selected) {
                   if (selected) _setMatch(SmartMatch.all);
                 },
@@ -2564,7 +2599,7 @@ class _SmartRulesEditorState extends ConsumerState<_SmartRulesEditor> {
               ChoiceChip(
                 key: const ValueKey('smart-match-any'),
                 selected: _match == SmartMatch.any,
-                label: Text(SmartMatch.any.label),
+                label: Text(context.tr(SmartMatch.any.label)),
                 onSelected: (selected) {
                   if (selected) _setMatch(SmartMatch.any);
                 },
@@ -2576,7 +2611,9 @@ class _SmartRulesEditorState extends ConsumerState<_SmartRulesEditor> {
             Padding(
               padding: const EdgeInsets.symmetric(vertical: OmniSpace.xs),
               child: Text(
-                'Правил пока нет — добавьте условие, и плейлист наполнится автоматически.',
+                context.tr(
+                  'Правил пока нет — добавьте условие, и плейлист наполнится автоматически.',
+                ),
                 key: const ValueKey('smart-empty-hint'),
                 style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
               ),
@@ -2592,14 +2629,14 @@ class _SmartRulesEditorState extends ConsumerState<_SmartRulesEditor> {
                 style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
                 onPressed: _saving ? null : _addRule,
                 icon: const Icon(Icons.add_rounded, size: 18),
-                label: const Text('Добавить правило'),
+                label: Text(context.tr('Добавить правило')),
               ),
               FilledButton.icon(
                 key: const ValueKey('playlist-smart-save'),
                 style: FilledButton.styleFrom(shape: const StadiumBorder()),
                 onPressed: _saving ? null : _save,
                 icon: const Icon(Icons.save_rounded, size: 18),
-                label: const Text('Сохранить правила'),
+                label: Text(context.tr('Сохранить правила')),
               ),
             ],
           ),
@@ -2621,7 +2658,7 @@ class _SmartRulesEditorState extends ConsumerState<_SmartRulesEditor> {
                     Padding(
                       padding: const EdgeInsets.only(bottom: 2),
                       child: Text(
-                        '• $error',
+                        '• ${context.tr(error)}',
                         style: TextStyle(fontSize: 11.5, color: scheme.error),
                       ),
                     ),
@@ -2641,8 +2678,10 @@ class _SmartRulesEditorState extends ConsumerState<_SmartRulesEditor> {
               Expanded(
                 child: Text(
                   _loading
-                      ? 'Подбор треков…'
-                      : 'Подходит треков: ${_preview.length}',
+                      ? context.tr('Подбор треков…')
+                      : context.trArgs('Подходит треков: {0}', [
+                          _preview.length,
+                        ]),
                   key: const ValueKey('smart-preview-count'),
                   style: TextStyle(
                     fontSize: 12,
@@ -2674,7 +2713,7 @@ class _SmartRulesEditorState extends ConsumerState<_SmartRulesEditor> {
                   ),
                 if (_preview.length > 6)
                   Text(
-                    '… и ещё ${_preview.length - 6}',
+                    context.trArgs('… и ещё {0}', [_preview.length - 6]),
                     style: TextStyle(
                       fontSize: 11,
                       color: scheme.onSurfaceVariant,

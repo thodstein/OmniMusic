@@ -54,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -1944,37 +1945,51 @@ internal fun LibraryTab(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 } else {
+                    val canvasEnabled = NativeFeatureSettings.spotifyCanvasEnabled(context)
+                    val spotifyTrackId = sourceHintsFromBundle(item.mediaMetadata.extras)["spotify"]
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    item.mediaMetadata.title?.toString() ?: item.mediaId,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    item.mediaMetadata.artist
-                                        ?.toString()
-                                        .orEmpty()
-                                        .ifBlank { "—" },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            if (canvasEnabled && !spotifyTrackId.isNullOrBlank()) {
+                                SpotifyCanvasBackdrop(
+                                    core = core,
+                                    spotifyTrackId = spotifyTrackId,
+                                    modifier =
+                                        Modifier
+                                            .fillMaxWidth()
+                                            .height(160.dp),
                                 )
                             }
-                            OutlinedButton(
-                                onClick = {
-                                    playlistDialogTrack = LibraryStore.mediaItemToTrackRecord(item)
-                                },
-                            ) { Text("Добавить в плейлист") }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        item.mediaMetadata.title?.toString() ?: item.mediaId,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Text(
+                                        item.mediaMetadata.artist
+                                            ?.toString()
+                                            .orEmpty()
+                                            .ifBlank { "—" },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        playlistDialogTrack = LibraryStore.mediaItemToTrackRecord(item)
+                                    },
+                                ) { Text("Добавить в плейлист") }
+                            }
                         }
                     }
                 }
@@ -3167,7 +3182,7 @@ private fun QrPreview(matrix: QrMatrixData) {
 }
 
 @Composable
-private fun ScreenErrorText(text: String) {
+internal fun ScreenErrorText(text: String) {
     Text(
         text = text,
         color = MaterialTheme.colorScheme.error,
@@ -3844,6 +3859,7 @@ internal fun SourcesSettingsSection(
     var status by remember { mutableStateOf(SourcesStatus()) }
     var busy by remember { mutableStateOf(false) }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var webLoginTarget by remember { mutableStateOf<WebLoginTarget?>(null) }
 
     var deezerArl by remember { mutableStateOf("") }
     var qobuzEmail by rememberSaveable { mutableStateOf("") }
@@ -3971,6 +3987,7 @@ internal fun SourcesSettingsSection(
                             onSuccess = { raw ->
                                 SecureSecretStore.remove(context, SourceSecrets.DEEZER_ARL)
                                 deezerArl = ""
+                                clearWebLoginCookies()
                                 status = parseStatus(raw)
                                 onMessage("Deezer: выход выполнен")
                             },
@@ -3983,6 +4000,11 @@ internal fun SourcesSettingsSection(
             ) { Text("Выйти") }
         }
         Text(deezerStatusLabel(status), style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(
+            onClick = { webLoginTarget = WebLoginTarget.DEEZER },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(stringResource(R.string.web_login_open_deezer)) }
 
         // Qobuz
         Text("Qobuz (lossless)", style = MaterialTheme.typography.titleSmall)
@@ -4084,6 +4106,7 @@ internal fun SourcesSettingsSection(
                             qobuzEmail = ""
                             qobuzPassword = ""
                             qobuzToken = ""
+                            clearWebLoginCookies()
                             status = parseStatus(raw)
                             onMessage("Qobuz: выход выполнен")
                         },
@@ -4095,6 +4118,11 @@ internal fun SourcesSettingsSection(
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Выйти") }
         Text(qobuzStatusLabel(status), style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(
+            onClick = { webLoginTarget = WebLoginTarget.QOBUZ },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text(stringResource(R.string.web_login_open_qobuz)) }
 
         // Monochrome
         Text("Monochrome (FLAC стример + relay-серверы)", style = MaterialTheme.typography.titleSmall)
@@ -4199,5 +4227,20 @@ internal fun SourcesSettingsSection(
             modifier = Modifier.fillMaxWidth(),
         ) { Text("Обновить статус") }
         errorText?.let { ScreenErrorText(it) }
+    }
+
+    webLoginTarget?.let { target ->
+        WebLoginDialog(
+            target = target,
+            core = core,
+            onClose = {
+                webLoginTarget = null
+                scope.launch {
+                    refreshStatus()
+                    retryStoredDeezer(force = false)
+                }
+            },
+            onMessage = { message -> onMessage(message) },
+        )
     }
 }

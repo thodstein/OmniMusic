@@ -7,9 +7,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/database/app_database_repo.dart';
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../src/rust/api.dart' as rust;
 import '../player/player_controller.dart';
+import 'service_import_controller.dart';
 import 'tools_controller.dart';
 
 const double _maxContentWidth = 1100;
@@ -76,6 +78,8 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
   final _tagCover = TextEditingController();
   final _similarArtist = TextEditingController();
   final _similarTitle = TextEditingController();
+  final _serviceLink = TextEditingController();
+  final _youtubeRssInput = TextEditingController();
   String? _exportPlaylistId;
 
   @override
@@ -105,6 +109,8 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
     _tagCover.dispose();
     _similarArtist.dispose();
     _similarTitle.dispose();
+    _serviceLink.dispose();
+    _youtubeRssInput.dispose();
     super.dispose();
   }
 
@@ -112,6 +118,8 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
   Widget build(BuildContext context) {
     final state = ref.watch(toolsControllerProvider);
     final controller = ref.read(toolsControllerProvider.notifier);
+    final importState = ref.watch(serviceImportControllerProvider);
+    final importController = ref.read(serviceImportControllerProvider.notifier);
     final player = ref.watch(playerControllerProvider);
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -161,22 +169,26 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                   children: [
                     _PageHero(
                       icon: Icons.auto_awesome_rounded,
-                      title: 'Тексты, аккорды и импорт',
-                      subtitle: 'Тексты песен, аккорды, импорт плейлистов, главы, теги и QR',
+                      title: context.tr('Тексты, аккорды и импорт'),
+                      subtitle: context.tr(
+                        'Тексты песен, аккорды, импорт плейлистов, главы, теги и QR',
+                      ),
                       chips: [
                         _HeroStatChip(
                           icon: Icons.queue_music_rounded,
-                          label: 'Плейлистов: ${state.playlists.length}',
+                          label: context.trArgs('Плейлистов: {0}', [
+                            state.playlists.length,
+                          ]),
                         ),
                         if (player.current != null)
-                          const _HeroStatChip(
+                          _HeroStatChip(
                             icon: Icons.music_note_rounded,
-                            label: 'Трек выбран',
+                            label: context.tr('Трек выбран'),
                           ),
                         if (state.busy)
-                          const _HeroStatChip(
+                          _HeroStatChip(
                             icon: Icons.hourglass_top_rounded,
-                            label: 'Выполняется…',
+                            label: context.tr('Выполняется…'),
                           ),
                       ],
                     ),
@@ -203,15 +215,21 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                           _QuickNavCard(
                             key: const ValueKey('tools-open-podcasts'),
                             icon: Icons.podcasts_rounded,
-                            title: 'Подкасты и аудиокниги',
-                            subtitle: 'iTunes Search, RSS/Atom-ленты и воспроизведение эпизодов',
+                            title: context.tr('Подкасты и аудиокниги'),
+                            subtitle: context.tr(
+                              'iTunes Search, RSS/Atom-ленты и воспроизведение эпизодов',
+                            ),
                             onTap: () => context.push('/podcasts'),
                           ),
                           _QuickNavCard(
                             key: const ValueKey('tools-open-playlists'),
                             icon: Icons.queue_music_rounded,
-                            title: 'Плейлисты: порядок, очередь, экспорт',
-                            subtitle: 'Создание, reorder/удаление треков, избранное и радио в M3U',
+                            title: context.tr(
+                              'Плейлисты: порядок, очередь, экспорт',
+                            ),
+                            subtitle: context.tr(
+                              'Создание, reorder/удаление треков, избранное и радио в M3U',
+                            ),
                             onTap: () => context.push('/playlists'),
                           ),
                         ];
@@ -238,8 +256,10 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                     const SizedBox(height: OmniSpace.lg),
                     _GlassCard(
                       icon: Icons.favorite_rounded,
-                      title: 'Last.fm: похожие треки и «Люблю»',
-                      subtitle: 'Использует сохранённые API key/secret из настроек; похожие треки можно сразу играть.',
+                      title: context.tr('Last.fm: похожие треки и «Люблю»'),
+                      subtitle: context.tr(
+                        'Использует сохранённые API key/secret из настроек; похожие треки можно сразу играть.',
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -251,7 +271,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                 controller: _similarArtist,
                                 decoration: _fieldDecoration(
                                   context,
-                                  label: 'Исполнитель',
+                                  label: context.tr('Исполнитель'),
                                 ),
                               ),
                               TextField(
@@ -259,7 +279,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                 controller: _similarTitle,
                                 decoration: _fieldDecoration(
                                   context,
-                                  label: 'Трек',
+                                  label: context.tr('Трек'),
                                 ),
                               ),
                             ],
@@ -278,7 +298,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                         _similarTitle.text,
                                       ),
                                 icon: Icons.auto_awesome_rounded,
-                                label: 'Похожие треки',
+                                label: context.tr('Похожие треки'),
                               ),
                               _GhostButton(
                                 key: const ValueKey('tools-love-track'),
@@ -287,7 +307,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                   _similarTitle.text,
                                 ),
                                 icon: Icons.favorite_border_rounded,
-                                label: 'Люблю (Last.fm)',
+                                label: context.tr('Люблю (Last.fm)'),
                               ),
                             ],
                           ),
@@ -314,10 +334,13 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                     const SizedBox(height: OmniSpace.lg),
                     _GlassCard(
                       icon: Icons.file_download_outlined,
-                      title: 'Экспорт плейлистов (M3U8 / JSON / CSV)',
-                      subtitle:
-                          'Сохраняет плейлист в <хранилище>/exports и показывает содержимое; '
-                          'потоковые URL не записываются, файл пригоден для обратного импорта.',
+                      title: context.tr(
+                        'Экспорт плейлистов (M3U8 / JSON / CSV)',
+                      ),
+                      subtitle: context.tr(
+                        'Сохраняет плейлист в <хранилище>/exports и показывает содержимое; '
+                        'потоковые URL не записываются, файл пригоден для обратного импорта.',
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -358,7 +381,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                         )
                                         ? _exportPlaylistId
                                         : null,
-                                    hint: const Text('Выберите плейлист'),
+                                    hint: Text(context.tr('Выберите плейлист')),
                                     items: [
                                       for (final DbPlaylist playlist
                                           in state.playlists)
@@ -379,7 +402,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                               const SizedBox(width: OmniSpace.xs),
                               IconButton(
                                 key: const ValueKey('tools-export-refresh'),
-                                tooltip: 'Обновить список',
+                                tooltip: context.tr('Обновить список'),
                                 onPressed: () => ref
                                     .read(toolsControllerProvider.notifier)
                                     .loadPlaylists(),
@@ -451,8 +474,10 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                     const SizedBox(height: OmniSpace.lg),
                     _GlassCard(
                       icon: Icons.lyrics_rounded,
-                      title: 'Текст песни (LRCLIB → NetEase → YTM)',
-                      subtitle: 'Синхронный и обычный текст с кэшем в SQLite и переводом.',
+                      title: context.tr('Текст песни (LRCLIB → NetEase → YTM)'),
+                      subtitle: context.tr(
+                        'Синхронный и обычный текст с кэшем в SQLite и переводом.',
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -463,8 +488,8 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                 controller: _lyricsQuery,
                                 decoration: _fieldDecoration(
                                   context,
-                                  hint: 'Поиск трека для текста',
-                                  label: 'Поиск трека для текста',
+                                  hint: context.tr('Поиск трека для текста'),
+                                  label: context.tr('Поиск трека для текста'),
                                   prefixIcon: const Icon(
                                     Icons.search_rounded,
                                     size: 20,
@@ -478,7 +503,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                 onPressed: () =>
                                     controller.searchLyrics(_lyricsQuery.text),
                                 icon: Icons.search_rounded,
-                                label: 'Найти',
+                                label: context.tr('Найти'),
                               );
                               if (constraints.maxWidth < 480) {
                                 return Column(
@@ -532,7 +557,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                 controller: _lyricsArtist,
                                 decoration: _fieldDecoration(
                                   context,
-                                  label: 'Исполнитель',
+                                  label: context.tr('Исполнитель'),
                                 ),
                               ),
                               TextField(
@@ -540,7 +565,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                 controller: _lyricsTitle,
                                 decoration: _fieldDecoration(
                                   context,
-                                  label: 'Название трека',
+                                  label: context.tr('Название трека'),
                                 ),
                               ),
                               TextField(
@@ -548,7 +573,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                 controller: _translate,
                                 decoration: _fieldDecoration(
                                   context,
-                                  label: 'Перевод (en)',
+                                  label: context.tr('Перевод (en)'),
                                 ),
                               ),
                             ],
@@ -590,7 +615,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                         );
                                       },
                                 icon: Icons.lyrics_rounded,
-                                label: 'Загрузить текст',
+                                label: context.tr('Загрузить текст'),
                               ),
                               _GhostButton(
                                 key: const ValueKey('tools-lyrics-current'),
@@ -604,7 +629,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                             : _translate.text.trim(),
                                       ),
                                 icon: Icons.music_note_rounded,
-                                label: 'Для текущего трека',
+                                label: context.tr('Для текущего трека'),
                               ),
                             ],
                           ),
@@ -616,9 +641,17 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    'Провайдер: ${state.lyricsBundle!.lyrics!.provider}'
-                                    '${state.lyricsBundle!.lyrics!.language == null ? '' : ' · ${state.lyricsBundle!.lyrics!.language}'}'
-                                    ' · попыток: ${state.lyricsBundle!.attempts.length}',
+                                    context.trArgs(
+                                      'Провайдер: {0}{1} · попыток: {2}',
+                                      [
+                                        state.lyricsBundle!.lyrics!.provider,
+                                        state.lyricsBundle!.lyrics!.language ==
+                                                null
+                                            ? ''
+                                            : ' · ${state.lyricsBundle!.lyrics!.language}',
+                                        state.lyricsBundle!.attempts.length,
+                                      ],
+                                    ),
                                     style: TextStyle(
                                       fontSize: 11.5,
                                       fontWeight: FontWeight.w600,
@@ -654,7 +687,9 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    'Перевод (${state.lyricsBundle!.translation!.provider})',
+                                    context.trArgs('Перевод ({0})', [
+                                      state.lyricsBundle!.translation!.provider,
+                                    ]),
                                     style: const TextStyle(
                                       fontWeight: FontWeight.w700,
                                       fontSize: 12.5,
@@ -700,7 +735,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                             decoration: _fieldDecoration(
                               context,
                               label: 'LRC',
-                              hint: '[00:12.50] Текст строки LRC',
+                              hint: context.tr('[00:12.50] Текст строки LRC'),
                             ),
                           ),
                           const SizedBox(height: OmniSpace.md),
@@ -711,7 +746,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                               onPressed: () =>
                                   controller.parseLrc(_lrcInput.text),
                               icon: Icons.subtitles_rounded,
-                              label: 'Разобрать LRC',
+                              label: context.tr('Разобрать LRC'),
                             ),
                           ),
                           if (state.lyricsText.isNotEmpty) ...[
@@ -736,8 +771,10 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                     const SizedBox(height: OmniSpace.lg),
                     _GlassCard(
                       icon: Icons.piano_rounded,
-                      title: 'Аккорды (AmDm + транспонирование)',
-                      subtitle: 'Поиск аккордов и сдвиг тональности на полтона',
+                      title: context.tr('Аккорды (AmDm + транспонирование)'),
+                      subtitle: context.tr(
+                        'Поиск аккордов и сдвиг тональности на полтона',
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -748,8 +785,8 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                 controller: _chordsQuery,
                                 decoration: _fieldDecoration(
                                   context,
-                                  hint: 'Исполнитель — название',
-                                  label: 'Исполнитель — название',
+                                  hint: context.tr('Исполнитель — название'),
+                                  label: context.tr('Исполнитель — название'),
                                 ),
                               );
                               final button = _PrimaryButton(
@@ -760,7 +797,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                         _chordsQuery.text,
                                       ),
                                 icon: Icons.search_rounded,
-                                label: 'Найти',
+                                label: context.tr('Найти'),
                               );
                               if (constraints.maxWidth < 480) {
                                 return Column(
@@ -844,8 +881,8 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                             maxLines: 3,
                             decoration: _fieldDecoration(
                               context,
-                              label: 'Аккорды и текст',
-                              hint: 'Am F C G\nТекст песни',
+                              label: context.tr('Аккорды и текст'),
+                              hint: context.tr('Am F C G\nТекст песни'),
                             ),
                           ),
                           const SizedBox(height: OmniSpace.md),
@@ -856,7 +893,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                               onPressed: () =>
                                   controller.parseChords(_chordsInput.text),
                               icon: Icons.piano_rounded,
-                              label: 'Разобрать аккорды',
+                              label: context.tr('Разобрать аккорды'),
                             ),
                           ),
                         ],
@@ -865,8 +902,10 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                     const SizedBox(height: OmniSpace.lg),
                     _GlassCard(
                       icon: Icons.playlist_add_rounded,
-                      title: 'Импорт плейлистов и deep links',
-                      subtitle: 'Текст, CSV, M3U, JSON, YouTube/Deezer/Spotify/Apple/SoundCloud/Bandcamp/Яндекс.Музыка ссылки. Секреты не нужны.',
+                      title: context.tr('Импорт плейлистов и deep links'),
+                      subtitle: context.tr(
+                        'Текст, CSV, M3U, JSON, YouTube/Deezer/Spotify/Apple/SoundCloud/Bandcamp/Яндекс.Музыка ссылки. Секреты не нужны.',
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -876,7 +915,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                             maxLines: 4,
                             decoration: _fieldDecoration(
                               context,
-                              label: 'Список треков или ссылка',
+                              label: context.tr('Список треков или ссылка'),
                               hint: 'Artist - Title\nhttps://music.yandex.ru/album/...',
                             ),
                           ),
@@ -890,7 +929,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                 onPressed: () =>
                                     controller.parseImport(_importInput.text),
                                 icon: Icons.rule_rounded,
-                                label: 'Разобрать',
+                                label: context.tr('Разобрать'),
                               ),
                               _PrimaryButton(
                                 key: const ValueKey('tools-import-match'),
@@ -899,7 +938,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                     ? null
                                     : () => controller.matchImport(),
                                 icon: Icons.link_rounded,
-                                label: 'Сопоставить',
+                                label: context.tr('Сопоставить'),
                               ),
                             ],
                           ),
@@ -908,8 +947,16 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                             _InsetPanel(
                               icon: Icons.info_outline_rounded,
                               child: Text(
-                                'Источник: ${state.importParsed!.source} · записей: ${state.importParsed!.entries.length}'
-                                '${state.importParsed!.playlistName == null ? '' : ' · ${state.importParsed!.playlistName}'}',
+                                context.trArgs(
+                                  'Источник: {0} · записей: {1}{2}',
+                                  [
+                                    state.importParsed!.source,
+                                    state.importParsed!.entries.length,
+                                    state.importParsed!.playlistName == null
+                                        ? ''
+                                        : ' · ${state.importParsed!.playlistName}',
+                                  ],
+                                ),
                                 style: const TextStyle(fontSize: 12),
                               ),
                             ),
@@ -917,7 +964,10 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                           if (state.importReport != null) ...[
                             const SizedBox(height: OmniSpace.md),
                             Text(
-                              'Сопоставлено: ${state.importReport!.matched} / ${state.importReport!.total}',
+                              context.trArgs('Сопоставлено: {0} / {1}', [
+                                state.importReport!.matched,
+                                state.importReport!.total,
+                              ]),
                               style: TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w700,
@@ -932,7 +982,9 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                 title:
                                     '${item.entry.artist} — ${item.entry.title}',
                                 subtitle: item.matched == null
-                                    ? 'Не найден (score ${item.score})'
+                                    ? context.trArgs('Не найден (score {0})', [
+                                        item.score,
+                                      ])
                                     : '${item.matched!.title} · ${item.matched!.artists.join(', ')} (score ${item.score})',
                                 trailingIcon: item.matched == null
                                     ? Icons.search_off_rounded
@@ -967,7 +1019,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                         _deepLinkInput.text,
                                       ),
                                 icon: Icons.open_in_new_rounded,
-                                label: 'Открыть',
+                                label: context.tr('Открыть'),
                               );
                               if (constraints.maxWidth < 480) {
                                 return Column(
@@ -997,9 +1049,375 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                     ),
                     const SizedBox(height: OmniSpace.lg),
                     _GlassCard(
+                      icon: Icons.cloud_download_rounded,
+                      title: context.tr(
+                        'Импорт плейлиста из Spotify / Apple Music / Deezer / Tidal / Amazon Music',
+                      ),
+                      subtitle: context.tr(
+                        'Вставьте публичную ссылку — сервис определится сразу. Треки сохраняются в локальный плейлист без дублей.',
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          LayoutBuilder(
+                            builder: (context, constraints) {
+                              final field = TextField(
+                                key: const ValueKey('tools-service-link-field'),
+                                controller: _serviceLink,
+                                decoration: _fieldDecoration(
+                                  context,
+                                  label: context.tr(
+                                    'Ссылка на плейлист или трек',
+                                  ),
+                                  hint: 'https://open.spotify.com/playlist/…',
+                                ),
+                                onChanged: importController.detectServiceLink,
+                                onSubmitted: (_) {
+                                  if (!importState.importing) {
+                                    importController.importService(
+                                      _serviceLink.text,
+                                    );
+                                  }
+                                },
+                              );
+                              final button = _PrimaryButton(
+                                key: const ValueKey('tools-service-import'),
+                                onPressed: importState.importing
+                                    ? null
+                                    : () => importController.importService(
+                                        _serviceLink.text,
+                                      ),
+                                icon: importState.importing
+                                    ? Icons.hourglass_top_rounded
+                                    : Icons.library_music_outlined,
+                                label: importState.importing
+                                    ? context.tr('Импорт…')
+                                    : context.tr('Импортировать'),
+                              );
+                              if (constraints.maxWidth < 480) {
+                                return Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    field,
+                                    const SizedBox(height: OmniSpace.sm),
+                                    Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: button,
+                                    ),
+                                  ],
+                                );
+                              }
+                              return Row(
+                                children: [
+                                  Expanded(child: field),
+                                  const SizedBox(width: OmniSpace.sm),
+                                  button,
+                                ],
+                              );
+                            },
+                          ),
+                          if (importState.detectedLink != null) ...[
+                            const SizedBox(height: OmniSpace.sm),
+                            Container(
+                              key: const ValueKey('tools-service-detected'),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: scheme.primary.withValues(alpha: 0.12),
+                                borderRadius: BorderRadius.circular(
+                                  OmniRadii.md,
+                                ),
+                                border: Border.all(
+                                  color: scheme.primary.withValues(alpha: 0.3),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    Icons.check_circle_outline_rounded,
+                                    size: 16,
+                                    color: scheme.primary,
+                                  ),
+                                  const SizedBox(width: OmniSpace.sm),
+                                  Expanded(
+                                    child: Text(
+                                      context.trArgs('Определён сервис: {0}', [
+                                        localizedServiceSummary(
+                                          context,
+                                          importState.detectedLink!,
+                                        ),
+                                      ]),
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: foreground,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                          if (importState.detectHint != null) ...[
+                            const SizedBox(height: OmniSpace.sm),
+                            Text(
+                              context.tr(importState.detectHint!),
+                              key: const ValueKey('tools-service-hint'),
+                              style: TextStyle(
+                                fontSize: 12,
+                                height: 1.35,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                          if (importState.importing) ...[
+                            const SizedBox(height: OmniSpace.sm),
+                            const LinearProgressIndicator(
+                              key: ValueKey('tools-service-progress'),
+                              minHeight: 3,
+                            ),
+                          ],
+                          if (importState.importError != null) ...[
+                            const SizedBox(height: OmniSpace.md),
+                            _Banner(
+                              text: importState.importError!,
+                              color: scheme.error,
+                              icon: Icons.error_outline_rounded,
+                            ),
+                          ],
+                          if (importState.importInfo != null) ...[
+                            const SizedBox(height: OmniSpace.md),
+                            _Banner(
+                              text: importState.importInfo!,
+                              color: scheme.primary,
+                              icon: Icons.check_circle_outline_rounded,
+                            ),
+                          ],
+                          if (importState.importResult != null) ...[
+                            const SizedBox(height: OmniSpace.md),
+                            _InsetPanel(
+                              icon: Icons.queue_music_rounded,
+                              child: Text(
+                                context.trArgs('{0} · {1} · треков: {2}{3}{4}', [
+                                  serviceImportLabel(
+                                    importState.importResult!.service,
+                                  ),
+                                  context.tr(
+                                    serviceKindLabel(
+                                      importState.importResult!.kind,
+                                    ),
+                                  ),
+                                  importState.importResult!.tracks.length,
+                                  importState.importResult!.name.trim().isEmpty
+                                      ? ''
+                                      : ' · ${importState.importResult!.name.trim()}',
+                                  (importState.importResult!.owner
+                                              ?.trim()
+                                              .isNotEmpty ??
+                                          false)
+                                      ? ' · ${importState.importResult!.owner!.trim()}'
+                                      : '',
+                                ]),
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: OmniSpace.lg),
+                    _GlassCard(
+                      icon: Icons.rss_feed_rounded,
+                      title: context.tr('RSS YouTube-канала (последние видео)'),
+                      subtitle: context.tr(
+                        'Формат: @handle, youtube.com/@handle, youtube.com/channel/UC… или UC… — публичная лента без входа.',
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          LayoutBuilder(
+                            builder: (context, constraints) {
+                              final field = TextField(
+                                key: const ValueKey('tools-youtube-rss-field'),
+                                controller: _youtubeRssInput,
+                                decoration: _fieldDecoration(
+                                  context,
+                                  label: context.tr('Канал YouTube'),
+                                  hint: context.tr(
+                                    'Введите @handle или ссылку на канал',
+                                  ),
+                                ),
+                                onSubmitted: (_) {
+                                  if (!importState.rssLoading) {
+                                    importController.fetchYoutubeRss(
+                                      _youtubeRssInput.text,
+                                    );
+                                  }
+                                },
+                              );
+                              final button = _PrimaryButton(
+                                key: const ValueKey('tools-youtube-rss-load'),
+                                onPressed: importState.rssLoading
+                                    ? null
+                                    : () => importController.fetchYoutubeRss(
+                                        _youtubeRssInput.text,
+                                      ),
+                                icon: importState.rssLoading
+                                    ? Icons.hourglass_top_rounded
+                                    : Icons.rss_feed_rounded,
+                                label: importState.rssLoading
+                                    ? context.tr('Загрузка…')
+                                    : context.tr('Загрузить'),
+                              );
+                              if (constraints.maxWidth < 480) {
+                                return Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    field,
+                                    const SizedBox(height: OmniSpace.sm),
+                                    Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: button,
+                                    ),
+                                  ],
+                                );
+                              }
+                              return Row(
+                                children: [
+                                  Expanded(child: field),
+                                  const SizedBox(width: OmniSpace.sm),
+                                  button,
+                                ],
+                              );
+                            },
+                          ),
+                          if (importState.rssLoading) ...[
+                            const SizedBox(height: OmniSpace.sm),
+                            const LinearProgressIndicator(
+                              key: ValueKey('tools-youtube-rss-loading'),
+                              minHeight: 3,
+                            ),
+                          ],
+                          if (importState.rssError != null) ...[
+                            const SizedBox(height: OmniSpace.md),
+                            _Banner(
+                              text: importState.rssError!,
+                              color: scheme.error,
+                              icon: Icons.error_outline_rounded,
+                            ),
+                          ],
+                          if (importState.rssInfo != null) ...[
+                            const SizedBox(height: OmniSpace.md),
+                            _Banner(
+                              text: importState.rssInfo!,
+                              color: scheme.primary,
+                              icon: Icons.check_circle_outline_rounded,
+                            ),
+                          ],
+                          if (importState.rssSaving) ...[
+                            const SizedBox(height: OmniSpace.sm),
+                            const LinearProgressIndicator(
+                              key: ValueKey('tools-youtube-rss-saving'),
+                              minHeight: 3,
+                            ),
+                          ],
+                          if (importState.rssTracks.isNotEmpty) ...[
+                            const SizedBox(height: OmniSpace.md),
+                            Wrap(
+                              spacing: OmniSpace.sm,
+                              runSpacing: OmniSpace.sm,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  context.trArgs('Видео: {0}{1}', [
+                                    importState.rssTracks.length,
+                                    importState.rssChannelName == null
+                                        ? ''
+                                        : ' · ${importState.rssChannelName}',
+                                  ]),
+                                  style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: foreground,
+                                  ),
+                                ),
+                                _GhostButton(
+                                  key: const ValueKey('tools-youtube-rss-save'),
+                                  onPressed: importState.rssSaving
+                                      ? null
+                                      : () => importController
+                                            .saveYoutubeRssPlaylist(),
+                                  icon: Icons.playlist_add_check_rounded,
+                                  label: importState.rssSaving
+                                      ? context.tr('Сохранение…')
+                                      : context.tr('Сохранить как плейлист'),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: OmniSpace.sm),
+                            for (
+                              var i = 0;
+                              i < importState.rssTracks.length;
+                              i++
+                            )
+                              _RssVideoRow(
+                                key: ValueKey('tools-youtube-rss-item-$i'),
+                                title: importState.rssTracks[i].title,
+                                subtitle:
+                                    importState.rssTracks[i].artists.isEmpty
+                                    ? 'YouTube'
+                                    : importState.rssTracks[i].artists.join(
+                                        ', ',
+                                      ),
+                                playKey: ValueKey('tools-youtube-rss-play-$i'),
+                                queueKey: ValueKey(
+                                  'tools-youtube-rss-queue-$i',
+                                ),
+                                onPlay: () => ref
+                                    .read(playerControllerProvider.notifier)
+                                    .playItem(
+                                      PlayerQueueItem.fromCatalogTrack(
+                                        importState.rssTracks[i],
+                                        context: 'youtube_rss',
+                                      ),
+                                    ),
+                                onQueue: () => ref
+                                    .read(playerControllerProvider.notifier)
+                                    .addToQueue(
+                                      PlayerQueueItem.fromCatalogTrack(
+                                        importState.rssTracks[i],
+                                        context: 'youtube_rss',
+                                      ),
+                                    ),
+                              ),
+                          ] else if (importState.rssFetched &&
+                              !importState.rssLoading) ...[
+                            const SizedBox(height: OmniSpace.md),
+                            _InsetPanel(
+                              icon: Icons.video_library_outlined,
+                              child: Text(
+                                context.tr(
+                                  'Видео не найдены. Проверьте @handle, ссылку на канал или UC-ID.',
+                                ),
+                                key: const ValueKey('tools-youtube-rss-empty'),
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: OmniSpace.lg),
+                    _GlassCard(
                       icon: Icons.format_list_numbered_rounded,
-                      title: 'Главы трека (track_chapters)',
-                      subtitle: 'Строки вида «00:00 Intro» / «1:02:15 Solo» сохраняются для текущего трека и используются для навигации.',
+                      title: context.tr('Главы трека (track_chapters)'),
+                      subtitle: context.tr(
+                        'Строки вида «00:00 Intro» / «1:02:15 Solo» сохраняются для текущего трека и используются для навигации.',
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -1009,7 +1427,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                             maxLines: 4,
                             decoration: _fieldDecoration(
                               context,
-                              label: 'Главы',
+                              label: context.tr('Главы'),
                               hint: '00:00 Intro\n03:20 Verse\n04:45 Chorus',
                             ),
                           ),
@@ -1029,7 +1447,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                   );
                                 },
                                 icon: Icons.save_rounded,
-                                label: 'Сохранить главы',
+                                label: context.tr('Сохранить главы'),
                               ),
                               _GhostButton(
                                 key: const ValueKey('tools-chapters-load'),
@@ -1039,7 +1457,9 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                   controller.loadChapters(track.id);
                                 },
                                 icon: Icons.download_rounded,
-                                label: 'Загрузить (${state.chapters.length})',
+                                label: context.trArgs('Загрузить ({0})', [
+                                  state.chapters.length,
+                                ]),
                               ),
                             ],
                           ),
@@ -1092,8 +1512,10 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                     const SizedBox(height: OmniSpace.lg),
                     _GlassCard(
                       icon: Icons.edit_note_rounded,
-                      title: 'Редактор тегов и обложек (lofty)',
-                      subtitle: 'Чтение и запись тегов/обложки существующего файла на месте. Cover — JPEG/PNG.',
+                      title: context.tr('Редактор тегов и обложек (lofty)'),
+                      subtitle: context.tr(
+                        'Чтение и запись тегов/обложки существующего файла на месте. Cover — JPEG/PNG.',
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -1104,7 +1526,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                 controller: _tagPath,
                                 decoration: _fieldDecoration(
                                   context,
-                                  label: 'Путь к аудиофайлу',
+                                  label: context.tr('Путь к аудиофайлу'),
                                 ),
                               );
                               final pick = _GhostButton(
@@ -1117,7 +1539,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                   if (path != null) _tagPath.text = path;
                                 },
                                 icon: Icons.folder_open_rounded,
-                                label: 'Выбрать',
+                                label: context.tr('Выбрать'),
                               );
                               if (constraints.maxWidth < 480) {
                                 return Column(
@@ -1167,7 +1589,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                             snap['album']?.toString() ?? '';
                                       },
                                 icon: Icons.document_scanner_rounded,
-                                label: 'Прочитать теги',
+                                label: context.tr('Прочитать теги'),
                               ),
                             ],
                           ),
@@ -1180,7 +1602,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                 controller: _tagTitle,
                                 decoration: _fieldDecoration(
                                   context,
-                                  label: 'Название',
+                                  label: context.tr('Название'),
                                 ),
                               ),
                               TextField(
@@ -1188,7 +1610,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                 controller: _tagArtist,
                                 decoration: _fieldDecoration(
                                   context,
-                                  label: 'Исполнитель',
+                                  label: context.tr('Исполнитель'),
                                 ),
                               ),
                               TextField(
@@ -1196,7 +1618,7 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                 controller: _tagAlbum,
                                 decoration: _fieldDecoration(
                                   context,
-                                  label: 'Альбом',
+                                  label: context.tr('Альбом'),
                                 ),
                               ),
                               TextField(
@@ -1204,7 +1626,9 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                 controller: _tagCover,
                                 decoration: _fieldDecoration(
                                   context,
-                                  label: 'Путь к обложке (JPEG/PNG)',
+                                  label: context.tr(
+                                    'Путь к обложке (JPEG/PNG)',
+                                  ),
                                 ),
                               ),
                             ],
@@ -1255,19 +1679,19 @@ class _ToolsPageState extends ConsumerState<ToolsPage> {
                                         );
                                       },
                                 icon: Icons.save_rounded,
-                                label: 'Записать теги',
+                                label: context.tr('Записать теги'),
                               ),
                               _GhostButton(
                                 key: const ValueKey('tools-open-qr'),
                                 onPressed: () => context.push('/qr'),
                                 icon: Icons.qr_code_2_rounded,
-                                label: 'QR-перенос',
+                                label: context.tr('QR-перенос'),
                               ),
                               _GhostButton(
                                 key: const ValueKey('tools-open-clips'),
                                 onPressed: () => context.push('/clips'),
                                 icon: Icons.movie_rounded,
-                                label: 'Клипы и PiP',
+                                label: context.tr('Клипы и PiP'),
                               ),
                             ],
                           ),
@@ -1464,6 +1888,125 @@ class _ResultRow extends StatelessWidget {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _RssVideoRow extends StatelessWidget {
+  const _RssVideoRow({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.playKey,
+    required this.queueKey,
+    required this.onPlay,
+    required this.onQueue,
+  });
+
+  final String title;
+  final String subtitle;
+  final Key playKey;
+  final Key queueKey;
+  final VoidCallback onPlay;
+  final VoidCallback onQueue;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      margin: const EdgeInsets.only(bottom: OmniSpace.sm),
+      padding: const EdgeInsets.all(OmniSpace.md),
+      decoration: BoxDecoration(
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.04)
+            : scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(OmniRadii.md),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.06)
+              : Colors.black.withValues(alpha: 0.05),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            title,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: isDark ? Colors.white : scheme.onSurface,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            subtitle,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
+          ),
+          const SizedBox(height: OmniSpace.sm),
+          Wrap(
+            spacing: OmniSpace.sm,
+            runSpacing: OmniSpace.xs,
+            children: [
+              _MiniActionButton(
+                key: playKey,
+                label: context.tr('Играть'),
+                icon: Icons.play_arrow_rounded,
+                onPressed: onPlay,
+              ),
+              _MiniActionButton(
+                key: queueKey,
+                label: context.tr('В очередь'),
+                icon: Icons.queue_music_rounded,
+                onPressed: onQueue,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MiniActionButton extends StatelessWidget {
+  const _MiniActionButton({
+    super.key,
+    required this.label,
+    required this.icon,
+    required this.onPressed,
+  });
+
+  final String label;
+  final IconData icon;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final foreground = isDark ? Colors.white : scheme.onSurface;
+    return OutlinedButton.icon(
+      onPressed: onPressed,
+      icon: Icon(icon, size: 16),
+      label: Text(label),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: foreground,
+        disabledForegroundColor: foreground.withValues(alpha: 0.38),
+        backgroundColor: isDark
+            ? Colors.white.withValues(alpha: 0.05)
+            : scheme.surfaceContainerHigh.withValues(alpha: 0.7),
+        side: BorderSide(color: foreground.withValues(alpha: 0.16)),
+        shape: const StadiumBorder(),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        minimumSize: const Size(0, 34),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
       ),
     );
   }
@@ -1960,7 +2503,7 @@ class _Banner extends StatelessWidget {
           const SizedBox(width: OmniSpace.sm),
           Expanded(
             child: Text(
-              text,
+              context.tr(text),
               style: TextStyle(
                 fontSize: 12.5,
                 height: 1.35,
@@ -1973,4 +2516,10 @@ class _Banner extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Localized `«Сервис · тип · storefront»` summary for a detected service link.
+String localizedServiceSummary(BuildContext context, ServiceLinkInfo link) {
+  final store = link.storefront == null ? '' : ' · ${link.storefront}';
+  return '${link.serviceLabel} · ${context.tr(serviceKindLabel(link.kind))}$store';
 }

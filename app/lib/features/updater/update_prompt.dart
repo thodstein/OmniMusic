@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import 'update_controller.dart';
 
@@ -86,7 +87,9 @@ class UpdateSheet extends ConsumerWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Доступно обновление ${latest?.version ?? ''}',
+                        context.trArgs('Доступно обновление {0}', [
+                          latest?.version ?? '',
+                        ]),
                         style: const TextStyle(
                           fontSize: 19,
                           fontWeight: FontWeight.w800,
@@ -95,7 +98,9 @@ class UpdateSheet extends ConsumerWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        'Установлено ${check?.currentVersion ?? ''} · OmniMusic',
+                        context.trArgs('Установлено {0} · OmniMusic', [
+                          check?.currentVersion ?? '',
+                        ]),
                         style: TextStyle(
                           fontSize: 12.5,
                           color: scheme.onSurfaceVariant,
@@ -136,7 +141,7 @@ class UpdateSheet extends ConsumerWidget {
                   ),
                 ),
                 child: Text(
-                  state.message!,
+                  context.tr(state.message!),
                   style: const TextStyle(fontSize: 12.5, height: 1.35),
                 ),
               ),
@@ -144,7 +149,7 @@ class UpdateSheet extends ConsumerWidget {
             if (state.error != null) ...[
               const SizedBox(height: OmniSpace.sm),
               Text(
-                state.error!,
+                context.tr(state.error!),
                 style: TextStyle(color: scheme.error, fontSize: 12.5),
               ),
             ],
@@ -169,7 +174,7 @@ class UpdateSheet extends ConsumerWidget {
                             }
                             Navigator.of(context).maybePop();
                           },
-                    child: const Text('Позже'),
+                    child: Text(context.tr('Позже')),
                   ),
                 ),
                 const SizedBox(width: OmniSpace.sm),
@@ -192,8 +197,8 @@ class UpdateSheet extends ConsumerWidget {
                     icon: const Icon(Icons.download_for_offline_rounded),
                     label: Text(
                       state.download == null
-                          ? 'Установить'
-                          : 'Установить ещё раз',
+                          ? context.tr('Установить')
+                          : context.tr('Установить ещё раз'),
                     ),
                   ),
                 ),

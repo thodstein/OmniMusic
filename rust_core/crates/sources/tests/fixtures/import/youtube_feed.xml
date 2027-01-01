@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns:yt="http://www.youtube.com/xml/schemas/2015" xmlns:media="http://search.yahoo.com/mrss/" xmlns="http://www.w3.org/2005/Atom">
+  <link rel="self" href="https://www.youtube.com/feeds/videos.xml?channel_id=UC_x5XG1OV2P6uZZ5FSM9Ttw"/>
+  <id>yt:channel:UC_x5XG1OV2P6uZZ5FSM9Ttw</id>
+  <yt:channelId>UC_x5XG1OV2P6uZZ5FSM9Ttw</yt:channelId>
+  <title>Example Music Channel</title>
+  <link rel="alternate" href="https://www.youtube.com/channel/UC_x5XG1OV2P6uZZ5FSM9Ttw"/>
+  <author>
+    <name>Example Music Channel</name>
+    <uri>https://www.youtube.com/channel/UC_x5XG1OV2P6uZZ5FSM9Ttw</uri>
+  </author>
+  <published>2020-01-02T03:04:05+00:00</published>
+  <entry>
+    <id>yt:video:dQw4w9WgXcQ</id>
+    <yt:videoId>dQw4w9WgXcQ</yt:videoId>
+    <yt:channelId>UC_x5XG1OV2P6uZZ5FSM9Ttw</yt:channelId>
+    <title>First Song &amp; More</title>
+    <link rel="alternate" href="https://www.youtube.com/watch?v=dQw4w9WgXcQ"/>
+    <author>
+      <name>Example Music Channel</name>
+      <uri>https://www.youtube.com/channel/UC_x5XG1OV2P6uZZ5FSM9Ttw</uri>
+    </author>
+    <published>2026-12-31T10:00:00+00:00</published>
+    <updated>2026-12-31T11:00:00+00:00</updated>
+    <media:group>
+      <media:title>First Song &amp; More</media:title>
+      <media:content url="https://www.youtube.com/v/dQw4w9WgXcQ" type="application/x-shockwave-flash" width="640" height="390"/>
+      <media:thumbnail width="480" height="360" url="https://i2.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg"/>
+      <media:description>Description of the first song &lt;with markup&gt;</media:description>
+      <media:community>
+        <media:statistics views="12345"/>
+      </media:community>
+    </media:group>
+  </entry>
+  <entry>
+    <id>yt:channel:UC_x5XG1OV2P6uZZ5FSM9Ttw</id>
+    <title>Entry without a video id</title>
+    <author>
+      <name>Example Music Channel</name>
+    </author>
+  </entry>
+  <entry>
+    <id>yt:video:abcdefghijk</id>
+    <yt:videoId>abcdefghijk</yt:videoId>
+    <title>Second Song</title>
+    <author>
+      <name>Guest Artist</name>
+      <uri>https://www.youtube.com/channel/UC_y5XG1OV2P6uZZ5FSM9Ttw</uri>
+    </author>
+    <published>2026-12-30T09:00:00.500Z</published>
+    <updated>2026-12-30T09:30:00Z</updated>
+    <media:group>
+      <media:title>Second Song</media:title>
+      <media:thumbnail url="https://i3.ytimg.com/vi/abcdefghijk/hqdefault.jpg"/>
+      <media:description>Second description</media:description>
+    </media:group>
+  </entry>
+</feed>

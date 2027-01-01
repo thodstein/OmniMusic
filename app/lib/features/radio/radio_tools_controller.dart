@@ -11,12 +11,12 @@ import '../../core/core_bridge.dart';
 import '../../core/database/app_database_repo.dart';
 import '../../core/platform_services.dart';
 import '../../core/providers.dart';
-import '../../core/public_keys.dart';
 import '../../core/secret_store.dart';
 import '../../src/rust/api.dart' as rust;
 import '../downloads/downloads_controller.dart';
 import '../player/player_controller.dart';
 import '../vpn/vpn_controller.dart';
+import 'mic_recognize_controller.dart';
 import 'radio_catalog.dart';
 import 'radio_playlist_import.dart';
 
@@ -572,6 +572,68 @@ class RadioToolsController extends Notifier<RadioToolsState> {
     }
   }
 
+  /// Looks up an already computed Chromaprint fingerprint through AcoustID, records the
+  /// best match in now-playing and updates [lastRecognized]. Shared by file recognition
+  /// ([recognizeRecording]) and microphone recognition ([MicRecognizeController]).
+  Future<Map<String, dynamic>?> recognizeFingerprint({
+    required String fingerprint,
+    required int durationS,
+    String? sourcePath,
+  }) async {
+    state = state.copyWith(
+      busy: true,
+      info: null,
+      error: null,
+      clearRecognized: true,
+    );
+    try {
+      if (fingerprint.trim().isEmpty) {
+        state = state.copyWith(
+          busy: false,
+          error: 'AcoustID: пустой фингерпринт',
+        );
+        return null;
+      }
+      final best = await ref
+          .read(acoustidRecognizerProvider)
+          .lookup(fingerprint: fingerprint, durationS: durationS);
+      if (best == null) {
+        state = state.copyWith(
+          busy: false,
+          error: 'AcoustID: совпадений не найдено',
+        );
+        return null;
+      }
+      final artists = (best['artist_text'] ?? '').toString();
+      final hasPath = sourcePath != null && sourcePath.isNotEmpty;
+      final db = ref.read(appDatabaseProvider);
+      await db.addNowPlaying(
+        title: best['title']?.toString() ?? 'Unknown',
+        artist: artists,
+        source: 'acoustid',
+        metadata: {
+          'recording_id': best['recording_id'],
+          'score': best['score'],
+          if (hasPath) 'path': sourcePath,
+        },
+      );
+      state = state.copyWith(
+        busy: false,
+        lastRecognized: {
+          ...best,
+          'artist_text': artists,
+          if (hasPath) 'path': sourcePath,
+        },
+        nowPlaying: await db.nowPlayingEntries(limit: 100),
+        info: 'Распознано: ${best['title']} — $artists',
+      );
+      return best;
+    } catch (error) {
+      state = state.copyWith(busy: false, error: 'Распознавание: $error');
+      return null;
+    }
+  }
+
   /// Recognizes a recording using external `fpcalc` (Chromaprint) + AcoustID lookup.
   Future<Map<String, dynamic>?> recognizeRecording(String recordingPath) async {
     state = state.copyWith(
@@ -583,67 +645,13 @@ class RadioToolsController extends Notifier<RadioToolsState> {
     try {
       final fpRaw = await _bridge.radioFpcalcJson(path: recordingPath);
       final fp = (jsonDecode(fpRaw) as Map).cast<String, dynamic>();
-      final fingerprint = fp['fingerprint'] as String;
-      final duration = (fp['duration'] as num).toInt();
-      // Precedence: key saved in secure storage > settings value > public app default.
-      var key =
-          (await ref.read(secretStoreProvider).read('acoustid.key'))?.trim() ??
-          '';
-      if (key.isEmpty) {
-        key = ref.read(appSettingsProvider).acoustidKey.trim();
-      }
-      if (key.isEmpty) {
-        key = PublicKeys.acoustidApplicationKey;
-      }
-      final (mode, proxyPort) = _route();
-      final userKey =
-          (await ref.read(secretStoreProvider).read('acoustid.user_key'))
-              ?.trim() ??
-          '';
-      final raw = await _bridge.acoustidLookupJsonWithUserKey(
+      final fingerprint = (fp['fingerprint'] ?? '').toString();
+      final duration = (fp['duration'] as num?)?.toInt() ?? 0;
+      return await recognizeFingerprint(
         fingerprint: fingerprint,
         durationS: duration,
-        clientKey: key,
-        userKey: userKey,
-        mode: mode,
-        socksPort: proxyPort,
+        sourcePath: recordingPath,
       );
-      final matches = (jsonDecode(raw) as List)
-          .map((e) => (e as Map).cast<String, dynamic>())
-          .toList();
-      if (matches.isEmpty) {
-        state = state.copyWith(
-          busy: false,
-          error: 'AcoustID: совпадений не найдено',
-        );
-        return null;
-      }
-      final best = matches.first;
-      final artists = (best['artists'] as List? ?? const [])
-          .map((a) => a.toString())
-          .join(', ');
-      final db = ref.read(appDatabaseProvider);
-      await db.addNowPlaying(
-        title: best['title']?.toString() ?? 'Unknown',
-        artist: artists,
-        source: 'acoustid',
-        metadata: {
-          'recording_id': best['recording_id'],
-          'score': best['score'],
-          'path': recordingPath,
-        },
-      );
-      state = state.copyWith(
-        busy: false,
-        lastRecognized: {
-          ...best,
-          'artist_text': artists,
-          'path': recordingPath,
-        },
-        nowPlaying: await db.nowPlayingEntries(limit: 100),
-        info: 'Распознано: ${best['title']} — $artists',
-      );
-      return best;
     } catch (error) {
       state = state.copyWith(busy: false, error: 'Распознавание: $error');
       return null;

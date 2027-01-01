@@ -3,7 +3,9 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/artwork_palette.dart';
+import '../core/l10n.dart';
 import '../core/omni_tokens.dart';
+import '../core/source_labels.dart';
 import '../features/player/player_controller.dart';
 import 'omni_artwork.dart';
 
@@ -14,7 +16,11 @@ import 'omni_artwork.dart';
 /// Both variants are tinted by the dominant colour of the current artwork so the dock blends
 /// into the "now playing" mood (Yandex Music / Spotify capsule treatment).
 class MiniPlayer extends ConsumerWidget {
-  const MiniPlayer({super.key});
+  const MiniPlayer({super.key, this.forceCompact = false});
+
+  /// Always render the compact frosted-glass capsule even on wide windows
+  /// (used by the draggable floating mini-player overlay).
+  final bool forceCompact;
 
   static const double _desktopBreakpoint = 1180;
 
@@ -49,7 +55,8 @@ class MiniPlayer extends ConsumerWidget {
       if (audio.detectedSampleRateHz != null)
         '${(audio.detectedSampleRateHz! / 1000).toStringAsFixed(1)} kHz',
     ].join(' · ');
-    final desktop = MediaQuery.sizeOf(context).width >= _desktopBreakpoint;
+    final desktop =
+        !forceCompact && MediaQuery.sizeOf(context).width >= _desktopBreakpoint;
     final reduceMotion = MediaQuery.disableAnimationsOf(context);
     final aurora = OmniPalette.aurora(seed);
     final accent = aurora[0];
@@ -60,12 +67,12 @@ class MiniPlayer extends ConsumerWidget {
     Widget errorSemantics({required bool compact}) {
       return Semantics(
         liveRegion: true,
-        label: 'Ошибка воспроизведения: $errorText',
+        label: context.trArgs('Ошибка воспроизведения: {0}', [errorText]),
         child: Container(
           key: const ValueKey('mini-error'),
           padding: compact ? const EdgeInsets.only(top: 1) : EdgeInsets.zero,
           child: Text(
-            errorText ?? '',
+            errorText != null ? context.tr(errorText) : '',
             maxLines: compact ? 2 : 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
@@ -82,7 +89,7 @@ class MiniPlayer extends ConsumerWidget {
     Widget retryButton() {
       return Semantics(
         button: true,
-        label: 'Повторить воспроизведение',
+        label: context.tr('Повторить воспроизведение'),
         child: TextButton(
           key: const ValueKey('mini-retry'),
           onPressed: controller.retryCurrent,
@@ -93,7 +100,7 @@ class MiniPlayer extends ConsumerWidget {
             backgroundColor: scheme.error.withValues(alpha: 0.12),
             foregroundColor: scheme.error,
           ),
-          child: const Text('Повторить'),
+          child: Text(context.tr('Повторить')),
         ),
       );
     }
@@ -124,9 +131,9 @@ class MiniPlayer extends ConsumerWidget {
           : Colors.white;
       return Semantics(
         button: true,
-        label: audio.playing ? 'Пауза' : 'Играть',
+        label: audio.playing ? context.tr('Пауза') : context.tr('Играть'),
         child: Tooltip(
-          message: audio.playing ? 'Пауза' : 'Играть',
+          message: audio.playing ? context.tr('Пауза') : context.tr('Играть'),
           child: Container(
             width: 44,
             height: 44,
@@ -262,7 +269,7 @@ class MiniPlayer extends ConsumerWidget {
                         playPauseButton(),
                         IconButton(
                           key: const ValueKey('mini-next'),
-                          tooltip: 'Следующий',
+                          tooltip: context.tr('Следующий'),
                           padding: EdgeInsets.zero,
                           constraints: const BoxConstraints.tightFor(
                             width: 44,
@@ -301,7 +308,11 @@ class MiniPlayer extends ConsumerWidget {
       final sourceParts = [
         if (current.sourceBadge != null &&
             current.sourceBadge!.trim().isNotEmpty)
-          current.sourceBadge!,
+          localizedSourceBadge(
+            current.sourceBadge!,
+            tr: context.tr,
+            trArgs: context.trArgs,
+          ),
         if (current.codecLabel != null && current.codecLabel!.trim().isNotEmpty)
           current.codecLabel!,
         if (current.bitrateKbps != null && current.bitrateKbps! > 0)
@@ -459,7 +470,7 @@ class MiniPlayer extends ConsumerWidget {
                           children: [
                             IconButton(
                               key: const ValueKey('mini-prev'),
-                              tooltip: 'Предыдущий',
+                              tooltip: context.tr('Предыдущий'),
                               onPressed: controller.previous,
                               icon: const Icon(Icons.skip_previous_rounded),
                             ),
@@ -468,7 +479,7 @@ class MiniPlayer extends ConsumerWidget {
                             const SizedBox(width: OmniSpace.sm),
                             IconButton(
                               key: const ValueKey('mini-next'),
-                              tooltip: 'Следующий',
+                              tooltip: context.tr('Следующий'),
                               onPressed: controller.next,
                               icon: const Icon(Icons.skip_next_rounded),
                             ),
@@ -520,7 +531,7 @@ class MiniPlayer extends ConsumerWidget {
                       if (errorText != null) retryButton(),
                       IconButton(
                         key: const ValueKey('mini-lyrics'),
-                        tooltip: 'Текст',
+                        tooltip: context.tr('Текст'),
                         onPressed: controller.toggleLyrics,
                         icon: Icon(
                           player.lyricsVisible
@@ -552,7 +563,7 @@ class MiniPlayer extends ConsumerWidget {
                       const SizedBox(width: OmniSpace.xxs),
                       IconButton(
                         key: const ValueKey('mini-expand'),
-                        tooltip: 'Открыть плеер',
+                        tooltip: context.tr('Открыть плеер'),
                         onPressed: openPlayer,
                         icon: const Icon(Icons.open_in_full_rounded, size: 20),
                       ),
@@ -568,7 +579,7 @@ class MiniPlayer extends ConsumerWidget {
 
     return Semantics(
       button: true,
-      label: 'Открыть плеер: ${current.title}',
+      label: context.trArgs('Открыть плеер: {0}', [current.title]),
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onVerticalDragEnd: (details) {

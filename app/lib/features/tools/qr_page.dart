@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/core_bridge.dart';
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../core/vpn_secret_store.dart';
 import '../sync/sync_controller.dart';
@@ -340,10 +341,12 @@ class _QrPageState extends ConsumerState<QrPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    const _PageHero(
+                    _PageHero(
                       icon: Icons.qr_code_2_rounded,
-                      title: 'QR-перенос и пейринг',
-                      subtitle: 'Быстрый обмен VPN-узлами, подпиской и LAN-адресом между устройствами',
+                      title: context.tr('QR-перенос и пейринг'),
+                      subtitle: context.tr(
+                        'Быстрый обмен VPN-узлами, подпиской и LAN-адресом между устройствами',
+                      ),
                     ),
                     if (_error != null) ...[
                       const SizedBox(height: OmniSpace.md),
@@ -364,8 +367,10 @@ class _QrPageState extends ConsumerState<QrPage> {
                     const SizedBox(height: OmniSpace.lg),
                     _GlassCard(
                       icon: Icons.qr_code_2_rounded,
-                      title: 'Создать QR',
-                      subtitle: 'VPN-узлы и подписка берутся из защищённого хранилища; данные не пишутся в БД и логи.',
+                      title: context.tr('Создать QR'),
+                      subtitle: context.tr(
+                        'VPN-узлы и подписка берутся из защищённого хранилища; данные не пишутся в БД и логи.',
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -375,7 +380,9 @@ class _QrPageState extends ConsumerState<QrPage> {
                             maxLines: 3,
                             decoration: _fieldDecoration(
                               context,
-                              label: 'Текст или omnimusic:// ссылка',
+                              label: context.tr(
+                                'Текст или omnimusic:// ссылка',
+                              ),
                             ),
                           ),
                           const SizedBox(height: OmniSpace.md),
@@ -387,25 +394,25 @@ class _QrPageState extends ConsumerState<QrPage> {
                                 key: const ValueKey('qr-generate'),
                                 onPressed: () => _generate(),
                                 icon: Icons.qr_code_2_rounded,
-                                label: 'Создать',
+                                label: context.tr('Создать'),
                               ),
                               _GhostButton(
                                 key: const ValueKey('qr-lan-preset'),
                                 onPressed: _fillLanPayload,
                                 icon: Icons.lan_rounded,
-                                label: 'LAN-пейринг',
+                                label: context.tr('LAN-пейринг'),
                               ),
                               _GhostButton(
                                 key: const ValueKey('qr-vpn-nodes'),
                                 onPressed: _fillVpnNodes,
                                 icon: Icons.vpn_key_rounded,
-                                label: 'VPN-узлы',
+                                label: context.tr('VPN-узлы'),
                               ),
                               _GhostButton(
                                 key: const ValueKey('qr-vpn-sub'),
                                 onPressed: _fillVpnSubscription,
                                 icon: Icons.rss_feed_rounded,
-                                label: 'VPN-подписка',
+                                label: context.tr('VPN-подписка'),
                               ),
                             ],
                           ),
@@ -434,7 +441,9 @@ class _QrPageState extends ConsumerState<QrPage> {
                                   ),
                                   const SizedBox(height: OmniSpace.sm),
                                   Text(
-                                    'Наведите камеру другого устройства',
+                                    context.tr(
+                                      'Наведите камеру другого устройства',
+                                    ),
                                     style: TextStyle(
                                       fontSize: 11.5,
                                       color: scheme.onSurfaceVariant,
@@ -450,8 +459,10 @@ class _QrPageState extends ConsumerState<QrPage> {
                     const SizedBox(height: OmniSpace.lg),
                     _GlassCard(
                       icon: Icons.image_search_rounded,
-                      title: 'Сканировать QR из изображения',
-                      subtitle: 'Выберите PNG/JPEG со скриншотом QR: декодирование выполняется локально в Rust (rqrr), без GMS/MLKit.',
+                      title: context.tr('Сканировать QR из изображения'),
+                      subtitle: context.tr(
+                        'Выберите PNG/JPEG со скриншотом QR: декодирование выполняется локально в Rust (rqrr), без GMS/MLKit.',
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -463,7 +474,7 @@ class _QrPageState extends ConsumerState<QrPage> {
                                 key: const ValueKey('qr-decode-pick'),
                                 onPressed: _busy ? null : _pickAndDecode,
                                 icon: Icons.image_search_rounded,
-                                label: 'Выбрать изображение',
+                                label: context.tr('Выбрать изображение'),
                               ),
                               _GhostButton(
                                 key: const ValueKey('qr-import-vpn'),
@@ -471,7 +482,7 @@ class _QrPageState extends ConsumerState<QrPage> {
                                     ? null
                                     : _importVpnFromDecoded,
                                 icon: Icons.vpn_key_rounded,
-                                label: 'Импортировать VPN',
+                                label: context.tr('Импортировать VPN'),
                               ),
                             ],
                           ),
@@ -886,7 +897,7 @@ class _Banner extends StatelessWidget {
           const SizedBox(width: OmniSpace.sm),
           Expanded(
             child: Text(
-              text,
+              context.tr(text),
               style: TextStyle(
                 fontSize: 12.5,
                 height: 1.35,

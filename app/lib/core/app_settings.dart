@@ -59,11 +59,19 @@ class AppSettingsState {
     this.customThemePreset = '',
     this.lyricsOffsetMs = 0,
     this.lyricsRomanized = false,
+    this.autoLyricsOffset = true,
     this.closeToTray = false,
     this.globalMediaKeys = false,
     this.hudClickThrough = false,
     this.autoSyncEnabled = false,
     this.autoSyncIntervalMinutes = kAutoSyncIntervalDefaultMinutes,
+    this.floatingMiniPlayer = false,
+    this.ribbonShelves = true,
+    this.language = 'system',
+    this.deezerListenLog = false,
+    this.deezerFlowTuner = '',
+    this.chartProvider = 'deezer',
+    this.chartCountry = '',
   });
 
   final bool ecoMode;
@@ -136,6 +144,13 @@ class AppSettingsState {
   /// Show the romanized (transliterated) line under the original lyrics line.
   final bool lyricsRomanized;
 
+  /// Shift synced lyrics automatically by the SponsorBlock intro skip (Muzify parity).
+  ///
+  /// When enabled (default), skipping an MV intro also shifts the lyrics so audio-timed
+  /// lyrics stay in sync with the shortened playback; the manual [lyricsOffsetMs] is always
+  /// added on top of the automatic offset.
+  final bool autoLyricsOffset;
+
   /// Windows desktop: closing the main window hides it into the system tray.
   final bool closeToTray;
 
@@ -150,6 +165,27 @@ class AppSettingsState {
 
   /// Auto-sync timer interval in minutes, clamped to 5..1440.
   final int autoSyncIntervalMinutes;
+
+  /// Draggable floating capsule mini-player instead of the docked bottom bar.
+  final bool floatingMiniPlayer;
+
+  /// Soft gradient ribbon accents on section shelves.
+  final bool ribbonShelves;
+
+  /// Interface language: system | ru | en.
+  final String language;
+
+  /// Post an anonymized listen event (`deezer.log.listen`) for every played Deezer track.
+  final bool deezerListenLog;
+
+  /// Selected Deezer Flow tuner id (empty = default Flow).
+  final String deezerFlowTuner;
+
+  /// Charts provider for the home shelf: deezer | apple.
+  final String chartProvider;
+
+  /// ISO-3166 country for Apple Music RSS charts (empty = default storefront).
+  final String chartCountry;
 
   bool get lowPower => ecoMode || travelMode;
 
@@ -187,11 +223,19 @@ class AppSettingsState {
     String? customThemePreset,
     int? lyricsOffsetMs,
     bool? lyricsRomanized,
+    bool? autoLyricsOffset,
     bool? closeToTray,
     bool? globalMediaKeys,
     bool? hudClickThrough,
     bool? autoSyncEnabled,
     int? autoSyncIntervalMinutes,
+    bool? floatingMiniPlayer,
+    bool? ribbonShelves,
+    String? language,
+    bool? deezerListenLog,
+    String? deezerFlowTuner,
+    String? chartProvider,
+    String? chartCountry,
   }) => AppSettingsState(
     ecoMode: ecoMode ?? this.ecoMode,
     travelMode: travelMode ?? this.travelMode,
@@ -226,6 +270,7 @@ class AppSettingsState {
     customThemePreset: customThemePreset ?? this.customThemePreset,
     lyricsOffsetMs: lyricsOffsetMs ?? this.lyricsOffsetMs,
     lyricsRomanized: lyricsRomanized ?? this.lyricsRomanized,
+    autoLyricsOffset: autoLyricsOffset ?? this.autoLyricsOffset,
     closeToTray: closeToTray ?? this.closeToTray,
     globalMediaKeys: globalMediaKeys ?? this.globalMediaKeys,
     hudClickThrough: hudClickThrough ?? this.hudClickThrough,
@@ -235,6 +280,13 @@ class AppSettingsState {
           kAutoSyncIntervalMinMinutes,
           kAutoSyncIntervalMaxMinutes,
         ),
+    floatingMiniPlayer: floatingMiniPlayer ?? this.floatingMiniPlayer,
+    ribbonShelves: ribbonShelves ?? this.ribbonShelves,
+    language: language ?? this.language,
+    deezerListenLog: deezerListenLog ?? this.deezerListenLog,
+    deezerFlowTuner: deezerFlowTuner ?? this.deezerFlowTuner,
+    chartProvider: chartProvider ?? this.chartProvider,
+    chartCountry: chartCountry ?? this.chartCountry,
   );
 
   Map<String, dynamic> toJson() => {
@@ -271,11 +323,19 @@ class AppSettingsState {
     'customThemePreset': customThemePreset,
     'lyricsOffsetMs': lyricsOffsetMs,
     'lyricsRomanized': lyricsRomanized,
+    'autoLyricsOffset': autoLyricsOffset,
     'closeToTray': closeToTray,
     'globalMediaKeys': globalMediaKeys,
     'hudClickThrough': hudClickThrough,
     'autoSyncEnabled': autoSyncEnabled,
     'autoSyncIntervalMinutes': autoSyncIntervalMinutes,
+    'floatingMiniPlayer': floatingMiniPlayer,
+    'ribbonShelves': ribbonShelves,
+    'language': language,
+    'deezerListenLog': deezerListenLog,
+    'deezerFlowTuner': deezerFlowTuner,
+    'chartProvider': chartProvider,
+    'chartCountry': chartCountry,
   };
 
   static AppSettingsState fromJson(Map<String, dynamic> json) =>
@@ -323,6 +383,7 @@ class AppSettingsState {
           kLyricsOffsetMaxMs,
         ),
         lyricsRomanized: json['lyricsRomanized'] == true,
+        autoLyricsOffset: json['autoLyricsOffset'] != false,
         closeToTray: json['closeToTray'] == true,
         globalMediaKeys: json['globalMediaKeys'] == true,
         hudClickThrough: json['hudClickThrough'] == true,
@@ -334,7 +395,30 @@ class AppSettingsState {
                   kAutoSyncIntervalMinMinutes,
                   kAutoSyncIntervalMaxMinutes,
                 ),
+        floatingMiniPlayer: json['floatingMiniPlayer'] == true,
+        ribbonShelves: json['ribbonShelves'] != false,
+        language: _validLanguage(json['language']),
+        deezerListenLog: json['deezerListenLog'] == true,
+        deezerFlowTuner: (json['deezerFlowTuner'] as String?) ?? '',
+        chartProvider: _validChartProvider(json['chartProvider']),
+        chartCountry: _normalizeChartCountry(json['chartCountry']),
       );
+
+  static String _validLanguage(Object? raw) {
+    final value = raw is String ? raw.trim().toLowerCase() : '';
+    return const {'system', 'ru', 'en'}.contains(value) ? value : 'system';
+  }
+
+  static String _validChartProvider(Object? raw) {
+    final value = raw is String ? raw.trim().toLowerCase() : '';
+    return const {'deezer', 'apple'}.contains(value) ? value : 'deezer';
+  }
+
+  static String _normalizeChartCountry(Object? raw) {
+    final value = raw is String ? raw.trim().toUpperCase() : '';
+    if (value.length != 2) return '';
+    return RegExp(r'^[A-Z]{2}$').hasMatch(value) ? value : '';
+  }
 }
 
 class AppSettingsController extends Notifier<AppSettingsState> {
@@ -498,6 +582,10 @@ class AppSettingsController extends Notifier<AppSettingsState> {
   Future<void> setLyricsRomanized(bool enabled) =>
       update(state.copyWith(lyricsRomanized: enabled));
 
+  /// Persists whether synced lyrics follow the SponsorBlock intro skip automatically.
+  Future<void> setAutoLyricsOffset(bool enabled) =>
+      update(state.copyWith(autoLyricsOffset: enabled));
+
   /// Persists whether closing the Windows main window hides it into the tray.
   Future<void> setCloseToTray(bool enabled) =>
       update(state.copyWith(closeToTray: enabled));
@@ -523,6 +611,51 @@ class AppSettingsController extends Notifier<AppSettingsState> {
       ),
     ),
   );
+
+  /// Persists whether the mini-player floats in a draggable capsule overlay.
+  Future<void> setFloatingMiniPlayer(bool enabled) =>
+      update(state.copyWith(floatingMiniPlayer: enabled));
+
+  /// Persists whether section shelves render soft gradient ribbon accents.
+  Future<void> setRibbonShelves(bool enabled) =>
+      update(state.copyWith(ribbonShelves: enabled));
+
+  /// Persists the interface language: `system`, `ru` or `en`.
+  Future<void> setLanguage(String language) {
+    const allowed = {'system', 'ru', 'en'};
+    final normalized = language.trim().toLowerCase();
+    return update(
+      state.copyWith(
+        language: allowed.contains(normalized) ? normalized : 'system',
+      ),
+    );
+  }
+
+  /// Persists whether played Deezer tracks are reported via `deezer.log.listen`.
+  Future<void> setDeezerListenLog(bool enabled) =>
+      update(state.copyWith(deezerListenLog: enabled));
+
+  /// Persists the selected Deezer Flow tuner id (`''` = default Flow).
+  Future<void> setDeezerFlowTuner(String tunerId) =>
+      update(state.copyWith(deezerFlowTuner: tunerId.trim()));
+
+  /// Persists the charts provider (`deezer` or `apple`).
+  Future<void> setChartProvider(String provider) {
+    const allowed = {'deezer', 'apple'};
+    final normalized = provider.trim().toLowerCase();
+    return update(
+      state.copyWith(
+        chartProvider: allowed.contains(normalized) ? normalized : 'deezer',
+      ),
+    );
+  }
+
+  /// Persists the Apple Music RSS storefront country (two-letter code or `''`).
+  Future<void> setChartCountry(String country) {
+    final normalized = country.trim().toUpperCase();
+    final valid = RegExp(r'^[A-Z]{2}$').hasMatch(normalized) ? normalized : '';
+    return update(state.copyWith(chartCountry: valid));
+  }
 }
 
 final appSettingsProvider =

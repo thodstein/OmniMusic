@@ -1,0 +1,12 @@
+{
+  "data": {
+    "me": {
+      "id": "1000001",
+      "flowTuner": {
+        "discoveryTuner": "FUTURE_27",
+        "__typename": "FlowTuner"
+      },
+      "__typename": "Me"
+    }
+  }
+}

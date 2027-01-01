@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/database/app_database_repo.dart';
+import '../../core/l10n.dart';
 import '../../core/providers.dart';
 import '../player/player_controller.dart';
 
@@ -14,8 +15,10 @@ Future<void> showAddToPlaylistDialog(
   final track = item.track;
   if (track == null) {
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text('Этот тип воспроизведения нельзя добавить в плейлист'),
+      SnackBar(
+        content: Text(
+          context.tr('Этот тип воспроизведения нельзя добавить в плейлист'),
+        ),
       ),
     );
     return;
@@ -29,9 +32,12 @@ Future<void> showAddToPlaylistDialog(
     context: context,
     builder: (dialogContext) => AlertDialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      title: const Text(
-        'Добавить в плейлист',
-        style: TextStyle(fontWeight: FontWeight.w800, letterSpacing: -0.3),
+      title: Text(
+        dialogContext.tr('Добавить в плейлист'),
+        style: const TextStyle(
+          fontWeight: FontWeight.w800,
+          letterSpacing: -0.3,
+        ),
       ),
       content: SizedBox(
         width: 380,
@@ -47,7 +53,7 @@ Future<void> showAddToPlaylistDialog(
             ),
             const SizedBox(height: 8),
             if (playlists.isEmpty)
-              const Text('Плейлистов пока нет — создайте новый'),
+              Text(dialogContext.tr('Плейлистов пока нет — создайте новый')),
             for (final DbPlaylist playlist in playlists)
               ListTile(
                 dense: true,
@@ -72,7 +78,11 @@ Future<void> showAddToPlaylistDialog(
                         if (context.mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                              content: Text('Добавлено в «${playlist.name}»'),
+                              content: Text(
+                                context.trArgs('Добавлено в «{0}»', [
+                                  playlist.name,
+                                ]),
+                              ),
                             ),
                           );
                         }
@@ -85,9 +95,9 @@ Future<void> showAddToPlaylistDialog(
                   child: TextField(
                     key: const ValueKey('add-to-playlist-new-name'),
                     controller: nameController,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       isDense: true,
-                      hintText: 'Новый плейлист…',
+                      hintText: dialogContext.tr('Новый плейлист…'),
                     ),
                   ),
                 ),
@@ -105,11 +115,15 @@ Future<void> showAddToPlaylistDialog(
                     }
                     if (context.mounted) {
                       ScaffoldMessenger.of(context).showSnackBar(
-                        SnackBar(content: Text('Создан плейлист «$name»')),
+                        SnackBar(
+                          content: Text(
+                            context.trArgs('Создан плейлист «{0}»', [name]),
+                          ),
+                        ),
                       );
                     }
                   },
-                  child: const Text('Создать'),
+                  child: Text(dialogContext.tr('Создать')),
                 ),
               ],
             ),
@@ -120,7 +134,7 @@ Future<void> showAddToPlaylistDialog(
         TextButton(
           style: TextButton.styleFrom(shape: const StadiumBorder()),
           onPressed: () => Navigator.of(dialogContext).pop(),
-          child: const Text('Закрыть'),
+          child: Text(dialogContext.tr('Закрыть')),
         ),
       ],
     ),

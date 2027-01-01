@@ -8,10 +8,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_intents.dart';
 import '../../core/app_settings.dart';
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../core/platform_services.dart';
 import '../../core/providers.dart';
 import '../../widgets/aurora_backdrop.dart';
+import '../../widgets/floating_mini_player.dart';
 import '../../widgets/mini_player.dart';
 import '../../widgets/now_playing_panel.dart';
 import '../../widgets/omni_density.dart';
@@ -168,14 +170,14 @@ class _AppShellState extends ConsumerState<AppShell>
     RadioPage(),
   ];
 
-  static const _menuItems = [
+  static List<PopupMenuItem<String>> _menuItems(BuildContext context) => [
     PopupMenuItem(
       value: 'wave',
       child: ListTile(
         dense: true,
         contentPadding: EdgeInsets.zero,
-        leading: Icon(Icons.waves_rounded),
-        title: Text('Моя волна, вкусы и плейлисты'),
+        leading: const Icon(Icons.waves_rounded),
+        title: Text(context.tr('Моя волна, вкусы и плейлисты')),
       ),
     ),
     PopupMenuItem(
@@ -183,8 +185,8 @@ class _AppShellState extends ConsumerState<AppShell>
       child: ListTile(
         dense: true,
         contentPadding: EdgeInsets.zero,
-        leading: Icon(Icons.tune_rounded),
-        title: Text('DSP и эквалайзер'),
+        leading: const Icon(Icons.tune_rounded),
+        title: Text(context.tr('DSP и эквалайзер')),
       ),
     ),
     PopupMenuItem(
@@ -192,8 +194,8 @@ class _AppShellState extends ConsumerState<AppShell>
       child: ListTile(
         dense: true,
         contentPadding: EdgeInsets.zero,
-        leading: Icon(Icons.download_rounded),
-        title: Text('Загрузки, хранилище и аудит'),
+        leading: const Icon(Icons.download_rounded),
+        title: Text(context.tr('Загрузки, хранилище и аудит')),
       ),
     ),
     PopupMenuItem(
@@ -201,8 +203,8 @@ class _AppShellState extends ConsumerState<AppShell>
       child: ListTile(
         dense: true,
         contentPadding: EdgeInsets.zero,
-        leading: Icon(Icons.movie_rounded),
-        title: Text('Клипы и PiP'),
+        leading: const Icon(Icons.movie_rounded),
+        title: Text(context.tr('Клипы и PiP')),
       ),
     ),
     PopupMenuItem(
@@ -210,8 +212,8 @@ class _AppShellState extends ConsumerState<AppShell>
       child: ListTile(
         dense: true,
         contentPadding: EdgeInsets.zero,
-        leading: Icon(Icons.podcasts_rounded),
-        title: Text('Подкасты и аудиокниги'),
+        leading: const Icon(Icons.podcasts_rounded),
+        title: Text(context.tr('Подкасты и аудиокниги')),
       ),
     ),
     PopupMenuItem(
@@ -219,8 +221,8 @@ class _AppShellState extends ConsumerState<AppShell>
       child: ListTile(
         dense: true,
         contentPadding: EdgeInsets.zero,
-        leading: Icon(Icons.queue_music_rounded),
-        title: Text('Плейлисты и экспорт'),
+        leading: const Icon(Icons.queue_music_rounded),
+        title: Text(context.tr('Плейлисты и экспорт')),
       ),
     ),
     PopupMenuItem(
@@ -228,8 +230,8 @@ class _AppShellState extends ConsumerState<AppShell>
       child: ListTile(
         dense: true,
         contentPadding: EdgeInsets.zero,
-        leading: Icon(Icons.lyrics_rounded),
-        title: Text('Тексты, аккорды, теги и импорт'),
+        leading: const Icon(Icons.lyrics_rounded),
+        title: Text(context.tr('Тексты, аккорды, теги и импорт')),
       ),
     ),
     PopupMenuItem(
@@ -237,8 +239,8 @@ class _AppShellState extends ConsumerState<AppShell>
       child: ListTile(
         dense: true,
         contentPadding: EdgeInsets.zero,
-        leading: Icon(Icons.qr_code_2_rounded),
-        title: Text('QR-перенос и пейринг'),
+        leading: const Icon(Icons.qr_code_2_rounded),
+        title: Text(context.tr('QR-перенос и пейринг')),
       ),
     ),
     PopupMenuItem(
@@ -246,8 +248,8 @@ class _AppShellState extends ConsumerState<AppShell>
       child: ListTile(
         dense: true,
         contentPadding: EdgeInsets.zero,
-        leading: Icon(Icons.radio_rounded),
-        title: Text('Радио: каталог, запись, будильники'),
+        leading: const Icon(Icons.radio_rounded),
+        title: Text(context.tr('Радио: каталог, запись, будильники')),
       ),
     ),
     PopupMenuItem(
@@ -255,8 +257,8 @@ class _AppShellState extends ConsumerState<AppShell>
       child: ListTile(
         dense: true,
         contentPadding: EdgeInsets.zero,
-        leading: Icon(Icons.sync_rounded),
-        title: Text('Синхронизация, бэкап и LAN'),
+        leading: const Icon(Icons.sync_rounded),
+        title: Text(context.tr('Синхронизация, бэкап и LAN')),
       ),
     ),
     PopupMenuItem(
@@ -264,8 +266,8 @@ class _AppShellState extends ConsumerState<AppShell>
       child: ListTile(
         dense: true,
         contentPadding: EdgeInsets.zero,
-        leading: Icon(Icons.system_update_rounded),
-        title: Text('Обновления, сервисы и настройки'),
+        leading: const Icon(Icons.system_update_rounded),
+        title: Text(context.tr('Обновления, сервисы и настройки')),
       ),
     ),
     PopupMenuItem(
@@ -273,8 +275,8 @@ class _AppShellState extends ConsumerState<AppShell>
       child: ListTile(
         dense: true,
         contentPadding: EdgeInsets.zero,
-        leading: Icon(Icons.vpn_lock_rounded),
-        title: Text('VPN и узлы'),
+        leading: const Icon(Icons.vpn_lock_rounded),
+        title: Text(context.tr('VPN и узлы')),
       ),
     ),
     PopupMenuItem(
@@ -282,8 +284,8 @@ class _AppShellState extends ConsumerState<AppShell>
       child: ListTile(
         dense: true,
         contentPadding: EdgeInsets.zero,
-        leading: Icon(Icons.health_and_safety_rounded),
-        title: Text('Здоровье и краш-логи'),
+        leading: const Icon(Icons.health_and_safety_rounded),
+        title: Text(context.tr('Здоровье и краш-логи')),
       ),
     ),
   ];
@@ -343,29 +345,29 @@ class _AppShellState extends ConsumerState<AppShell>
       if (!mounted) return;
       await platform.setHudClickThrough(desktopSettings.hudClickThrough);
       if (!mounted) return;
-      await platform.setDynamicShortcuts(const [
+      await platform.setDynamicShortcuts([
         AppShortcutEntry(
           id: 'wave',
-          shortLabel: 'Волна',
-          longLabel: 'Моя волна',
+          shortLabel: context.tr('Волна'),
+          longLabel: context.tr('Моя волна'),
           deepLink: 'omnimusic://wave',
         ),
         AppShortcutEntry(
           id: 'search',
-          shortLabel: 'Поиск',
-          longLabel: 'Поиск музыки',
+          shortLabel: context.tr('Поиск'),
+          longLabel: context.tr('Поиск музыки'),
           deepLink: 'omnimusic://search?q=',
         ),
         AppShortcutEntry(
           id: 'radio',
-          shortLabel: 'Радио',
-          longLabel: 'Интернет-радио',
+          shortLabel: context.tr('Радио'),
+          longLabel: context.tr('Интернет-радио'),
           deepLink: 'omnimusic://radio',
         ),
         AppShortcutEntry(
           id: 'sync',
-          shortLabel: 'Синхрон',
-          longLabel: 'Синхронизация и LAN',
+          shortLabel: context.tr('Синхрон'),
+          longLabel: context.tr('Синхронизация и LAN'),
           deepLink: 'omnimusic://sync',
         ),
       ]);
@@ -462,10 +464,10 @@ class _AppShellState extends ConsumerState<AppShell>
           final item = PlayerQueueItem(
             id: 'cli:${DateTime.now().millisecondsSinceEpoch}',
             title: action.title,
-            artists: const ['Локальный файл'],
+            artists: [context.tr('Локальный файл')],
             kind: PlaybackKind.local,
             localPath: path,
-            sourceBadge: 'Локально',
+            sourceBadge: context.tr('Локально'),
           );
           unawaited(ref.read(playerControllerProvider.notifier).playItem(item));
         } else {
@@ -581,10 +583,10 @@ class _AppShellState extends ConsumerState<AppShell>
   Widget _buildMainMenu() {
     return PopupMenuButton<String>(
       key: const ValueKey('main-menu'),
-      tooltip: 'Меню',
+      tooltip: context.tr('Меню'),
       icon: const Icon(Icons.menu_rounded),
       onSelected: _onMenuSelected,
-      itemBuilder: (context) => _menuItems,
+      itemBuilder: (context) => _menuItems(context),
     );
   }
 
@@ -607,15 +609,15 @@ class _AppShellState extends ConsumerState<AppShell>
           children: [
             const Icon(Icons.lock_rounded, size: 56, color: Colors.white70),
             const SizedBox(height: 12),
-            const Text(
-              'Pocket Lock: экран закрыт датчиком приближения',
+            Text(
+              context.tr('Pocket Lock: экран закрыт датчиком приближения'),
               textAlign: TextAlign.center,
             ),
             const SizedBox(height: 12),
             OutlinedButton(
               key: const ValueKey('pocket-lock-unlock'),
               onPressed: () => setState(() => _pocketCovered = false),
-              child: const Text('Разблокировать'),
+              child: Text(context.tr('Разблокировать')),
             ),
           ],
         ),
@@ -677,14 +679,14 @@ class _AppShellState extends ConsumerState<AppShell>
       actions: [
         IconButton(
           key: const ValueKey('shell-command-palette'),
-          tooltip: 'Команды (Ctrl+K)',
+          tooltip: context.tr('Команды (Ctrl+K)'),
           onPressed: _openCommandPalette,
           icon: const Icon(Icons.keyboard_command_key_rounded),
         ),
         const VpnHeaderToggle(),
         IconButton(
           key: const ValueKey('main-menu'),
-          tooltip: 'Меню',
+          tooltip: context.tr('Меню'),
           onPressed: _openMobileMenu,
           icon: const Icon(Icons.menu_rounded),
         ),
@@ -717,7 +719,7 @@ class _AppShellState extends ConsumerState<AppShell>
                     child: _MobileNavPillItem(
                       key: ValueKey('mobile-nav-$i'),
                       icon: _destinations[i].icon,
-                      label: _destinations[i].label,
+                      label: context.tr(_destinations[i].label),
                       selected: index == i,
                       onTap: () => select(i),
                     ),
@@ -762,7 +764,7 @@ class _AppShellState extends ConsumerState<AppShell>
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Text(
-                          'Разделы',
+                          context.tr('Разделы'),
                           style: TextStyle(
                             fontSize: 17,
                             fontWeight: FontWeight.w800,
@@ -772,7 +774,7 @@ class _AppShellState extends ConsumerState<AppShell>
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Библиотека, инструменты и система',
+                          context.tr('Библиотека, инструменты и система'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -795,7 +797,7 @@ class _AppShellState extends ConsumerState<AppShell>
                   OmniSpace.xs,
                 ),
                 child: Text(
-                  group.title,
+                  context.tr(group.title),
                   style: TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
@@ -814,7 +816,7 @@ class _AppShellState extends ConsumerState<AppShell>
                       horizontal: OmniSpace.md,
                     ),
                     leading: Icon(entry.icon, size: 20),
-                    title: Text(entry.label),
+                    title: Text(context.tr(entry.label)),
                     trailing: Icon(
                       Icons.chevron_right_rounded,
                       size: 18,
@@ -893,7 +895,7 @@ class _AppShellState extends ConsumerState<AppShell>
                   child: Column(
                     children: [
                       _DesktopTopBar(
-                        title: _destinations[index].label,
+                        title: context.tr(_destinations[index].label),
                         onOpenPalette: _openCommandPalette,
                         menu: _buildMainMenu(),
                       ),
@@ -908,7 +910,9 @@ class _AppShellState extends ConsumerState<AppShell>
             ?pocketOverlay,
           ],
         ),
-        bottomNavigationBar: const MiniPlayer(),
+        bottomNavigationBar: settings.floatingMiniPlayer
+            ? null
+            : const MiniPlayer(),
       );
     } else {
       scaffold = KeyedSubtree(
@@ -924,7 +928,7 @@ class _AppShellState extends ConsumerState<AppShell>
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const MiniPlayer(),
+                if (!settings.floatingMiniPlayer) const MiniPlayer(),
                 _buildMobileNavPill(scheme, index, select),
               ],
             ),
@@ -953,6 +957,10 @@ class _AppShellState extends ConsumerState<AppShell>
               scaffold,
               const SyncAutoSyncHost(),
               const DiscordPresenceSync(),
+              if (settings.floatingMiniPlayer)
+                Positioned.fill(
+                  child: FloatingMiniPlayer(bottomClearance: wide ? 0 : 76),
+                ),
               if (onboardingVisible)
                 const Positioned.fill(child: OnboardingOverlay()),
             ],
@@ -1216,33 +1224,41 @@ class _DesktopSidebar extends StatelessWidget {
                       child: _SidebarNavItem(
                         key: ValueKey('sidebar-nav-$i'),
                         icon: _AppShellState._destinations[i].icon,
-                        label: _AppShellState._destinations[i].label,
+                        label: context.tr(
+                          _AppShellState._destinations[i].label,
+                        ),
                         selected: selectedIndex == i,
                         onTap: () => onSelect(i),
                       ),
                     ),
-                  const _SidebarSectionLabel(label: 'БИБЛИОТЕКА'),
+                  _SidebarSectionLabel(
+                    label: context.tr('Библиотека').toUpperCase(),
+                  ),
                   for (final entry in _AppShellState._libraryShortcuts)
                     _SidebarRouteItem(
                       key: ValueKey('sidebar-route-${entry.route}'),
                       icon: entry.icon,
-                      label: entry.label,
+                      label: context.tr(entry.label),
                       onTap: () => context.push(entry.route),
                     ),
-                  const _SidebarSectionLabel(label: 'ИНСТРУМЕНТЫ'),
+                  _SidebarSectionLabel(
+                    label: context.tr('Инструменты').toUpperCase(),
+                  ),
                   for (final entry in _AppShellState._toolShortcuts)
                     _SidebarRouteItem(
                       key: ValueKey('sidebar-route-${entry.route}'),
                       icon: entry.icon,
-                      label: entry.label,
+                      label: context.tr(entry.label),
                       onTap: () => context.push(entry.route),
                     ),
-                  const _SidebarSectionLabel(label: 'СИСТЕМА'),
+                  _SidebarSectionLabel(
+                    label: context.tr('Система').toUpperCase(),
+                  ),
                   for (final entry in _AppShellState._systemShortcuts)
                     _SidebarRouteItem(
                       key: ValueKey('sidebar-route-${entry.route}'),
                       icon: entry.icon,
-                      label: entry.label,
+                      label: context.tr(entry.label),
                       onTap: () => context.push(entry.route),
                     ),
                 ],
@@ -1532,7 +1548,9 @@ class _SidebarVpnCard extends ConsumerWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      running ? 'VPN активен' : 'VPN выключен',
+                      running
+                          ? context.tr('VPN активен')
+                          : context.tr('VPN выключен'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -1545,7 +1563,7 @@ class _SidebarVpnCard extends ConsumerWidget {
                     Text(
                       running
                           ? '127.0.0.1:${vpn.activePort ?? '—'}'
-                          : 'Маршрутизация РФ · EU',
+                          : context.tr('Маршрутизация РФ · EU'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -1643,7 +1661,7 @@ class _DesktopTopBar extends StatelessWidget {
                       const SizedBox(width: OmniSpace.sm),
                       Expanded(
                         child: Text(
-                          'Поиск или команда…',
+                          context.tr('Поиск или команда…'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -1706,43 +1724,53 @@ class _CommandPaletteDialog extends StatefulWidget {
 }
 
 class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
-  static const _actions = [
+  List<_PaletteAction> _actions(BuildContext context) => [
     _PaletteAction(
       _PaletteKind.tab,
       '0',
-      'Волна (главная)',
+      context.tr('Волна (главная)'),
       Icons.waves_rounded,
     ),
-    _PaletteAction(_PaletteKind.tab, '1', 'Поиск', Icons.search_rounded),
+    _PaletteAction(
+      _PaletteKind.tab,
+      '1',
+      context.tr('Поиск'),
+      Icons.search_rounded,
+    ),
     _PaletteAction(
       _PaletteKind.tab,
       '2',
-      'Медиатека',
+      context.tr('Медиатека'),
       Icons.library_music_rounded,
     ),
-    _PaletteAction(_PaletteKind.tab, '3', 'Радио', Icons.radio_rounded),
+    _PaletteAction(
+      _PaletteKind.tab,
+      '3',
+      context.tr('Радио'),
+      Icons.radio_rounded,
+    ),
     _PaletteAction(
       _PaletteKind.player,
       'toggle',
-      'Играть / Пауза',
+      context.tr('Играть / Пауза'),
       Icons.play_arrow_rounded,
     ),
     _PaletteAction(
       _PaletteKind.player,
       'next',
-      'Следующий трек',
+      context.tr('Следующий трек'),
       Icons.skip_next_rounded,
     ),
     _PaletteAction(
       _PaletteKind.player,
       'prev',
-      'Предыдущий трек',
+      context.tr('Предыдущий трек'),
       Icons.skip_previous_rounded,
     ),
     _PaletteAction(
       _PaletteKind.player,
       'lyrics',
-      'Текст песни',
+      context.tr('Текст песни'),
       Icons.lyrics_rounded,
     ),
     _PaletteAction(
@@ -1754,79 +1782,79 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
     _PaletteAction(
       _PaletteKind.route,
       '/wave',
-      'Моя волна и плейлисты',
+      context.tr('Моя волна и плейлисты'),
       Icons.waves_rounded,
     ),
     _PaletteAction(
       _PaletteKind.route,
       '/dsp',
-      'DSP и эквалайзер',
+      context.tr('DSP и эквалайзер'),
       Icons.tune_rounded,
     ),
     _PaletteAction(
       _PaletteKind.route,
       '/downloads',
-      'Загрузки и хранилище',
+      context.tr('Загрузки и хранилище'),
       Icons.download_rounded,
     ),
     _PaletteAction(
       _PaletteKind.route,
       '/clips',
-      'Клипы и PiP',
+      context.tr('Клипы и PiP'),
       Icons.movie_rounded,
     ),
     _PaletteAction(
       _PaletteKind.route,
       '/tools',
-      'Тексты, аккорды и импорт',
+      context.tr('Тексты, аккорды и импорт'),
       Icons.lyrics_rounded,
     ),
     _PaletteAction(
       _PaletteKind.route,
       '/podcasts',
-      'Подкасты и аудиокниги',
+      context.tr('Подкасты и аудиокниги'),
       Icons.podcasts_rounded,
     ),
     _PaletteAction(
       _PaletteKind.route,
       '/playlists',
-      'Плейлисты и экспорт',
+      context.tr('Плейлисты и экспорт'),
       Icons.queue_music_rounded,
     ),
     _PaletteAction(
       _PaletteKind.route,
       '/qr',
-      'QR-перенос и пейринг',
+      context.tr('QR-перенос и пейринг'),
       Icons.qr_code_2_rounded,
     ),
     _PaletteAction(
       _PaletteKind.route,
       '/radio-tools',
-      'Радио: запись и будильники',
+      context.tr('Радио: запись и будильники'),
       Icons.radio_rounded,
     ),
     _PaletteAction(
       _PaletteKind.route,
       '/sync',
-      'Синхронизация и LAN',
+      context.tr('Синхронизация и LAN'),
       Icons.sync_rounded,
     ),
     _PaletteAction(
       _PaletteKind.route,
       '/settings',
-      'Настройки и обновления',
+      context.tr('Настройки и обновления'),
       Icons.settings_rounded,
     ),
     _PaletteAction(
       _PaletteKind.route,
       '/vpn',
-      'VPN и узлы',
+      context.tr('VPN и узлы'),
       Icons.vpn_lock_rounded,
     ),
     _PaletteAction(
       _PaletteKind.route,
       '/diagnostics',
-      'Диагностика и краш-логи',
+      context.tr('Диагностика и краш-логи'),
       Icons.health_and_safety_rounded,
     ),
   ];
@@ -1835,12 +1863,12 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
 
   @override
   Widget build(BuildContext context) {
-    final filtered = _actions
+    final filtered = _actions(context)
         .where((a) => a.label.toLowerCase().contains(_query.toLowerCase()))
         .toList();
     return AlertDialog(
       key: const ValueKey('command-palette'),
-      title: const Text('Команды · Ctrl+K'),
+      title: Text(context.tr('Команды · Ctrl+K')),
       content: SizedBox(
         width: 440,
         height: 360,
@@ -1849,9 +1877,9 @@ class _CommandPaletteDialogState extends State<_CommandPaletteDialog> {
             TextField(
               key: const ValueKey('command-palette-field'),
               autofocus: true,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 isDense: true,
-                hintText: 'Поиск команды…',
+                hintText: context.tr('Поиск команды…'),
               ),
               onChanged: (value) => setState(() => _query = value),
               onSubmitted: (_) {

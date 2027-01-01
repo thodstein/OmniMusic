@@ -4,19 +4,19 @@
 Одно Rust-ядро (`rust_core/`) и два клиента: основной Flutter-клиент (`app/`) и резервный нативный
 Android-клиент (`app_android_native/`, Kotlin + Compose + Media3 + UniFFI).
 
-> Статус: **0.9.0** — больше источников и полных треков: **JioSaavn** (keyless, полные
-> 320/160 kbps AAC), **Deezer full** (ARL-вход, MP3 128 free / 320 / FLAC, Blowfish-дешифрование
-> через локальный loopback-прокси с HTTP Range, Flow-радио), **Qobuz** (вход email/пароль или
-> токен, подписанные FLAC/Hi-Res), **Monochrome** (lossless FLAC через сессию или relay-серверы),
-> каскад `relays → deezer → qobuz → monochrome → YTM → video → SoundCloud → Bandcamp → jiosaavn →
-preview` (30-сек превью — только последний fallback), единый поиск с объединением подсказок,
-> «Чарты Deezer», кнопка «Flow Deezer» в «Моей волне», экран «Источники» в настройках Flutter и
-> native Android (секреты только в secure storage). Заимствования и provenance —
-> [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Ранее: 0.8.x (плагины, Cast/DLNA/Discord/MPD,
-> лирика 2.0, загрузки 2.0, MPD consume, авто-синхронизация, Smart-редактор, DIAL, native
-> TLS/LAN/виджет). Подробности — [docs/VERIFICATION.md](docs/VERIFICATION.md),
-> [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md), [docs/PERFORMANCE.md](docs/PERFORMANCE.md),
-> [docs/PLAN_0_5.md](docs/PLAN_0_5.md); честный список ограничений — в [PROGRESS.md](PROGRESS.md).
+> Статус: **1.0.0** — закрытие backlog §10: WebView-логины **Deezer/Qobuz** (и ручной ввод на
+> Windows), серверные **Flow-тюнеры** и Deezer-библиотека через ARL, **Spotify-аккаунт**
+> (рекомендации, плейлисты, лайки, Canvas-обложки), **YouTube-аккаунт** (лайки/плейлисты/история),
+> **Apple Music RSS-чарты** с выбором провайдера/страны, **RSS YouTube-каналов**, импорт
+> плейлистов **Spotify/Apple Music/Deezer/Tidal/Amazon Music**, автосдвиг лирики при пропуске
+> интро, плавающий мини-плеер и ленточные полки, **микрофонное распознавание** (Chromaprint +
+> AcoustID без внешнего `fpcalc`), **локализация ru/en (ARB)** с выбором языка и полный
+> **native Android паритет**. Заимствования и provenance — [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+> Ранее: 0.9.0 (источники JioSaavn, Deezer full, Qobuz, Monochrome, каскад и чарты), 0.8.x
+> (плагины, Cast/DLNA/Discord/MPD, лирика 2.0, загрузки 2.0, авто-синхронизация, Smart-редактор).
+> Подробности — [docs/VERIFICATION.md](docs/VERIFICATION.md), [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md),
+> [docs/PERFORMANCE.md](docs/PERFORMANCE.md), [docs/PLAN_0_5.md](docs/PLAN_0_5.md); честный
+> список ограничений — в [PROGRESS.md](PROGRESS.md).
 
 ## Быстрый старт
 
@@ -40,25 +40,26 @@ cd app; flutter run -d windows
 cd app; flutter run -d <android-device>
 
 # 5. Релизная сборка (APK arm64-v8a + Windows portable ZIP), SHA-256 и latest.json
-cargo xtask build-release --version 0.4.0
+cargo xtask l10n                 # проверить ARB ru/en и перегенерировать встроенный каталог
+cargo xtask build-release --version 1.0.0
 cargo xtask apk-size-check
 ```
 
 ## Структура
 
-| Путь                    | Назначение                                                                                                                                                            |
-| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `rust_core/`            | Cargo Workspace: `core_models`, `plugin_traits`, `network`, `vpn_engine`, `sources`, `resolver`, `core_api`, `uniffi_bridge`, а также модули следующих спринтов       |
-| `app/`                  | Flutter-клиент (Android API 26+, Windows 10/11 x64), `flutter_rust_bridge` v2, `media_kit`, Drift, `audio_service`                                                    |
-| `app_android_native/`   | Резервный нативный Android-клиент (Kotlin, Compose, Media3, UniFFI)                                                                                                   |
-| `tools/xtask/`          | Единый Rust CLI автоматизации: `codegen`, `check-all`, `health-smoke`, `playback-smoke`, `gms-audit`, `build-release`, `db-migration-test`, `apk-size-check`, `bench` |
-| `benches/`              | Отдельный Cargo-workspace офлайн-бенчмарков ядра и SQLite (`cargo xtask bench`, бюджеты в `docs/PERFORMANCE.md`)                                                      |
-| `shared/db_migrations/` | Единые SQL-миграции SQLite (WAL + FTS5) для Flutter и нативного клиента                                                                                               |
-| `.agents/skills/`       | 8 специализированных навыков агента                                                                                                                                   |
-| `config/`, `assets/`    | Горячие override-эндпоинты и fallback-каталог радиостанций                                                                                                            |
-| `third_party/sing-box/` | Прекомпилированный sing-box с закреплённой версией и SHA-256                                                                                                          |
-| `docs/`                 | Аудит, архитектура, ADR, отчёты спринтов, план остатка, верификация, релизные заметки, деплой sync-server                                                             |
-| `donors/`, `reference/` | Только для чтения; исключены из Git                                                                                                                                   |
+| Путь                    | Назначение                                                                                                                                                                    |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rust_core/`            | Cargo Workspace: `core_models`, `plugin_traits`, `network`, `vpn_engine`, `sources`, `resolver`, `core_api`, `uniffi_bridge`, а также модули следующих спринтов               |
+| `app/`                  | Flutter-клиент (Android API 26+, Windows 10/11 x64), `flutter_rust_bridge` v2, `media_kit`, Drift, `audio_service`                                                            |
+| `app_android_native/`   | Резервный нативный Android-клиент (Kotlin, Compose, Media3, UniFFI)                                                                                                           |
+| `tools/xtask/`          | Единый Rust CLI автоматизации: `codegen`, `check-all`, `health-smoke`, `playback-smoke`, `gms-audit`, `build-release`, `db-migration-test`, `apk-size-check`, `bench`, `l10n` |
+| `benches/`              | Отдельный Cargo-workspace офлайн-бенчмарков ядра и SQLite (`cargo xtask bench`, бюджеты в `docs/PERFORMANCE.md`)                                                              |
+| `shared/db_migrations/` | Единые SQL-миграции SQLite (WAL + FTS5) для Flutter и нативного клиента                                                                                                       |
+| `.agents/skills/`       | 8 специализированных навыков агента                                                                                                                                           |
+| `config/`, `assets/`    | Горячие override-эндпоинты и fallback-каталог радиостанций                                                                                                                    |
+| `third_party/sing-box/` | Прекомпилированный sing-box с закреплённой версией и SHA-256                                                                                                                  |
+| `docs/`                 | Аудит, архитектура, ADR, отчёты спринтов, план остатка, верификация, релизные заметки, деплой sync-server                                                                     |
+| `donors/`, `reference/` | Только для чтения; исключены из Git                                                                                                                                           |
 
 ## Жёсткие инварианты
 

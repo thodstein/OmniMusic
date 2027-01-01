@@ -107,6 +107,9 @@ pub fn capture_request(
     }
 }
 
+pub type ResponseQueue = VecDeque<(u16, Value)>;
+pub type GwResponseQueues = HashMap<String, ResponseQueue>;
+
 #[derive(Clone)]
 pub struct MockState {
     pub captured: Arc<Mutex<Vec<CapturedRequest>>>,
@@ -114,9 +117,12 @@ pub struct MockState {
     pub login_status: Arc<Mutex<u16>>,
     pub login_sid: Arc<Mutex<Option<String>>>,
     pub song_responses: Arc<Mutex<HashMap<String, Value>>>,
-    pub media_responses: Arc<Mutex<VecDeque<(u16, Value)>>>,
+    pub media_responses: Arc<Mutex<ResponseQueue>>,
     pub preview_responses: Arc<Mutex<HashMap<String, (u16, Value)>>>,
-    pub flow_responses: Arc<Mutex<VecDeque<(u16, Value)>>>,
+    pub flow_responses: Arc<Mutex<ResponseQueue>>,
+    pub gw_responses: Arc<Mutex<GwResponseQueues>>,
+    pub auth_responses: Arc<Mutex<ResponseQueue>>,
+    pub pipe_responses: Arc<Mutex<ResponseQueue>>,
 }
 
 impl MockState {
@@ -130,6 +136,9 @@ impl MockState {
             media_responses: Arc::new(Mutex::new(VecDeque::new())),
             preview_responses: Arc::new(Mutex::new(HashMap::new())),
             flow_responses: Arc::new(Mutex::new(VecDeque::new())),
+            gw_responses: Arc::new(Mutex::new(HashMap::new())),
+            auth_responses: Arc::new(Mutex::new(VecDeque::new())),
+            pipe_responses: Arc::new(Mutex::new(VecDeque::new())),
         }
     }
 
@@ -175,6 +184,29 @@ impl MockState {
         self.flow_responses
             .lock()
             .expect("flow responses")
+            .push_back((status, body));
+    }
+
+    pub fn push_gw(&self, method: &str, status: u16, body: Value) {
+        self.gw_responses
+            .lock()
+            .expect("gw responses")
+            .entry(method.to_string())
+            .or_default()
+            .push_back((status, body));
+    }
+
+    pub fn push_auth(&self, status: u16, body: Value) {
+        self.auth_responses
+            .lock()
+            .expect("auth responses")
+            .push_back((status, body));
+    }
+
+    pub fn push_pipe(&self, status: u16, body: Value) {
+        self.pipe_responses
+            .lock()
+            .expect("pipe responses")
             .push_back((status, body));
     }
 }
@@ -255,11 +287,58 @@ async fn gw_handler(
                 .unwrap_or_else(|| (200, json!({"error": [], "results": []})));
             json_reply(status, &payload)
         }
-        _ => json_reply(
-            200,
-            &json!({"error": {"UNEXPECTED_METHOD": method_name}, "results": {}}),
-        ),
+        _ => {
+            let queued = state
+                .gw_responses
+                .lock()
+                .expect("gw responses")
+                .get_mut(&method_name)
+                .and_then(|queue| queue.pop_front());
+            match queued {
+                Some((status, payload)) => json_reply(status, &payload),
+                None => json_reply(
+                    200,
+                    &json!({"error": {"UNEXPECTED_METHOD": method_name}, "results": {}}),
+                ),
+            }
+        }
     }
+}
+
+async fn auth_handler(
+    State(state): State<MockState>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let captured = capture_request(&method, &uri, &headers, &body);
+    state.captured.lock().expect("captured lock").push(captured);
+    let (status, payload) = state
+        .auth_responses
+        .lock()
+        .expect("auth responses")
+        .pop_front()
+        .unwrap_or_else(|| (500, json!({"error": "no auth response configured"})));
+    json_reply(status, &payload)
+}
+
+async fn pipe_handler(
+    State(state): State<MockState>,
+    method: Method,
+    uri: Uri,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let captured = capture_request(&method, &uri, &headers, &body);
+    state.captured.lock().expect("captured lock").push(captured);
+    let (status, payload) = state
+        .pipe_responses
+        .lock()
+        .expect("pipe responses")
+        .pop_front()
+        .unwrap_or_else(|| (500, json!({"error": "no pipe response configured"})));
+    json_reply(status, &payload)
 }
 
 async fn media_handler(
@@ -310,6 +389,8 @@ pub async fn spawn_mock(state: MockState) -> String {
         .route("/ajax/gw-light.php", post(gw_handler))
         .route("/v1/get_url", post(media_handler))
         .route("/track/{id}", get(preview_handler))
+        .route("/login/arl", post(auth_handler))
+        .route("/api", post(pipe_handler))
         .with_state(state);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
         .await

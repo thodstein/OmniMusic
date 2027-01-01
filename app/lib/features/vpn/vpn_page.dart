@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../src/rust/api.dart' as rust;
 import 'vpn_controller.dart';
@@ -85,14 +86,14 @@ class _VpnPageState extends ConsumerState<VpnPage> {
                 if (vpn.error != null) ...[
                   const SizedBox(height: OmniSpace.md),
                   _Banner(
-                    text: vpn.error!,
+                    text: context.tr(vpn.error!),
                     color: scheme.error,
                     icon: Icons.error_outline_rounded,
                   ),
                 ],
-                const _SectionLabel('Маршрутизация'),
+                _SectionLabel(context.tr('Маршрутизация')),
                 _GlassCard(
-                  title: 'Режим маршрутизации',
+                  title: context.tr('Режим маршрутизации'),
                   icon: Icons.alt_route_rounded,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -111,18 +112,18 @@ class _VpnPageState extends ConsumerState<VpnPage> {
                               ),
                             ),
                           ),
-                          segments: const [
+                          segments: [
                             ButtonSegment(
                               value: rust.VpnMode.auto,
-                              label: Text('Авто'),
-                              icon: Icon(Icons.alt_route_rounded),
+                              label: Text(context.tr('Авто')),
+                              icon: const Icon(Icons.alt_route_rounded),
                             ),
                             ButtonSegment(
                               value: rust.VpnMode.vpnOnly,
-                              label: Text('Весь VPN'),
-                              icon: Icon(Icons.lock_rounded),
+                              label: Text(context.tr('Весь VPN')),
+                              icon: const Icon(Icons.lock_rounded),
                             ),
-                            ButtonSegment(
+                            const ButtonSegment(
                               value: rust.VpnMode.directOnly,
                               label: Text('DIRECT'),
                               icon: Icon(Icons.public_rounded),
@@ -135,8 +136,10 @@ class _VpnPageState extends ConsumerState<VpnPage> {
                       ),
                       const SizedBox(height: OmniSpace.md),
                       Text(
-                        'Авто: РФ-домены идут напрямую (DIRECT), зарубежные источники — через выбранный outbound. '
-                        'Весь VPN: весь трафик через outbound. DIRECT: прокси выключен.',
+                        context.tr(
+                          'Авто: РФ-домены идут напрямую (DIRECT), зарубежные источники — через выбранный outbound. '
+                          'Весь VPN: весь трафик через outbound. DIRECT: прокси выключен.',
+                        ),
                         style: TextStyle(
                           color: scheme.onSurfaceVariant,
                           fontSize: 12,
@@ -146,10 +149,12 @@ class _VpnPageState extends ConsumerState<VpnPage> {
                     ],
                   ),
                 ),
-                const _SectionLabel('Локальный прокси'),
+                _SectionLabel(context.tr('Локальный прокси')),
                 _GlassCard(
-                  title: 'Локальный порт',
-                  subtitle: 'sing-box слушает только loopback 127.0.0.1, без TUN и системных прав.',
+                  title: context.tr('Локальный порт'),
+                  subtitle: context.tr(
+                    'sing-box слушает только loopback 127.0.0.1, без TUN и системных прав.',
+                  ),
                   icon: Icons.settings_ethernet_rounded,
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.end,
@@ -158,9 +163,11 @@ class _VpnPageState extends ConsumerState<VpnPage> {
                         child: TextField(
                           controller: _portController,
                           keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Локальный порт (1024–65535)',
-                            prefixIcon: Icon(Icons.lan_rounded, size: 18),
+                          decoration: InputDecoration(
+                            labelText: context.tr(
+                              'Локальный порт (1024–65535)',
+                            ),
+                            prefixIcon: const Icon(Icons.lan_rounded, size: 18),
                           ),
                           onSubmitted: (value) {
                             final port = int.tryParse(value.trim());
@@ -176,17 +183,18 @@ class _VpnPageState extends ConsumerState<VpnPage> {
                           );
                           if (port != null) controller.setPort(port);
                         },
-                        child: const Text('Сохранить порт'),
+                        child: Text(context.tr('Сохранить порт')),
                       ),
                     ],
                   ),
                 ),
-                const _SectionLabel('Узлы'),
+                _SectionLabel(context.tr('Узлы')),
                 _GlassCard(
-                  title: 'Узлы личного VPN-сервера',
-                  subtitle:
-                      'Поддерживаются ссылки vless:// (Reality/TLS), vmess://, trojan://, ss://, hysteria2:// и sing-box JSON '
-                      'outbounds. Секреты хранятся только в flutter_secure_storage (Keystore / Credential Manager), не в SQLite.',
+                  title: context.tr('Узлы личного VPN-сервера'),
+                  subtitle: context.tr(
+                    'Поддерживаются ссылки vless:// (Reality/TLS), vmess://, trojan://, ss://, hysteria2:// и sing-box JSON '
+                    'outbounds. Секреты хранятся только в flutter_secure_storage (Keystore / Credential Manager), не в SQLite.',
+                  ),
                   icon: Icons.dns_rounded,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -194,10 +202,10 @@ class _VpnPageState extends ConsumerState<VpnPage> {
                       TextField(
                         key: const ValueKey('vpn-subscription-url'),
                         controller: _subscriptionController,
-                        decoration: const InputDecoration(
-                          labelText: 'URL подписки (необязательно)',
+                        decoration: InputDecoration(
+                          labelText: context.tr('URL подписки (необязательно)'),
                           hintText: 'https://vpn.example.org/subscription',
-                          prefixIcon: Icon(Icons.link_rounded, size: 18),
+                          prefixIcon: const Icon(Icons.link_rounded, size: 18),
                         ),
                       ),
                       const SizedBox(height: OmniSpace.md),
@@ -206,12 +214,15 @@ class _VpnPageState extends ConsumerState<VpnPage> {
                         controller: _nodesController,
                         maxLines: 5,
                         minLines: 3,
-                        decoration: const InputDecoration(
-                          labelText: 'Ссылки узлов или sing-box JSON',
-                          hintText:
-                              'vless://…\ntrojan://…\nили {"outbounds":[…]}',
+                        decoration: InputDecoration(
+                          labelText: context.tr(
+                            'Ссылки узлов или sing-box JSON',
+                          ),
+                          hintText: context.tr(
+                            'vless://…\ntrojan://…\nили {"outbounds":[…]}',
+                          ),
                           alignLabelWithHint: true,
-                          prefixIcon: Padding(
+                          prefixIcon: const Padding(
                             padding: EdgeInsets.only(bottom: 44),
                             child: Icon(Icons.key_rounded, size: 18),
                           ),
@@ -232,7 +243,7 @@ class _VpnPageState extends ConsumerState<VpnPage> {
                                         _subscriptionController.text,
                                   ),
                             icon: Icons.save_rounded,
-                            label: 'Сохранить узлы',
+                            label: context.tr('Сохранить узлы'),
                           ),
                           OutlinedButton.icon(
                             key: const ValueKey('vpn-refresh-nodes'),
@@ -248,8 +259,8 @@ class _VpnPageState extends ConsumerState<VpnPage> {
                                     ),
                                   )
                                 : const Icon(Icons.refresh_rounded),
-                            label: const Text(
-                              'Обновить узел и выбрать быстрейший',
+                            label: Text(
+                              context.tr('Обновить узел и выбрать быстрейший'),
                             ),
                           ),
                         ],
@@ -260,7 +271,9 @@ class _VpnPageState extends ConsumerState<VpnPage> {
                           children: [
                             Expanded(
                               child: Text(
-                                'Узлы в памяти: ${vpn.nodes.length}',
+                                context.trArgs('Узлы в памяти: {0}', [
+                                  vpn.nodes.length,
+                                ]),
                                 style: const TextStyle(
                                   fontWeight: FontWeight.w700,
                                   fontSize: 12.5,
@@ -330,9 +343,11 @@ class _VpnHero extends StatelessWidget {
     final foreground = isDark ? Colors.white : scheme.onSurface;
     final detail = running
         ? '$statusHost:$statusPort'
-              '${activeNode != null ? ' · $activeNode' : ' · без узла: РФ — напрямую, остальное заблокировано'}'
-              '${latencyMs != null ? ' · $latencyMs мс' : ''}'
-        : 'Только loopback 127.0.0.1, без TUN / VpnService и прав администратора';
+              '${activeNode != null ? ' · $activeNode' : ' · ${context.tr('без узла: РФ — напрямую, остальное заблокировано')}'}'
+              '${latencyMs != null ? ' · ${context.trArgs('{0} мс', [latencyMs])}' : ''}'
+        : context.tr(
+            'Только loopback 127.0.0.1, без TUN / VpnService и прав администратора',
+          );
     return AnimatedContainer(
       duration: OmniMotion.normal,
       curve: OmniMotion.standard,
@@ -453,7 +468,7 @@ class _VpnHero extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'VPN и узлы',
+                            context.tr('VPN и узлы'),
                             style: TextStyle(
                               fontSize: 30,
                               fontWeight: FontWeight.w800,
@@ -467,8 +482,10 @@ class _VpnHero extends StatelessWidget {
                             duration: OmniMotion.normal,
                             child: Text(
                               running
-                                  ? 'Локальный SOCKS5-прокси запущен'
-                                  : 'Прокси остановлен',
+                                  ? context.tr(
+                                      'Локальный SOCKS5-прокси запущен',
+                                    )
+                                  : context.tr('Прокси остановлен'),
                               key: ValueKey(running),
                               style: TextStyle(
                                 fontSize: 14,
@@ -502,7 +519,9 @@ class _VpnHero extends StatelessWidget {
                     icon: running
                         ? Icons.power_settings_new_rounded
                         : Icons.play_arrow_rounded,
-                    label: running ? 'Выключить' : 'Включить',
+                    label: running
+                        ? context.tr('Выключить')
+                        : context.tr('Включить'),
                     colors: running
                         ? [scheme.error, const Color(0xFFFF7A59)]
                         : null,
@@ -602,7 +621,7 @@ class _NodeCard extends StatelessWidget {
                 Icon(Icons.speed_rounded, size: 13, color: tint),
                 const SizedBox(width: OmniSpace.xxs),
                 Text(
-                  latency == null ? '—' : '$latency мс',
+                  latency == null ? '—' : context.trArgs('{0} мс', [latency]),
                   style: TextStyle(
                     fontSize: 11.5,
                     fontWeight: FontWeight.w700,

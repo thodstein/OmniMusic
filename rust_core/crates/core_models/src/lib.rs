@@ -1058,6 +1058,20 @@ pub struct DeepLinkInfo {
     pub id: String,
 }
 
+/// Normalized result of importing a public playlist, album or track from an external service
+/// (`spotify`, `apple_music`, `deezer`, `tidal` or `amazon_music`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ServicePlaylistImport {
+    pub service: String,
+    pub kind: String,
+    pub id: String,
+    pub name: String,
+    pub owner: Option<String>,
+    pub description: Option<String>,
+    pub cover_url: Option<String>,
+    pub tracks: Vec<CanonicalTrack>,
+}
+
 /// LAN clock sync sample for Jam drift compensation.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClockSync {

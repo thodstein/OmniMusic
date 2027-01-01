@@ -6,25 +6,26 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/app_settings.dart';
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import 'sync_controller.dart';
 
 const List<int> _autoSyncIntervalPresets = [15, 30, 60, 240];
 
-String _formatSyncTimestamp(int? ms) {
-  if (ms == null || ms <= 0) return 'ещё не выполнялась';
+String _formatSyncTimestamp(BuildContext context, int? ms) {
+  if (ms == null || ms <= 0) return context.tr('ещё не выполнялась');
   final dt = DateTime.fromMillisecondsSinceEpoch(ms);
   String two(int value) => value.toString().padLeft(2, '0');
   return '${two(dt.day)}.${two(dt.month)}.${dt.year} '
       '${two(dt.hour)}:${two(dt.minute)}';
 }
 
-String _intervalLabel(int minutes) {
+String _intervalLabel(BuildContext context, int minutes) {
   if (minutes % 60 == 0) {
     final hours = minutes ~/ 60;
-    return '$hours ч';
+    return context.trArgs('{0} ч', [hours]);
   }
-  return '$minutes мин';
+  return context.trArgs('{0} мин', [minutes]);
 }
 
 class SyncPage extends ConsumerStatefulWidget {
@@ -151,7 +152,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
               if (state.error != null) ...[
                 const SizedBox(height: OmniSpace.md),
                 _Banner(
-                  text: state.error!,
+                  text: context.tr(state.error!),
                   color: scheme.error,
                   icon: Icons.error_outline_rounded,
                 ),
@@ -159,17 +160,18 @@ class _SyncPageState extends ConsumerState<SyncPage> {
               if (state.info != null) ...[
                 const SizedBox(height: OmniSpace.md),
                 _Banner(
-                  text: state.info!,
+                  text: context.tr(state.info!),
                   color: scheme.primary,
                   icon: Icons.check_circle_outline_rounded,
                 ),
               ],
-              const _SectionLabel('Сервер синхронизации'),
+              _SectionLabel(context.tr('Сервер синхронизации')),
               _GlassCard(
-                title: 'Сервер синхронизации (zero-knowledge)',
-                subtitle:
-                    'Данные шифруются на устройстве (Argon2id + AES-GCM), сервер sync_server хранит только зашифрованные снимки. '
-                    'Пароль не попадает в SQLite — только secure storage.',
+                title: context.tr('Сервер синхронизации (zero-knowledge)'),
+                subtitle: context.tr(
+                  'Данные шифруются на устройстве (Argon2id + AES-GCM), сервер sync_server хранит только зашифрованные снимки. '
+                  'Пароль не попадает в SQLite — только secure storage.',
+                ),
                 icon: Icons.cloud_sync_rounded,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -177,10 +179,12 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                     TextField(
                       key: const ValueKey('sync-server'),
                       controller: _server,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         isDense: true,
-                        labelText: 'URL сервера (https://host:8787)',
-                        prefixIcon: Icon(Icons.dns_outlined, size: 18),
+                        labelText: context.tr(
+                          'URL сервера (https://host:8787)',
+                        ),
+                        prefixIcon: const Icon(Icons.dns_outlined, size: 18),
                       ),
                     ),
                     const SizedBox(height: OmniSpace.sm),
@@ -227,7 +231,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                             Icons.verified_user_outlined,
                             size: 18,
                           ),
-                          label: const Text('Проверить TLS'),
+                          label: Text(context.tr('Проверить TLS')),
                         ),
                       ],
                     ),
@@ -235,11 +239,15 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                     TextField(
                       key: const ValueKey('sync-tls-pin'),
                       controller: _tlsPin,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         isDense: true,
-                        labelText:
-                            'SPKI SHA-256 отпечаток (для Pinned / Self-signed)',
-                        prefixIcon: Icon(Icons.fingerprint_rounded, size: 18),
+                        labelText: context.tr(
+                          'SPKI SHA-256 отпечаток (для Pinned / Self-signed)',
+                        ),
+                        prefixIcon: const Icon(
+                          Icons.fingerprint_rounded,
+                          size: 18,
+                        ),
                       ),
                       onChanged: (value) => controller.setTlsSettings(
                         mode: tlsSelected,
@@ -253,7 +261,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                         color: scheme.secondary,
                         child: SelectableText(
                           state.tlsProbe == 'none'
-                              ? 'TLS: plain HTTP / системный режим'
+                              ? context.tr('TLS: plain HTTP / системный режим')
                               : state.tlsProbe!,
                           style: const TextStyle(
                             fontSize: 11,
@@ -269,10 +277,10 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                           child: TextField(
                             key: const ValueKey('sync-username'),
                             controller: _user,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               isDense: true,
-                              labelText: 'Логин',
-                              prefixIcon: Icon(
+                              labelText: context.tr('Логин'),
+                              prefixIcon: const Icon(
                                 Icons.person_outline_rounded,
                                 size: 18,
                               ),
@@ -285,10 +293,10 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                             key: const ValueKey('sync-password'),
                             controller: _password,
                             obscureText: true,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               isDense: true,
-                              labelText: 'Пароль',
-                              prefixIcon: Icon(
+                              labelText: context.tr('Пароль'),
+                              prefixIcon: const Icon(
                                 Icons.lock_outline_rounded,
                                 size: 18,
                               ),
@@ -311,7 +319,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                                   _user.text,
                                   _password.text,
                                 ),
-                          child: const Text('Регистрация'),
+                          child: Text(context.tr('Регистрация')),
                         ),
                         OutlinedButton(
                           key: const ValueKey('sync-login'),
@@ -322,7 +330,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                                   _user.text,
                                   _password.text,
                                 ),
-                          child: const Text('Войти'),
+                          child: Text(context.tr('Войти')),
                         ),
                         FilledButton.icon(
                           key: const ValueKey('sync-push'),
@@ -337,7 +345,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                             Icons.cloud_upload_rounded,
                             size: 18,
                           ),
-                          label: const Text('Отправить'),
+                          label: Text(context.tr('Отправить')),
                         ),
                         FilledButton.icon(
                           key: const ValueKey('sync-pull'),
@@ -352,7 +360,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                             Icons.cloud_download_rounded,
                             size: 18,
                           ),
-                          label: const Text('Получить'),
+                          label: Text(context.tr('Получить')),
                         ),
                         TextButton(
                           key: const ValueKey('sync-logout'),
@@ -363,7 +371,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                                   _user.text,
                                   _password.text,
                                 ),
-                          child: const Text('Выйти'),
+                          child: Text(context.tr('Выйти')),
                         ),
                       ],
                     ),
@@ -373,8 +381,16 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                         icon: Icons.verified_user_rounded,
                         color: scheme.secondary,
                         child: Text(
-                          'Сессия: ${state.session!.username} @ ${state.session!.serverUrl}'
-                          '${state.session!.expiresAtMs == null ? '' : ' · до ${state.session!.expiresAtMs}'}',
+                          state.session!.expiresAtMs == null
+                              ? context.trArgs('Сессия: {0} @ {1}', [
+                                  state.session!.username,
+                                  state.session!.serverUrl,
+                                ])
+                              : context.trArgs('Сессия: {0} @ {1} · до {2}', [
+                                  state.session!.username,
+                                  state.session!.serverUrl,
+                                  state.session!.expiresAtMs,
+                                ]),
                           style: const TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w600,
@@ -385,12 +401,13 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                   ],
                 ),
               ),
-              const _SectionLabel('Автосинхронизация'),
+              _SectionLabel(context.tr('Автосинхронизация')),
               _GlassCard(
-                title: 'Автосинхронизация и офлайн-очередь',
-                subtitle:
-                    'Периодическая синхронизация по таймеру и при возврате в приложение. '
-                    'Неотправленные локальные изменения остаются в очереди и повторяются автоматически.',
+                title: context.tr('Автосинхронизация и офлайн-очередь'),
+                subtitle: context.tr(
+                  'Периодическая синхронизация по таймеру и при возврате в приложение. '
+                  'Неотправленные локальные изменения остаются в очереди и повторяются автоматически.',
+                ),
                 icon: Icons.cloud_sync_rounded,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -403,8 +420,8 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                             children: [
                               Text(
                                 settings.autoSyncEnabled
-                                    ? 'Автосинхронизация включена'
-                                    : 'Автосинхронизация выключена',
+                                    ? context.tr('Автосинхронизация включена')
+                                    : context.tr('Автосинхронизация выключена'),
                                 style: TextStyle(
                                   fontSize: 13.5,
                                   fontWeight: FontWeight.w700,
@@ -414,8 +431,15 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                               const SizedBox(height: 2),
                               Text(
                                 settings.autoSyncEnabled
-                                    ? 'Интервал: ${_intervalLabel(settings.autoSyncIntervalMinutes)}'
-                                    : 'Включите, чтобы синхронизировать изменения без ручного запуска',
+                                    ? context.trArgs('Интервал: {0}', [
+                                        _intervalLabel(
+                                          context,
+                                          settings.autoSyncIntervalMinutes,
+                                        ),
+                                      ])
+                                    : context.tr(
+                                        'Включите, чтобы синхронизировать изменения без ручного запуска',
+                                      ),
                                 style: TextStyle(
                                   fontSize: 11.5,
                                   color: scheme.onSurfaceVariant,
@@ -444,7 +468,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
                         Text(
-                          'Интервал',
+                          context.tr('Интервал'),
                           style: TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w600,
@@ -464,7 +488,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                             key: ValueKey('sync-auto-interval-$minutes'),
                             selected:
                                 settings.autoSyncIntervalMinutes == minutes,
-                            label: Text(_intervalLabel(minutes)),
+                            label: Text(_intervalLabel(context, minutes)),
                             onSelected: (selected) async {
                               if (!selected) return;
                               await settingsController
@@ -478,7 +502,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                       key: const ValueKey('sync-now'),
                       onPressed: state.busy ? null : () => controller.syncNow(),
                       icon: const Icon(Icons.sync_rounded, size: 18),
-                      label: const Text('Синхронизировать сейчас'),
+                      label: Text(context.tr('Синхронизировать сейчас')),
                     ),
                     const SizedBox(height: OmniSpace.md),
                     _InfoBox(
@@ -494,8 +518,12 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Последняя синхронизация: '
-                            '${_formatSyncTimestamp(state.lastSyncedAtMs)}',
+                            context.trArgs('Последняя синхронизация: {0}', [
+                              _formatSyncTimestamp(
+                                context,
+                                state.lastSyncedAtMs,
+                              ),
+                            ]),
                             key: const ValueKey('sync-auto-status'),
                             style: const TextStyle(
                               fontSize: 11.5,
@@ -506,8 +534,10 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                             const SizedBox(height: OmniSpace.xxs),
                             Text(
                               state.lastAutoSyncError != null
-                                  ? 'Есть неотправленные изменения · ожидает сети'
-                                  : 'Есть неотправленные изменения',
+                                  ? context.tr(
+                                      'Есть неотправленные изменения · ожидает сети',
+                                    )
+                                  : context.tr('Есть неотправленные изменения'),
                               key: const ValueKey('sync-auto-pending'),
                               style: const TextStyle(
                                 fontSize: 11.5,
@@ -518,7 +548,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                           if ((state.autoSyncStatus ?? '').isNotEmpty) ...[
                             const SizedBox(height: OmniSpace.xxs),
                             Text(
-                              state.autoSyncStatus!,
+                              context.tr(state.autoSyncStatus!),
                               style: TextStyle(
                                 fontSize: 11,
                                 color: scheme.onSurfaceVariant,
@@ -528,7 +558,9 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                           if (state.lastAutoSyncError != null) ...[
                             const SizedBox(height: OmniSpace.xxs),
                             Text(
-                              'Ошибка: ${state.lastAutoSyncError}',
+                              context.trArgs('Ошибка: {0}', [
+                                state.lastAutoSyncError,
+                              ]),
                               key: const ValueKey('sync-auto-error'),
                               style: TextStyle(
                                 fontSize: 11,
@@ -543,9 +575,11 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                   ],
                 ),
               ),
-              const _SectionLabel('WebDAV и GitHub'),
+              _SectionLabel(context.tr('WebDAV и GitHub')),
               _GlassCard(
-                title: 'WebDAV (Nextcloud / OwnCloud / Яндекс.Диск WebDAV)',
+                title: context.tr(
+                  'WebDAV (Nextcloud / OwnCloud / Яндекс.Диск WebDAV)',
+                ),
                 icon: Icons.folder_shared_rounded,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -553,10 +587,10 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                     TextField(
                       key: const ValueKey('sync-webdav-url'),
                       controller: _webdavUrl,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         isDense: true,
-                        labelText: 'URL файла WebDAV',
-                        prefixIcon: Icon(Icons.link_rounded, size: 18),
+                        labelText: context.tr('URL файла WebDAV'),
+                        prefixIcon: const Icon(Icons.link_rounded, size: 18),
                       ),
                     ),
                     const SizedBox(height: OmniSpace.sm),
@@ -566,9 +600,9 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                           child: TextField(
                             key: const ValueKey('sync-webdav-user'),
                             controller: _webdavUser,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               isDense: true,
-                              labelText: 'WebDAV логин',
+                              labelText: context.tr('WebDAV логин'),
                             ),
                           ),
                         ),
@@ -578,9 +612,9 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                             key: const ValueKey('sync-webdav-password'),
                             controller: _webdavPassword,
                             obscureText: true,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               isDense: true,
-                              labelText: 'WebDAV пароль/токен',
+                              labelText: context.tr('WebDAV пароль/токен'),
                             ),
                           ),
                         ),
@@ -624,7 +658,9 @@ class _SyncPageState extends ConsumerState<SyncPage> {
               ),
               const SizedBox(height: OmniSpace.md),
               _GlassCard(
-                title: 'GitHub-репозиторий (токен с fine-grained contents)',
+                title: context.tr(
+                  'GitHub-репозиторий (токен с fine-grained contents)',
+                ),
                 icon: Icons.code_rounded,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -633,10 +669,10 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                       key: const ValueKey('sync-gh-token'),
                       controller: _ghToken,
                       obscureText: true,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         isDense: true,
-                        labelText: 'GitHub token (не сохраняется)',
-                        prefixIcon: Icon(Icons.key_rounded, size: 18),
+                        labelText: context.tr('GitHub token (не сохраняется)'),
+                        prefixIcon: const Icon(Icons.key_rounded, size: 18),
                       ),
                     ),
                     const SizedBox(height: OmniSpace.sm),
@@ -657,9 +693,9 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                           child: TextField(
                             key: const ValueKey('sync-gh-path'),
                             controller: _ghPath,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               isDense: true,
-                              labelText: 'Путь файла',
+                              labelText: context.tr('Путь файла'),
                             ),
                           ),
                         ),
@@ -672,9 +708,9 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                           width: 150,
                           child: TextField(
                             controller: _ghSha,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               isDense: true,
-                              labelText: 'SHA (опционально)',
+                              labelText: context.tr('SHA (опционально)'),
                             ),
                           ),
                         ),
@@ -682,9 +718,9 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                         Expanded(
                           child: TextField(
                             controller: _ghMessage,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               isDense: true,
-                              labelText: 'Коммит-сообщение',
+                              labelText: context.tr('Коммит-сообщение'),
                             ),
                           ),
                         ),
@@ -728,9 +764,9 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                   ],
                 ),
               ),
-              const _SectionLabel('Зашифрованный бэкап'),
+              _SectionLabel(context.tr('Зашифрованный бэкап')),
               _GlassCard(
-                title: 'Зашифрованный бэкап (Argon2id + AES-GCM)',
+                title: context.tr('Зашифрованный бэкап (Argon2id + AES-GCM)'),
                 icon: Icons.lock_rounded,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -739,10 +775,13 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                       key: const ValueKey('sync-backup-password'),
                       controller: _backupPassword,
                       obscureText: true,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         isDense: true,
-                        labelText: 'Пароль бэкапа',
-                        prefixIcon: Icon(Icons.lock_outline_rounded, size: 18),
+                        labelText: context.tr('Пароль бэкапа'),
+                        prefixIcon: const Icon(
+                          Icons.lock_outline_rounded,
+                          size: 18,
+                        ),
                       ),
                     ),
                     const SizedBox(height: OmniSpace.sm),
@@ -750,9 +789,9 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                       key: const ValueKey('sync-backup-plain'),
                       controller: _backupPlain,
                       maxLines: 3,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         isDense: true,
-                        labelText: 'JSON для шифрования',
+                        labelText: context.tr('JSON для шифрования'),
                       ),
                     ),
                     const SizedBox(height: OmniSpace.md),
@@ -766,7 +805,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                             _backupPassword.text,
                             _backupPlain.text,
                           ),
-                          child: const Text('Зашифровать'),
+                          child: Text(context.tr('Зашифровать')),
                         ),
                         OutlinedButton(
                           key: const ValueKey('sync-backup-decrypt'),
@@ -774,14 +813,16 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                             _backupPassword.text,
                             _backupEnvelope.text,
                           ),
-                          child: const Text('Расшифровать'),
+                          child: Text(context.tr('Расшифровать')),
                         ),
                       ],
                     ),
                     if (state.backupEnvelope.isNotEmpty) ...[
                       const SizedBox(height: OmniSpace.md),
                       Text(
-                        'Envelope (${state.backupEnvelope.length} символов)',
+                        context.trArgs('Envelope ({0} символов)', [
+                          state.backupEnvelope.length,
+                        ]),
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w600,
@@ -804,9 +845,11 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                       TextField(
                         controller: _backupEnvelope,
                         maxLines: 2,
-                        decoration: const InputDecoration(
+                        decoration: InputDecoration(
                           isDense: true,
-                          labelText: 'Вставьте envelope для расшифровки',
+                          labelText: context.tr(
+                            'Вставьте envelope для расшифровки',
+                          ),
                         ),
                       ),
                     ],
@@ -822,12 +865,15 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                   ],
                 ),
               ),
-              const _SectionLabel('LAN и Jam'),
+              _SectionLabel(context.tr('LAN и Jam')),
               _GlassCard(
-                title: 'LAN / Jam (HTTP loopback-совместимый LAN-сервер)',
-                subtitle:
-                    'Первый экран выступает хостом, остальные подключаются по адресу http://IP:порт. '
-                    'Пинг измеряет RTT и смещение часов.',
+                title: context.tr(
+                  'LAN / Jam (HTTP loopback-совместимый LAN-сервер)',
+                ),
+                subtitle: context.tr(
+                  'Первый экран выступает хостом, остальные подключаются по адресу http://IP:порт. '
+                  'Пинг измеряет RTT и смещение часов.',
+                ),
                 icon: Icons.wifi_tethering_rounded,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -840,9 +886,9 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                             key: const ValueKey('sync-lan-port'),
                             controller: _lanPort,
                             keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               isDense: true,
-                              labelText: 'Порт',
+                              labelText: context.tr('Порт'),
                             ),
                           ),
                         ),
@@ -850,9 +896,9 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                         Expanded(
                           child: TextField(
                             controller: _lanHost,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               isDense: true,
-                              labelText: 'Имя хоста',
+                              labelText: context.tr('Имя хоста'),
                             ),
                           ),
                         ),
@@ -864,7 +910,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                       selected: _lanUseTls,
                       onSelected: (value) => setState(() => _lanUseTls = value),
                       avatar: const Icon(Icons.https_rounded, size: 16),
-                      label: const Text('TLS (rustls + pin из пейринга)'),
+                      label: Text(context.tr('TLS (rustls + pin из пейринга)')),
                     ),
                     const SizedBox(height: OmniSpace.sm),
                     Wrap(
@@ -881,7 +927,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                                   useTls: _lanUseTls,
                                 ),
                           icon: const Icon(Icons.wifi_rounded, size: 18),
-                          label: const Text('Запустить LAN-сервер'),
+                          label: Text(context.tr('Запустить LAN-сервер')),
                         ),
                         OutlinedButton.icon(
                           key: const ValueKey('sync-lan-jam'),
@@ -894,7 +940,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                                   useTls: _lanUseTls,
                                 ),
                           icon: const Icon(Icons.groups_rounded, size: 18),
-                          label: const Text('Jam-хост'),
+                          label: Text(context.tr('Jam-хост')),
                         ),
                         OutlinedButton.icon(
                           key: const ValueKey('sync-lan-discover'),
@@ -904,18 +950,18 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                                   port: int.tryParse(_lanPort.text) ?? 8765,
                                 ),
                           icon: const Icon(Icons.radar_rounded, size: 18),
-                          label: const Text('Найти устройства'),
+                          label: Text(context.tr('Найти устройства')),
                         ),
                         OutlinedButton.icon(
                           key: const ValueKey('sync-lan-qr'),
                           onPressed: () => context.push('/qr'),
                           icon: const Icon(Icons.qr_code_2_rounded, size: 18),
-                          label: const Text('QR-пейринг'),
+                          label: Text(context.tr('QR-пейринг')),
                         ),
                         TextButton(
                           key: const ValueKey('sync-lan-stop'),
                           onPressed: controller.lanStop,
-                          child: const Text('Остановить'),
+                          child: Text(context.tr('Остановить')),
                         ),
                       ],
                     ),
@@ -927,9 +973,9 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                             : Icons.wifi_rounded,
                         color: scheme.secondary,
                         child: Text(
-                          '${state.lanAddress == null ? '' : 'Адрес: ${state.lanAddress} · '}'
+                          '${state.lanAddress == null ? '' : context.trArgs('Адрес: {0} · ', [state.lanAddress])}'
                           '${state.lanTls ? 'TLS · ' : ''}'
-                          '${state.jamActive ? 'Jam активен' : ''}',
+                          '${state.jamActive ? context.tr('Jam активен') : ''}',
                           style: const TextStyle(
                             fontSize: 11.5,
                             fontWeight: FontWeight.w600,
@@ -946,7 +992,9 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                               icon: Icons.key_rounded,
                               color: scheme.primary,
                               child: SelectableText(
-                                'Пейринг (QR): ${state.lanPairing}',
+                                context.trArgs('Пейринг (QR): {0}', [
+                                  state.lanPairing,
+                                ]),
                                 maxLines: 3,
                                 style: const TextStyle(
                                   fontSize: 10.5,
@@ -958,7 +1006,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                           const SizedBox(width: OmniSpace.xs),
                           IconButton(
                             key: const ValueKey('sync-lan-pairing-copy'),
-                            tooltip: 'Скопировать пейринг',
+                            tooltip: context.tr('Скопировать пейринг'),
                             icon: const Icon(Icons.copy_rounded, size: 18),
                             onPressed: () async {
                               await Clipboard.setData(
@@ -966,9 +1014,11 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                               );
                               if (!context.mounted) return;
                               ScaffoldMessenger.of(context).showSnackBar(
-                                const SnackBar(
+                                SnackBar(
                                   content: Text(
-                                    'Пейринг LAN скопирован в буфер обмена',
+                                    context.tr(
+                                      'Пейринг LAN скопирован в буфер обмена',
+                                    ),
                                   ),
                                 ),
                               );
@@ -999,10 +1049,10 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                     TextField(
                       key: const ValueKey('sync-lan-addr'),
                       controller: _lanAddr,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         isDense: true,
-                        labelText: 'Адрес хоста для клиента',
-                        prefixIcon: Icon(Icons.link_rounded, size: 18),
+                        labelText: context.tr('Адрес хоста для клиента'),
+                        prefixIcon: const Icon(Icons.link_rounded, size: 18),
                       ),
                     ),
                     const SizedBox(height: OmniSpace.sm),
@@ -1020,7 +1070,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                                   useTls: _lanUseTls,
                                 ),
                           icon: const Icon(Icons.autorenew_rounded, size: 18),
-                          label: const Text('Обновить пейринг сервера'),
+                          label: Text(context.tr('Обновить пейринг сервера')),
                         ),
                         OutlinedButton.icon(
                           key: const ValueKey('sync-lan-revoke-peer'),
@@ -1028,7 +1078,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                               ? null
                               : () => controller.revokePeer(_lanAddr.text),
                           icon: const Icon(Icons.link_off_rounded, size: 18),
-                          label: const Text('Отозвать устройство'),
+                          label: Text(context.tr('Отозвать устройство')),
                         ),
                       ],
                     ),
@@ -1039,10 +1089,15 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                           child: TextField(
                             key: const ValueKey('sync-lan-peer-pairing'),
                             controller: _peerPairing,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               isDense: true,
-                              labelText: 'Пейринг хоста (JSON из QR)',
-                              prefixIcon: Icon(Icons.key_rounded, size: 18),
+                              labelText: context.tr(
+                                'Пейринг хоста (JSON из QR)',
+                              ),
+                              prefixIcon: const Icon(
+                                Icons.key_rounded,
+                                size: 18,
+                              ),
                             ),
                           ),
                         ),
@@ -1055,7 +1110,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                                   _lanAddr.text,
                                   pairingJson: _peerPairing.text,
                                 ),
-                          child: const Text('Применить'),
+                          child: Text(context.tr('Применить')),
                         ),
                       ],
                     ),
@@ -1069,7 +1124,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                           onPressed: state.busy
                               ? null
                               : () => controller.lanGet(_lanAddr.text),
-                          child: const Text('Получить'),
+                          child: Text(context.tr('Получить')),
                         ),
                         OutlinedButton(
                           key: const ValueKey('sync-lan-ping'),
@@ -1096,7 +1151,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                                   jam: true,
                                 ),
                           icon: const Icon(Icons.sync_alt_rounded, size: 18),
-                          label: const Text('Jam с хостом'),
+                          label: Text(context.tr('Jam с хостом')),
                         ),
                         OutlinedButton.icon(
                           key: const ValueKey('sync-lan-apply'),
@@ -1107,7 +1162,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                             Icons.play_circle_outline_rounded,
                             size: 18,
                           ),
-                          label: const Text('← Принять и играть'),
+                          label: Text(context.tr('← Принять и играть')),
                         ),
                       ],
                     ),
@@ -1122,9 +1177,9 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Сейчас: ${state.lanState!.track?.title ?? state.lanState!.trackId ?? '—'}'
-                              ' · ${state.lanState!.isPlaying ? 'играет' : 'пауза'}'
-                              ' · ${state.lanState!.positionMs} мс · хост ${state.lanState!.hostName}',
+                              '${context.trArgs('Сейчас: {0}', [state.lanState!.track?.title ?? state.lanState!.trackId ?? '—'])}'
+                              ' · ${state.lanState!.isPlaying ? context.tr('играет') : context.tr('пауза')}'
+                              ' · ${context.trArgs('{0} мс', [state.lanState!.positionMs])} · ${context.trArgs('хост {0}', [state.lanState!.hostName])}',
                               style: const TextStyle(
                                 fontSize: 11.5,
                                 fontWeight: FontWeight.w600,
@@ -1140,14 +1195,14 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                                     _lanAddr.text,
                                     isPlaying: true,
                                   ),
-                                  child: const Text('Отметить playing'),
+                                  child: Text(context.tr('Отметить playing')),
                                 ),
                                 OutlinedButton(
                                   onPressed: () => controller.lanSetState(
                                     _lanAddr.text,
                                     isPlaying: false,
                                   ),
-                                  child: const Text('Отметить paused'),
+                                  child: Text(context.tr('Отметить paused')),
                                 ),
                               ],
                             ),
@@ -1158,7 +1213,10 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                     if (state.clock != null) ...[
                       const SizedBox(height: OmniSpace.sm),
                       Text(
-                        'RTT ${state.clock!.rttMs} мс · offset ${state.clock!.offsetMs} мс',
+                        context.trArgs('RTT {0} мс · offset {1} мс', [
+                          state.clock!.rttMs,
+                          state.clock!.offsetMs,
+                        ]),
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w600,
@@ -1280,7 +1338,7 @@ class _SyncHero extends StatelessWidget {
                     const SizedBox(width: OmniSpace.md),
                     Expanded(
                       child: Text(
-                        'Синхронизация, бэкап и LAN',
+                        context.tr('Синхронизация, бэкап и LAN'),
                         style: TextStyle(
                           fontSize: 30,
                           fontWeight: FontWeight.w800,
@@ -1294,7 +1352,9 @@ class _SyncHero extends StatelessWidget {
                 ),
                 const SizedBox(height: OmniSpace.sm),
                 Text(
-                  'Zero-knowledge сервер, WebDAV, GitHub, зашифрованный бэкап и LAN / Jam',
+                  context.tr(
+                    'Zero-knowledge сервер, WebDAV, GitHub, зашифрованный бэкап и LAN / Jam',
+                  ),
                   style: TextStyle(
                     fontSize: 13,
                     color: foreground.withValues(alpha: 0.78),
@@ -1310,17 +1370,17 @@ class _SyncHero extends StatelessWidget {
                           ? Icons.verified_user_rounded
                           : Icons.cloud_off_rounded,
                       label: connected
-                          ? 'Сессия: ${username ?? '—'}'
-                          : 'Нет активной сессии',
+                          ? context.trArgs('Сессия: {0}', [username ?? '—'])
+                          : context.tr('Нет активной сессии'),
                     ),
                     const _HeroPill(
                       icon: Icons.lock_rounded,
                       label: 'Argon2id + AES-GCM',
                     ),
                     if (jamActive)
-                      const _HeroPill(
+                      _HeroPill(
                         icon: Icons.groups_rounded,
-                        label: 'Jam активен',
+                        label: context.tr('Jam активен'),
                       ),
                   ],
                 ),

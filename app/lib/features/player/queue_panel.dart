@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../widgets/media_tile.dart';
 import '../../widgets/omni_artwork.dart';
@@ -102,7 +103,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                   ),
                   const SizedBox(height: OmniSpace.sm),
                   Text(
-                    'Очередь пуста',
+                    context.tr('Очередь пуста'),
                     style: TextStyle(
                       color: Colors.white.withValues(alpha: 0.60),
                       fontSize: 13,
@@ -154,7 +155,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
               const SizedBox(width: OmniSpace.xs),
               Expanded(
                 child: Text(
-                  'Очередь · ${queue.length}',
+                  context.trArgs('Очередь · {0}', [queue.length]),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
@@ -167,7 +168,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
               if (player.currentIndex >= 0 && queue.length > 3)
                 IconButton(
                   key: const ValueKey('player-queue-current'),
-                  tooltip: 'К текущему треку',
+                  tooltip: context.tr('К текущему треку'),
                   visualDensity: VisualDensity.compact,
                   iconSize: 19,
                   color: Colors.white.withValues(alpha: 0.70),
@@ -176,7 +177,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                 ),
               IconButton(
                 key: const ValueKey('player-queue-shuffle'),
-                tooltip: 'Перемешать очередь',
+                tooltip: context.tr('Перемешать очередь'),
                 visualDensity: VisualDensity.compact,
                 iconSize: 19,
                 color: Colors.white.withValues(alpha: 0.70),
@@ -192,7 +193,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                 ),
                 onPressed: queue.isEmpty ? null : controller.stop,
                 icon: const Icon(Icons.clear_all_rounded, size: 18),
-                label: const Text('Очистить'),
+                label: Text(context.tr('Очистить')),
               ),
             ],
           ),
@@ -210,7 +211,7 @@ class _QueuePanelState extends ConsumerState<QueuePanel> {
                 ),
                 onPressed: _openFullQueue,
                 icon: const Icon(Icons.expand_more_rounded, size: 18),
-                label: const Text('Показать все'),
+                label: Text(context.tr('Показать все')),
               ),
             ),
           ),
@@ -349,7 +350,7 @@ class _QueueTile extends StatelessWidget {
                     const SizedBox(height: 1),
                     Text(
                       item.artists.isEmpty
-                          ? 'Неизвестный исполнитель'
+                          ? context.tr('Неизвестный исполнитель')
                           : item.artists.join(', '),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -375,7 +376,7 @@ class _QueueTile extends StatelessWidget {
                 ),
               IconButton(
                 key: ValueKey('player-queue-remove-$index'),
-                tooltip: 'Убрать из очереди',
+                tooltip: context.tr('Убрать из очереди'),
                 visualDensity: VisualDensity.compact,
                 iconSize: 18,
                 color: Colors.white.withValues(alpha: 0.55),

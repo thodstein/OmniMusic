@@ -1183,3 +1183,87 @@ signature ... ED25519 SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`), по
   - `apksigner verify --verbose --print-certs --min-sdk-version 23`: v1=true, v2=true, v3=true;
     `CN=OmniMusic, OU=Personal, O=OmniMusic, L=Local, ST=Local, C=RU`, SHA-256
     `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5`.
+
+## 19. Релиз 1.0.0 — закрытие backlog §10: аккаунты сервисов, WebView-логины, Flow-тюнеры, чарты Apple, импорт плейлистов, RSS, локаль ru/en, микрофон (2027-01-01)
+
+### 19.1. Что сделано
+
+- **Rust `accounts` (новый крейт 0.10.0→1.0.0):** Spotify web-token (`sp_dc`/`sp_key`,
+  TOTP/base32/HMAC-SHA1), профиль, лайки, плейлисты, рекомендации, Canvas URL, color-lyrics,
+  `spotify_set_saved`; YouTube (валидация cookie c `SAPISID`, `SAPISIDHASH`, профиль, лайки,
+  плейлисты, история, `youtube_set_liked`); process-wide кэш Spotify-авторизации (nuance+token)
+  с ключом по хешу кредов и очисткой при смене кредов/logout.
+- **Rust `deezer_full`:** GraphQL pipe (`auth.deezer.com/login/arl`, `pipe.deezer.com`),
+  Flow-тюнеры, библиотека (избранное/плейлисты/треки), запись (`set_favorite`, create/add/remove
+  playlist), `deezer.log.listen`.
+- **Rust `sources`:** `charts.rs` (Deezer + Apple Music RSS, страна ISO-2 в любом регистре),
+  `youtube_rss.rs` (`@handle`/URL/`UC…`, Atom), `service_import.rs` + `playlist_import.rs`
+  (Spotify/Apple/Deezer/Tidal/Amazon, ручная валидация редиректов с лимитом 3 перехода без SSRF).
+- **Rust `core_api`/`uniffi_bridge`:** новые FRB-функции (аккаунты, Deezer, чарты/RSS/импорт,
+  `mic_fingerprint_pcm_json`), приватный `accounts_state.rs`, 35 новых UniFFI-обёрток.
+- **Flutter:** центр аккаунтов (Spotify/YouTube/Deezer-библиотека) с WebView-логинами
+  (Deezer/Qobuz/Spotify/YouTube, https-allowlist, очистка cookie после входа/logout, ручной ввод
+  на Windows), Flow-тюнеры в «Моей волне», провайдер/страна чартов на главной, импорт сервисных
+  плейлистов и YouTube RSS в «Инструментах», Canvas-видео Spotify в Now Playing, Spotify-лирика
+  как fallback, дедупликация импорта по `track_sources`, listen-log Deezer, автосдвиг лирики
+  при пропуске интро + переключатель, плавающий мини-плеер/ленточные полки/объяснение волны,
+  микрофонное распознавание (`record` + Chromaprint + AcoustID, остановка при уходе с экрана),
+  локализация ru/en (`app_ru.arb`/`app_en.arb` 1602 сообщения, `context.tr`/`trArgs`,
+  переключатель языка System/Русский/English).
+- **Native Android:** паритет всех фич (UniFFI-секции аккаунтов/Deezer Flow/библиотеки/импорта/
+  RSS/чарты/микрофон, Canvas-фон, WebView-логины с https-allowlist, защита от повтора отклонённого
+  секрета, дедупликация импорта, IO-поток, очистка cookie при logout, секреты вне
+  `rememberSaveable`, 145 новых строк ru/en с паритетом).
+- **Инструменты:** `cargo xtask l10n` (валидация ARB: паритет ключей, ru=identity, плейсхолдеры
+  `{n}`, запрет кириллицы в en и `@`-ключей; встраивание `l10n_catalog.g.dart`), шаг
+  `l10n:catalogs` в `check-all`, `cargo xtask codegen` обновлён (FRB + UniFFI).
+
+### 19.2. Проверки
+
+- `cargo xtask l10n` → `l10n: wrote app/lib/l10n/l10n_catalog.g.dart (1602 messages)`;
+  `cargo xtask l10n --check` → `l10n: 1602 message(s) valid; embedded English catalog in sync`.
+- `dart format --output=none --set-exit-if-changed lib test` → `Formatted 151 files (0 changed)`.
+- `flutter analyze --no-pub` → `No issues found!`.
+- `flutter test --no-pub --concurrency=1` → `03:21 +424: All tests passed!` (включая новые:
+  `accounts_settings_test` 59, `flow_tuners_charts_test` 18, `deezer_flow_charts_test` 5,
+  `service_import_test` 7, `spotify_canvas_test` 13, `mic_recognize_test` 19,
+  `lyrics_auto_offset_test` 9, `deezer_listen_log_test` 4, `l10n_test` 11, `l10n_switch_test` 1,
+  `web_login_allowlist_test`, `spotify_lyrics_test` 5, `ui_polish_test` 7).
+- `cargo xtask check-all` → **21/21 PASS**, `check-all: ALL PASSED`: `audit:*` (7), `db:migrations`,
+  `l10n:catalogs`, `validate:health-assets`, rust fmt/clippy xtask+rust_core+sync_server,
+  `rust:test (xtask)` 30, `rust:test (rust_core)` **694 теста в 69 бинарниках/сьютах, 0 failed**
+  (`accounts` 55: 29 unit + 17 spotify_mock + 9 youtube_mock; `deezer_full` 76+; `sources`
+  150 + 3 `import_public_api` + 23 mock; `network` 12; `core_api` 30; остальные как в 0.9.0),
+  `rust:test (sync_server)` 32, `flutter:analyze`, `flutter:test` (424).
+- Native: `.\gradlew.bat :app:testDebugUnitTest --offline` → `BUILD SUCCESSFUL`, 12 сьютов,
+  **115 JVM-тестов**, 0 failures/errors (`NativeAccountsCodecTest` 34, `LocalizationParityTest` 3).
+- `cargo xtask health-smoke` (live) → `health-smoke: all live checks OK`: Deezer Public API OK,
+  iTunes Search API OK, LRCLIB OK, Radio Browser DNS SRV + API OK (99517 станций), YouTube Music
+  InnerTube OK, JioSaavn OK, Monochrome OK.
+
+### 19.3. Ревью 1.0.0 и исправления
+
+Независимое ревью диффа 1.0.0 (read-only агент) дало 18 находок (3×P1, 7×P2, 8×P3); все
+исправлены в этом же цикле и покрыты тестами:
+
+- **P1:** allowlist https-хостов в Flutter-WebView + запрет `http/file/javascript/content` и
+  очистка cookie после входа/logout (`web_login_page.dart`, `accounts_controller.dart`,
+  `sources_controller.dart`, тесты `web_login_allowlist_test.dart`); убраны секреты из
+  `rememberSaveable` в native; нормализация регистра ISO-страны Apple Charts (`RU`→`ru`,
+  `charts.rs` + тесты).
+- **P2:** безопасные UTF-8 срезы cookie YouTube (без паники, тест с кириллицей); общий кэш
+  Spotify-авторизации (переиспользование nuance+token, сброс при смене кредов/logout, тесты
+  `spotify_mock`); guard против повторной отправки отклонённого секрета в native WebView;
+  дедупликация импорта аккаунтов по `track_sources` + переиспользование плейлиста (Flutter и
+  native) с тестами повторного импорта; native-импорт в `Dispatchers.IO`; остановка записи
+  микрофона при уходе с экрана (`abortOnDispose`, тест `leaving the screen...`); очистка cookie
+  WebView при logout всех 4 сервисов (Flutter и native).
+- **P3:** native Canvas не поглощает касания (`false` + `isClickable/isFocusable=false`);
+  ARB-ключи с ведущим `@` переименованы, валидатор `l10n.rs` их запрещает (`parse_arb`), тест в
+  `l10n_test.dart`; native `shouldOverrideUrlLoading` требует `https`; `autoLyricsOffset` получил
+  переключатель `settings-auto-lyrics-offset`; `spotify_lyrics_json` подключён как fallback в
+  пайплайн лирики (синхронные/несинхронные строки, кэш, тесты `spotify_lyrics_test.dart`) + фикс
+  приоритета `lyricsError`; native `applyDeezerArl/applyQobuzToken` пробрасывают ошибку
+  `configureStoredSources`; ручная валидация редиректов импорта (SSRF) в `network`/`service_import`.
+
+После исправлений все проверки §19.2 перезапущены и зелёные.

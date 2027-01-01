@@ -352,12 +352,17 @@ List<RichLyricsWord> proportionalWords(RichLyricsLine line) {
   return List.unmodifiable(words);
 }
 
-/// Formats the lyric offset in seconds for the header control (`+0.5 с`, `-1.0 с`, `0.0 с`).
-String formatLyricsOffset(int offsetMs) {
+/// Formats the numeric part of the lyric offset (`+0.5`, `-1.0`, `0.0`) without a unit, so
+/// callers can append a localised unit suffix.
+String formatLyricsOffsetValue(int offsetMs) {
   final seconds = offsetMs / 1000.0;
   final sign = offsetMs > 0 ? '+' : (offsetMs < 0 ? '-' : '');
-  return '$sign${seconds.abs().toStringAsFixed(1)} с';
+  return '$sign${seconds.abs().toStringAsFixed(1)}';
 }
+
+/// Formats the lyric offset in seconds for the header control (`+0.5 с`, `-1.0 с`, `0.0 с`).
+String formatLyricsOffset(int offsetMs) =>
+    '${formatLyricsOffsetValue(offsetMs)} с';
 
 /// Validates an OpenAI-compatible AI translation endpoint: `https://` is required, plain
 /// `http://` is accepted only for loopback hosts (local models), matching the Rust core.

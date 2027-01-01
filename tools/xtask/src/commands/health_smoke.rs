@@ -120,6 +120,12 @@ fn validate_endpoints(root: &Path) -> Vec<String> {
     };
     for group in [
         "deezer",
+        "deezer_media",
+        "spotify",
+        "apple_music",
+        "apple_charts",
+        "tidal",
+        "amazon_music",
         "itunes",
         "musicbrainz",
         "ytm",
@@ -156,8 +162,18 @@ fn validate_endpoints(root: &Path) -> Vec<String> {
             issues.push(format!("endpoints.meta.{group}.route is required"));
         }
     }
-    // Newer source groups must always declare an https base_url AND an https mirrors array.
-    for group in ["jiosaavn", "monochrome", "qobuz"] {
+    // Newer source/account groups must always declare an https base_url AND an https mirrors array.
+    for group in [
+        "jiosaavn",
+        "monochrome",
+        "qobuz",
+        "deezer_media",
+        "spotify",
+        "apple_music",
+        "apple_charts",
+        "tidal",
+        "amazon_music",
+    ] {
         let Some(entry) = meta.get(group).and_then(Value::as_object) else {
             continue;
         };

@@ -3,7 +3,9 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/artwork_palette.dart';
+import '../core/l10n.dart';
 import '../core/omni_tokens.dart';
+import '../core/source_labels.dart';
 import '../features/player/player_controller.dart';
 import '../features/playlists/playlist_actions.dart';
 import 'omni_artwork.dart';
@@ -112,7 +114,7 @@ class _EmptyState extends StatelessWidget {
             ),
             const SizedBox(height: OmniSpace.xl),
             Text(
-              'Ничего не играет',
+              context.tr('Ничего не играет'),
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 15.5,
@@ -123,7 +125,7 @@ class _EmptyState extends StatelessWidget {
             ),
             const SizedBox(height: OmniSpace.xs),
             Text(
-              'Выберите трек, включите волну или радио',
+              context.tr('Выберите трек, включите волну или радио'),
               textAlign: TextAlign.center,
               style: TextStyle(
                 fontSize: 12,
@@ -226,7 +228,7 @@ class _PanelContent extends ConsumerWidget {
               const SizedBox(width: OmniSpace.sm),
               Expanded(
                 child: Text(
-                  'СЕЙЧАС ИГРАЕТ',
+                  context.tr('СЕЙЧАС ИГРАЕТ'),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -239,7 +241,7 @@ class _PanelContent extends ConsumerWidget {
               ),
               IconButton(
                 key: const ValueKey('now-panel-open'),
-                tooltip: 'Открыть плеер',
+                tooltip: context.tr('Открыть плеер'),
                 visualDensity: VisualDensity.compact,
                 onPressed: () => context.push('/player'),
                 icon: const Icon(Icons.open_in_full_rounded, size: 18),
@@ -323,9 +325,18 @@ class _PanelContent extends ConsumerWidget {
                     children: [
                       if (item.sourceBadge != null &&
                           item.sourceBadge!.trim().isNotEmpty)
-                        _SourceBadge(label: item.sourceBadge!),
+                        _SourceBadge(
+                          label: localizedSourceBadge(
+                            item.sourceBadge!,
+                            tr: context.tr,
+                            trArgs: context.trArgs,
+                          ),
+                        ),
                       if (player.resolvedSourceId == 'preview')
-                        _SourceBadge(label: 'Превью 30 с', highlighted: true),
+                        _SourceBadge(
+                          label: context.tr('Превью 30 с'),
+                          highlighted: true,
+                        ),
                     ],
                   ),
                 ],
@@ -372,7 +383,7 @@ class _PanelContent extends ConsumerWidget {
                   children: [
                     IconButton(
                       key: const ValueKey('now-panel-prev'),
-                      tooltip: 'Предыдущий',
+                      tooltip: context.tr('Предыдущий'),
                       iconSize: 28,
                       onPressed: controller.previous,
                       icon: const Icon(Icons.skip_previous_rounded),
@@ -437,7 +448,7 @@ class _PanelContent extends ConsumerWidget {
                     const SizedBox(width: OmniSpace.md),
                     IconButton(
                       key: const ValueKey('now-panel-next'),
-                      tooltip: 'Следующий',
+                      tooltip: context.tr('Следующий'),
                       iconSize: 28,
                       onPressed: controller.next,
                       icon: const Icon(Icons.skip_next_rounded),
@@ -460,7 +471,7 @@ class _PanelContent extends ConsumerWidget {
                     children: [
                       IconButton(
                         key: const ValueKey('now-panel-lyrics'),
-                        tooltip: 'Текст',
+                        tooltip: context.tr('Текст'),
                         visualDensity: VisualDensity.compact,
                         onPressed: controller.toggleLyrics,
                         icon: Icon(
@@ -474,8 +485,8 @@ class _PanelContent extends ConsumerWidget {
                       IconButton(
                         key: const ValueKey('now-panel-love'),
                         tooltip: favorite
-                            ? 'Убрать из избранного'
-                            : 'В избранное',
+                            ? context.tr('Убрать из избранного')
+                            : context.tr('В избранное'),
                         visualDensity: VisualDensity.compact,
                         onPressed: canFavorite
                             ? controller.toggleFavorite
@@ -490,7 +501,7 @@ class _PanelContent extends ConsumerWidget {
                       const SizedBox(width: OmniSpace.xs),
                       IconButton(
                         key: const ValueKey('now-panel-playlist'),
-                        tooltip: 'Добавить в плейлист',
+                        tooltip: context.tr('Добавить в плейлист'),
                         visualDensity: VisualDensity.compact,
                         onPressed: () =>
                             showAddToPlaylistDialog(context, ref, item),
@@ -502,7 +513,7 @@ class _PanelContent extends ConsumerWidget {
                 if (upcoming.isNotEmpty) ...[
                   const SizedBox(height: OmniSpace.lg),
                   Text(
-                    'Далее',
+                    context.tr('Далее'),
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
@@ -645,7 +656,7 @@ class _ErrorCard extends StatelessWidget {
           const SizedBox(width: OmniSpace.sm),
           Expanded(
             child: Text(
-              message,
+              context.tr(message),
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -664,7 +675,7 @@ class _ErrorCard extends StatelessWidget {
               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             ),
             onPressed: onRetry,
-            child: const Text('Повторить'),
+            child: Text(context.tr('Повторить')),
           ),
         ],
       ),

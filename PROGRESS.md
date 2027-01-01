@@ -74,6 +74,70 @@ Metrolist, Namida, SimpMusic, OuterTune, MusicPod):
   (tag `v0.3.0`). Внешние ограничения: устройство/DHU/AVRCP, `ffmpeg`/`fpcalc`/AcoustID key,
   бенчмарки 10k, пользовательские ключи Last.fm, упрощённый native OPML/плейлисты.
 
+## 1.0.0 — закрытие backlog §10: аккаунты сервисов, WebView-логины, Flow-тюнеры, чарты Apple, импорт плейлистов, RSS, локализация ru/en, микрофон (2027-01-01)
+
+Цель: выполнить весь backlog `docs/PLAN_0_5.md` §10 (п. 1–5) на production-уровне, без «частично».
+
+- **WebView-логины (Flutter + native):** Deezer (`deezer.com/login`, cookie `arl`), Qobuz
+  (`play.qobuz.com/login`, JS-скан `localStorage`/`sessionStorage`/`document.cookie` на
+  `user_auth_token`), Spotify (`accounts.spotify.com`, `sp_dc`/`sp_key`), YouTube Music (Google
+  ServiceLogin, cookie `SAPISID`); allowlist https-хостов, отключение file/content-доступа,
+  очистка cookie WebView после входа и при logout; ручной ввод на Windows/desktop; в Flutter —
+  MethodChannel `dev.thodstein.omnimusic/cookies` в `MainActivity.kt`. Валидация только через
+  Rust, секреты только в secure storage.
+- **Deezer full (ARL):** GraphQL pipe (`auth.deezer.com/login/arl?jo=p&rto=c&i=c`,
+  `pipe.deezer.com/api`, renew/401-retry), серверные Flow-тюнеры (`deezer_flow_tuners_json`,
+  `deezer_flow_tracks_with_tuner`), библиотека (избранное/плейлисты/треки), запись
+  (`deezer_set_favorite`, `deezer_create_playlist`, `deezer_add_to_playlist`,
+  `deezer_remove_from_playlist`), `deezer_log_listen` (тумблер «Журнал прослушиваний Deezer»,
+  вызов из плеера Flutter и native `onMediaItemTransition`).
+- **Spotify-аккаунт:** отдельный крейт `rust_core/crates/accounts` (TOTP/base32/HMAC-SHA1,
+  `sp_dc`/`sp_key`, профиль, лайки, плейлисты, рекомендации, Canvas URL, color-lyrics,
+  `spotify_set_saved`), общий кэш авторизации на процесс (не долбит GitHub gist на каждый вызов),
+  Flutter/native UI (секции аккаунтов, Canvas-видео в Now Playing / карточке native, Spotify-
+  лирика как fallback в пайплайне лирики).
+- **YouTube-аккаунт:** SAPISID-валидация, `SAPISIDHASH`, профиль, лайки/плейлисты/история,
+  `youtube_set_liked` — по явным кнопкам в Flutter и native.
+- **Чарты и RSS:** `ChartProvider::{Deezer,AppleMusic}` (`catalog_charts_provider`, Apple RSS
+  `rss.applemarketingtools.com`, страна ISO-2 в любом регистре), переключатель провайдера/страны
+  на главной Flutter и в WaveTab native; `youtube_rss_fetch` (`@handle`/URL/`UC…`) + UI списка
+  видео и сохранения в плейлист.
+- **Импорт плейлистов Spotify/Apple Music/Deezer/Tidal/Amazon Music:** `detect_service_link_json`
+  (без сети) + `import_service_playlist` (публичные ссылки, фикстуры, ручная проверка редиректов
+  без SSRF), импорт в локальную БД с дедупликацией треков (`track_sources`) и переиспользованием
+  плейлиста (Flutter и native), в native — вне UI-потока (`Dispatchers.IO`).
+- **Лирика:** автосдвиг таймингов при пропуске интро SponsorBlock (`computeLyricsAutoOffsetMs`,
+  `autoLyricsOffset`, бейдж «Авто … (интро)», переключатель в настройках), tap-to-seek/караоке
+  учитывают суммарный offset.
+- **UI/UX-полировка:** плавающий перетаскиваемый мини-плеер (`floatingMiniPlayer`), ленточные
+  акценты полок (`ribbonShelves`), объяснение алгоритма волны + пресеты «Фокус/Открытия/Комфорт»
+  - текущие настройки волны.
+- **Микрофонное распознавание:** `mic_fingerprint_pcm_json` (Chromaprint без `fpcalc`), запись PCM
+  `record` в Flutter и `AudioRecord` в native, AcoustID-поиск, авто-стоп 10 с, `RECORD_AUDIO`,
+  остановка записи при уходе с экрана (Flutter) и `DisposableEffect` (native), «Найти и включить».
+- **Локализация ru/en (ARB):** `app/lib/l10n/app_ru.arb` + `app_en.arb` (~1600 сообщений, ru —
+  язык-источник, fallback на исходную строку), `context.tr`/`trArgs`, `cargo xtask l10n`
+  (валидация паритета/плейсхолдеров/кириллицы/`@`-ключей + встраивание английского каталога в
+  Dart), шаг `l10n:catalogs` в `check-all`, переключатель языка System/Русский/English,
+  `GlobalMaterialLocalizations`/`GlobalWidgetsLocalizations`/`GlobalCupertinoLocalizations`.
+- **Native Android паритет:** 35 новых UniFFI-обёрток в `OmniCore.kt`, секции аккаунтов/Deezer
+  Flow/библиотеки/импорта/RSS/микрофона, Canvas-фон, чарты, 145 новых строк ru/en
+  (`strings_1_0.xml` + `values-en`), `LocalizationParityTest`, JVM-тесты (см. ниже).
+- **Проверки 1.0.0:** `cargo xtask check-all` — **21/21 PASS** (`check-all: ALL PASSED`):
+  Rust `rust_core` **694 теста** в 69 бинарниках/сьютах, `xtask` 30, `sync_server` 32, 0 failed;
+  Flutter — **424 теста** (`flutter test --no-pub --concurrency=1`), `flutter analyze` чисто;
+  `l10n:catalogs` (1602 сообщения в синхроне); native — **115 JVM-тестов** в 12 сьютах
+  (`:app:testDebugUnitTest --offline`, `LocalizationParityTest` 3/3); `cargo xtask health-smoke`
+  (live) — все 7 источников OK; ревью 1.0.0 (P1–P3) закрыто (см. `docs/VERIFICATION.md` §19.3);
+  релиз `1.0.0` (tag `v1.0.0`). Provenance — `THIRD_PARTY_NOTICES.md`.
+- **Честные ограничения 1.0.0:** живые аккаунты сервисов и реальный микрофон в среде сборки
+  недоступны (mock/fixture-тесты); WebView-рендер на устройстве не проверялся; серверное Deezer
+  History API отсутствует в донорах; на Windows нет встроенного WebView-логина (ручной ввод);
+  динамические сообщения об ошибках с подстановками и ошибки Rust-ядра на английской локали
+  остаются на русском; Qobuz-токен из WebView зависит от структуры localStorage веб-плеера
+  (fallback — ручной ввод); Canvas в native выводится в карточке «Сейчас играет»; внешние
+  ограничения прежние (устройство/DHU/AVRCP, живой YouTube из РФ).
+
 ## 0.9.0 — источники полных треков: JioSaavn, Deezer full (ARL/Blowfish/Flow), Qobuz FLAC, Monochrome FLAC; максимум из OpenDeezer/ReFreezer/Spotui/Muzify/NouTube/Metrolist (2027-01-01)
 
 Цель: убрать зависимость от 30-сек превью и взять максимум функций/настроек из перечисленных

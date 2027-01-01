@@ -1,0 +1,31 @@
+{
+  "data": [
+    {
+      "id": "1550545",
+      "attributes": {
+        "name": "Discovery",
+        "artistName": "Daft Punk",
+        "trackCount": 2,
+        "artwork": {
+          "url": "https://is1-ssl.mzstatic.com/image/thumb/album/{w}x{h}bb.jpg"
+        }
+      },
+      "relationships": {
+        "tracks": {
+          "data": [
+            {
+              "id": "1550546",
+              "attributes": {
+                "name": "One More Time",
+                "artistName": "Daft Punk",
+                "albumName": "Discovery",
+                "durationInMillis": 320000
+              }
+            }
+          ],
+          "next": "/v1/catalog/gb/albums/1550545/tracks?offset=1"
+        }
+      }
+    }
+  ]
+}

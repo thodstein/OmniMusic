@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/app_settings.dart';
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../widgets/media_tile.dart';
 import 'player_controller.dart';
@@ -35,7 +36,7 @@ class CarModePage extends ConsumerWidget {
         actions: [
           IconButton(
             key: const ValueKey('car-mode-exit'),
-            tooltip: 'Выйти из Car Mode',
+            tooltip: context.tr('Выйти из Car Mode'),
             iconSize: 28,
             onPressed: () =>
                 ref.read(appSettingsProvider.notifier).setCarMode(false),
@@ -147,7 +148,7 @@ class CarModePage extends ConsumerWidget {
                                     ),
                                     const SizedBox(height: OmniSpace.lg),
                                     Text(
-                                      item?.title ?? 'Нет трека',
+                                      item?.title ?? context.tr('Нет трека'),
                                       textAlign: TextAlign.center,
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
@@ -162,7 +163,9 @@ class CarModePage extends ConsumerWidget {
                                     const SizedBox(height: OmniSpace.sm),
                                     Text(
                                       item == null
-                                          ? 'Выберите трек или радиостанцию'
+                                          ? context.tr(
+                                              'Выберите трек или радиостанцию',
+                                            )
                                           : item.artists.join(', '),
                                       textAlign: TextAlign.center,
                                       maxLines: 2,
@@ -226,7 +229,7 @@ class CarModePage extends ConsumerWidget {
                           child: _CarButton(
                             key: const ValueKey('car-prev'),
                             icon: Icons.skip_previous_rounded,
-                            label: 'Назад',
+                            label: context.tr('Назад'),
                             onPressed: controller.previous,
                           ),
                         ),
@@ -238,7 +241,9 @@ class CarModePage extends ConsumerWidget {
                             icon: player.audio.playing
                                 ? Icons.pause_rounded
                                 : Icons.play_arrow_rounded,
-                            label: player.audio.playing ? 'Пауза' : 'Играть',
+                            label: player.audio.playing
+                                ? context.tr('Пауза')
+                                : context.tr('Играть'),
                             highlighted: true,
                             onPressed: controller.togglePlayPause,
                           ),
@@ -248,7 +253,7 @@ class CarModePage extends ConsumerWidget {
                           child: _CarButton(
                             key: const ValueKey('car-next'),
                             icon: Icons.skip_next_rounded,
-                            label: 'Вперёд',
+                            label: context.tr('Вперёд'),
                             onPressed: controller.next,
                           ),
                         ),

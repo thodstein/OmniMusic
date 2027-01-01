@@ -2031,9 +2031,489 @@ impl NativeCore {
         let mode = parse_mode(&mode)?;
         let tracks =
             block_on(core_api::api::catalog_charts(mode, socks_port)).map_err(bridge_err)?;
-        let native: Vec<NativeTrack> = tracks.into_iter().map(map_track).collect();
-        serde_json::to_string(&native).map_err(|e| bridge_err(e.to_string()))
+        tracks_json(tracks)
     }
+
+    // ---- 1.0.0: extended Deezer, accounts, charts providers, RSS, service import, microphone ----
+
+    /// Deezer Flow tuners as JSON (`[{"id","title"}]`).
+    pub fn deezer_flow_tuners_json(
+        &self,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        block_on(core_api::api::deezer_flow_tuners_json(mode, socks_port)).map_err(bridge_err)
+    }
+
+    /// Deezer Flow tracks for an optional tuner id as `Vec<NativeTrack>` JSON.
+    pub fn deezer_flow_tracks_with_tuner_json(
+        &self,
+        limit: u32,
+        tuner: Option<String>,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let tracks = block_on(core_api::api::deezer_flow_tracks_with_tuner(
+            limit, tuner, mode, socks_port,
+        ))
+        .map_err(bridge_err)?;
+        tracks_json(tracks)
+    }
+
+    /// Signed-in Deezer favorite tracks as `Vec<NativeTrack>` JSON.
+    pub fn deezer_fetch_favorites_json(
+        &self,
+        limit: u32,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let tracks = block_on(core_api::api::deezer_fetch_favorites(
+            limit, mode, socks_port,
+        ))
+        .map_err(bridge_err)?;
+        tracks_json(tracks)
+    }
+
+    /// Signed-in Deezer playlists as JSON (`[{"id","title",...}]`).
+    pub fn deezer_fetch_playlists_json(
+        &self,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        block_on(core_api::api::deezer_fetch_playlists_json(mode, socks_port)).map_err(bridge_err)
+    }
+
+    /// Tracks of one Deezer playlist as `Vec<NativeTrack>` JSON.
+    pub fn deezer_fetch_playlist_tracks_json(
+        &self,
+        playlist_id: String,
+        limit: u32,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let tracks = block_on(core_api::api::deezer_fetch_playlist_tracks(
+            playlist_id,
+            limit,
+            mode,
+            socks_port,
+        ))
+        .map_err(bridge_err)?;
+        tracks_json(tracks)
+    }
+
+    /// Adds or removes a Deezer track from the user's favorites.
+    pub fn deezer_set_favorite(
+        &self,
+        track_id: String,
+        liked: bool,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<(), BridgeError> {
+        let mode = parse_mode(&mode)?;
+        block_on(core_api::api::deezer_set_favorite(
+            track_id, liked, mode, socks_port,
+        ))
+        .map_err(bridge_err)
+    }
+
+    /// Creates a Deezer playlist from optional track ids and returns the new playlist id.
+    pub fn deezer_create_playlist(
+        &self,
+        title: String,
+        track_ids: Vec<String>,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        block_on(core_api::api::deezer_create_playlist(
+            title, track_ids, mode, socks_port,
+        ))
+        .map_err(bridge_err)
+    }
+
+    /// Adds tracks to an existing Deezer playlist.
+    pub fn deezer_add_to_playlist(
+        &self,
+        playlist_id: String,
+        track_ids: Vec<String>,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<(), BridgeError> {
+        let mode = parse_mode(&mode)?;
+        block_on(core_api::api::deezer_add_to_playlist(
+            playlist_id,
+            track_ids,
+            mode,
+            socks_port,
+        ))
+        .map_err(bridge_err)
+    }
+
+    /// Removes tracks from an existing Deezer playlist.
+    pub fn deezer_remove_from_playlist(
+        &self,
+        playlist_id: String,
+        track_ids: Vec<String>,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<(), BridgeError> {
+        let mode = parse_mode(&mode)?;
+        block_on(core_api::api::deezer_remove_from_playlist(
+            playlist_id,
+            track_ids,
+            mode,
+            socks_port,
+        ))
+        .map_err(bridge_err)
+    }
+
+    /// Reports one listen of a Deezer track.
+    pub fn deezer_log_listen(
+        &self,
+        track_id: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<(), BridgeError> {
+        let mode = parse_mode(&mode)?;
+        block_on(core_api::api::deezer_log_listen(track_id, mode, socks_port)).map_err(bridge_err)
+    }
+
+    /// Stores validated Spotify/YouTube credentials without network I/O; returns status JSON.
+    pub fn accounts_configure(
+        &self,
+        spotify_sp_dc: String,
+        spotify_sp_key: String,
+        youtube_cookie: String,
+    ) -> Result<String, BridgeError> {
+        block_on(core_api::api::accounts_configure(
+            spotify_sp_dc,
+            spotify_sp_key,
+            youtube_cookie,
+        ))
+        .map_err(bridge_err)
+    }
+
+    /// Account status JSON (`spotify` / `youtube`: configured, profile, error).
+    pub fn accounts_status_json(&self) -> String {
+        core_api::api::accounts_status_json()
+    }
+
+    /// Logs in to Spotify with the web cookie pair and returns the profile JSON.
+    pub fn spotify_login(
+        &self,
+        sp_dc: String,
+        sp_key: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        block_on(core_api::api::spotify_login(
+            sp_dc, sp_key, mode, socks_port,
+        ))
+        .map_err(bridge_err)
+    }
+
+    /// Clears the Spotify session and returns the account status JSON.
+    pub fn spotify_logout(&self) -> String {
+        core_api::api::spotify_logout()
+    }
+
+    /// Signed-in Spotify profile JSON.
+    pub fn spotify_profile(
+        &self,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        block_on(core_api::api::spotify_profile(mode, socks_port)).map_err(bridge_err)
+    }
+
+    /// Spotify saved tracks as `Vec<NativeTrack>` JSON.
+    pub fn spotify_saved_tracks_json(
+        &self,
+        limit: u32,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let tracks = block_on(core_api::api::spotify_saved_tracks(limit, mode, socks_port))
+            .map_err(bridge_err)?;
+        tracks_json(tracks)
+    }
+
+    /// Spotify playlists as JSON (`[{"id","name",...}]`).
+    pub fn spotify_playlists_json(
+        &self,
+        limit: u32,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        block_on(core_api::api::spotify_playlists_json(
+            limit, mode, socks_port,
+        ))
+        .map_err(bridge_err)
+    }
+
+    /// Tracks of one Spotify playlist as `Vec<NativeTrack>` JSON.
+    pub fn spotify_playlist_tracks_json(
+        &self,
+        playlist_id: String,
+        limit: u32,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let tracks = block_on(core_api::api::spotify_playlist_tracks(
+            playlist_id,
+            limit,
+            mode,
+            socks_port,
+        ))
+        .map_err(bridge_err)?;
+        tracks_json(tracks)
+    }
+
+    /// Spotify recommendations for seed tracks/artists as `Vec<NativeTrack>` JSON.
+    #[allow(clippy::too_many_arguments)]
+    pub fn spotify_recommendations_json(
+        &self,
+        seed_tracks: Vec<String>,
+        seed_artists: Vec<String>,
+        limit: u32,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let tracks = block_on(core_api::api::spotify_recommendations(
+            seed_tracks,
+            seed_artists,
+            limit,
+            mode,
+            socks_port,
+        ))
+        .map_err(bridge_err)?;
+        tracks_json(tracks)
+    }
+
+    /// Spotify Canvas video URL for a track id, when the track has one.
+    pub fn spotify_canvas_url(
+        &self,
+        track_id: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<Option<String>, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        block_on(core_api::api::spotify_canvas_url(
+            track_id, mode, socks_port,
+        ))
+        .map_err(bridge_err)
+    }
+
+    /// Spotify color-lyrics payload (`{synced, sync_type, language, lines}`) serialized as JSON.
+    pub fn spotify_lyrics_json(
+        &self,
+        track_id: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<Option<String>, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        block_on(core_api::api::spotify_lyrics_json(
+            track_id, mode, socks_port,
+        ))
+        .map_err(bridge_err)
+    }
+
+    /// Adds or removes a track from the Spotify "Liked Songs" library.
+    pub fn spotify_set_saved(
+        &self,
+        track_id: String,
+        saved: bool,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<(), BridgeError> {
+        let mode = parse_mode(&mode)?;
+        block_on(core_api::api::spotify_set_saved(
+            track_id, saved, mode, socks_port,
+        ))
+        .map_err(bridge_err)
+    }
+
+    /// Validates and stores a YouTube cookie header (requires SAPISID) and returns profile JSON.
+    pub fn youtube_login(
+        &self,
+        cookie: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        block_on(core_api::api::youtube_login(cookie, mode, socks_port)).map_err(bridge_err)
+    }
+
+    /// Clears the YouTube session and returns the account status JSON.
+    pub fn youtube_logout(&self) -> String {
+        core_api::api::youtube_logout()
+    }
+
+    /// Signed-in YouTube profile JSON.
+    pub fn youtube_profile(
+        &self,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        block_on(core_api::api::youtube_profile(mode, socks_port)).map_err(bridge_err)
+    }
+
+    /// YouTube liked songs as `Vec<NativeTrack>` JSON.
+    pub fn youtube_liked_songs_json(
+        &self,
+        limit: u32,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let tracks = block_on(core_api::api::youtube_liked_songs(limit, mode, socks_port))
+            .map_err(bridge_err)?;
+        tracks_json(tracks)
+    }
+
+    /// YouTube playlists as JSON (`[{"id","title",...}]`).
+    pub fn youtube_playlists_json(
+        &self,
+        limit: u32,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        block_on(core_api::api::youtube_playlists_json(
+            limit, mode, socks_port,
+        ))
+        .map_err(bridge_err)
+    }
+
+    /// Tracks of one YouTube playlist as `Vec<NativeTrack>` JSON.
+    pub fn youtube_playlist_tracks_json(
+        &self,
+        playlist_id: String,
+        limit: u32,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let tracks = block_on(core_api::api::youtube_playlist_tracks(
+            playlist_id,
+            limit,
+            mode,
+            socks_port,
+        ))
+        .map_err(bridge_err)?;
+        tracks_json(tracks)
+    }
+
+    /// YouTube listening history as `Vec<NativeTrack>` JSON.
+    pub fn youtube_history_json(
+        &self,
+        limit: u32,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let tracks = block_on(core_api::api::youtube_history(limit, mode, socks_port))
+            .map_err(bridge_err)?;
+        tracks_json(tracks)
+    }
+
+    /// Likes or unlikes a YouTube video.
+    pub fn youtube_set_liked(
+        &self,
+        video_id: String,
+        liked: bool,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<(), BridgeError> {
+        let mode = parse_mode(&mode)?;
+        block_on(core_api::api::youtube_set_liked(
+            video_id, liked, mode, socks_port,
+        ))
+        .map_err(bridge_err)
+    }
+
+    /// Latest uploads of a YouTube channel (`@handle`, channel URL or `UC...`) as JSON.
+    pub fn youtube_rss_fetch_json(
+        &self,
+        input: String,
+        limit: u32,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let tracks = block_on(core_api::api::youtube_rss_fetch(
+            input, limit, mode, socks_port,
+        ))
+        .map_err(bridge_err)?;
+        tracks_json(tracks)
+    }
+
+    /// Imports a public playlist link from Spotify/Apple Music/Deezer/Tidal/Amazon Music.
+    pub fn import_service_playlist_json(
+        &self,
+        input: String,
+        limit: u32,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let imported = block_on(core_api::api::import_service_playlist(
+            input, limit, mode, socks_port,
+        ))
+        .map_err(bridge_err)?;
+        serde_json::to_string(&imported).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    /// Detects a supported streaming service link without network I/O.
+    pub fn detect_service_link_json(&self, input: String) -> Option<String> {
+        core_api::api::detect_service_link_json(input)
+    }
+
+    /// Charts for an explicit provider (`"deezer"` or `"apple"`), as `Vec<NativeTrack>` JSON.
+    pub fn catalog_charts_provider_json(
+        &self,
+        provider: String,
+        country: Option<String>,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let tracks = block_on(core_api::api::catalog_charts_provider(
+            provider, country, mode, socks_port,
+        ))
+        .map_err(bridge_err)?;
+        tracks_json(tracks)
+    }
+
+    /// Chromaprint fingerprint of mono 16-bit PCM captured from the microphone.
+    pub fn mic_fingerprint_pcm_json(
+        &self,
+        pcm_le_bytes: Vec<u8>,
+        sample_rate: u32,
+    ) -> Result<String, BridgeError> {
+        block_on(core_api::api::mic_fingerprint_pcm_json(
+            pcm_le_bytes,
+            sample_rate,
+        ))
+        .map_err(bridge_err)
+    }
+}
+
+fn tracks_json(tracks: Vec<CanonicalTrack>) -> Result<String, BridgeError> {
+    let native: Vec<NativeTrack> = tracks.into_iter().map(map_track).collect();
+    serde_json::to_string(&native).map_err(|e| bridge_err(e.to_string()))
 }
 
 fn which_binary(name: &str) -> Option<PathBuf> {

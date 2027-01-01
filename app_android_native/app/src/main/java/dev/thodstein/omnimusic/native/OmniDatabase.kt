@@ -570,6 +570,44 @@ internal class OmniDatabase private constructor(
         return id
     }
 
+    /**
+     * Returns the id of the oldest non-smart local playlist named [name], or `null` when no
+     * playlist matches. Used to reuse an existing playlist instead of importing a duplicate.
+     */
+    fun findPlaylistByName(name: String): String? {
+        val normalized = normalizePlaylistName(name)
+        if (normalized.isEmpty()) return null
+        return synchronized(lock) {
+            helper.readableDatabase
+                .rawQuery(
+                    "SELECT id FROM playlists WHERE is_smart = 0 AND name = ? " +
+                        "ORDER BY created_at_ms ASC, id ASC LIMIT 1",
+                    arrayOf(normalized),
+                ).use { c -> if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() } else null }
+        }
+    }
+
+    /**
+     * Returns the existing local track id linked to [sourceId]/[remoteId] in `track_sources`, or
+     * `null` when no track matches. URL-like remote ids are rejected.
+     */
+    fun findTrackIdBySourceRemoteId(
+        sourceId: String,
+        remoteId: String,
+    ): String? {
+        val source = sourceId.trim()
+        val remote = remoteId.trim()
+        if (source.isEmpty() || remote.isEmpty() || remote.contains("://")) return null
+        return synchronized(lock) {
+            helper.readableDatabase
+                .rawQuery(
+                    "SELECT track_id FROM track_sources WHERE source_id = ? AND remote_id = ? " +
+                        "ORDER BY track_id ASC LIMIT 1",
+                    arrayOf(source, remote),
+                ).use { c -> if (c.moveToFirst()) c.getString(0)?.takeIf { it.isNotBlank() } else null }
+        }
+    }
+
     fun deletePlaylist(id: String) {
         synchronized(lock) {
             // playlist_tracks cascades via foreign keys.

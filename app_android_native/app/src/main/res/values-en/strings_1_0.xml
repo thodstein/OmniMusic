@@ -1,0 +1,167 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- WebView login (Deezer / Qobuz / Spotify / YouTube) -->
+    <string name="web_login_title_deezer">Deezer sign-in</string>
+    <string name="web_login_title_qobuz">Qobuz sign-in</string>
+    <string name="web_login_title_spotify">Spotify sign-in</string>
+    <string name="web_login_title_youtube">YouTube Music sign-in</string>
+    <string name="web_login_back">Back</string>
+    <string name="web_login_loading">Loading page…</string>
+    <string name="web_login_waiting">Waiting for sign-in… Sign in and stay on this page</string>
+    <string name="web_login_found">Credentials captured, verifying…</string>
+    <string name="web_login_hint_deezer">Sign in to Deezer — the ARL cookie is stored automatically</string>
+    <string name="web_login_hint_qobuz">Sign in to Qobuz — the token is stored automatically</string>
+    <string name="web_login_hint_spotify">Sign in to Spotify — the sp_dc cookie is stored automatically</string>
+    <string name="web_login_hint_youtube">Sign in to your Google account — the YouTube Music cookie is stored automatically</string>
+    <string name="web_login_open_deezer">Sign in via WebView</string>
+    <string name="web_login_open_qobuz">Sign in via WebView</string>
+    <string name="web_login_open_spotify">Sign in via WebView</string>
+    <string name="web_login_open_youtube">Sign in via WebView</string>
+    <string name="web_login_no_credentials">No credentials found — try signing in again</string>
+    <string name="web_login_blocked">Navigation to an external site is blocked</string>
+    <string name="web_login_manual_toggle">Manual entry</string>
+    <string name="web_login_error_fmt">Error: %1$s</string>
+
+    <!-- Streaming accounts (shared) -->
+    <string name="accounts_hint">Secrets are stored only in the Android Keystore (SecureSecretStore)</string>
+    <string name="accounts_status_configured">Configured (profile not loaded)</string>
+    <string name="accounts_status_off">Not connected</string>
+    <string name="accounts_status_connected">Connected: %1$s</string>
+    <string name="accounts_refresh_status">Refresh status</string>
+    <string name="accounts_busy">Working…</string>
+    <string name="accounts_logged_in">Signed in</string>
+    <string name="accounts_logged_out">Signed out</string>
+    <string name="accounts_profile_updated">Profile updated</string>
+
+    <!-- Spotify -->
+    <string name="spotify_section_title">Spotify</string>
+    <string name="spotify_sp_dc_label">sp_dc cookie</string>
+    <string name="spotify_sp_key_label">sp_key cookie (optional)</string>
+    <string name="spotify_login_action">Sign in to Spotify</string>
+    <string name="spotify_logout_action">Sign out of Spotify</string>
+    <string name="spotify_import_saved">Import liked songs</string>
+    <string name="spotify_imported_count">Tracks imported: %1$d</string>
+    <string name="spotify_playlists_load">Load playlists</string>
+    <string name="spotify_playlists_empty">No playlists</string>
+    <string name="spotify_playlist_import">Import to local library</string>
+    <string name="spotify_playlist_imported">Playlist "%1$s": added %2$d of %3$d</string>
+    <string name="spotify_recommendations">Recommendations</string>
+    <string name="spotify_recommendations_no_seed">No Spotify ids in favorites — import your Spotify liked songs</string>
+    <string name="spotify_recommendations_done">Recommendations: %1$d</string>
+    <string name="spotify_set_saved">Like on Spotify</string>
+    <string name="spotify_unset_saved">Unlike on Spotify</string>
+    <string name="spotify_canvas_toggle">Canvas art (Spotify video background)</string>
+    <string name="spotify_canvas_hint">Show looping Canvas video in the Now Playing card</string>
+    <!-- YouTube Music account -->
+    <string name="youtube_section_title">YouTube Music</string>
+    <string name="youtube_cookie_label">Cookie (SAPISID or __Secure-3PAPISID)</string>
+    <string name="youtube_login_action">Sign in to YouTube</string>
+    <string name="youtube_logout_action">Sign out of YouTube</string>
+    <string name="youtube_import_liked">Import liked songs</string>
+    <string name="youtube_playlists_load">Load playlists</string>
+    <string name="youtube_playlists_empty">No playlists</string>
+    <string name="youtube_playlist_import">Import to local library</string>
+    <string name="youtube_import_history">Import history</string>
+    <string name="youtube_history_done">History: %1$d tracks</string>
+    <string name="youtube_set_liked">Like on YouTube</string>
+    <string name="youtube_unset_liked">Unlike on YouTube</string>
+    <string name="youtube_liked_imported">Liked songs imported: %1$d</string>
+    <string name="youtube_rss_title">YouTube channel RSS</string>
+    <string name="youtube_rss_input_label">@handle, channel URL or UC id</string>
+    <string name="youtube_rss_fetch">Load latest videos</string>
+    <string name="youtube_rss_empty">No videos in this channel</string>
+    <string name="youtube_rss_done">Videos: %1$d</string>
+    <string name="youtube_rss_need_input">Enter a @handle, channel link or UC id</string>
+    <string name="youtube_rss_save_playlist">Save as playlist</string>
+    <string name="youtube_rss_playlist_name">YouTube RSS: %1$s</string>
+
+    <!-- External service playlist import -->
+    <string name="service_import_title">Service playlist import</string>
+    <string name="service_import_input_label">Spotify / Apple Music / Deezer / Tidal / Amazon Music link</string>
+    <string name="service_import_detect">Detect service</string>
+    <string name="service_import_detected">Service: %1$s · kind: %2$s</string>
+    <string name="service_import_unsupported">Unsupported link</string>
+    <string name="service_import_action">Import playlist</string>
+    <string name="service_import_done">Imported: %1$s, %2$d of %3$d tracks</string>
+    <string name="service_import_empty">No tracks in the import</string>
+    <string name="service_import_name_label">Local playlist name (optional)</string>
+    <string name="service_import_need_input">Paste a playlist or track link</string>
+
+    <!-- Charts provider / country -->
+    <string name="charts_title">Charts</string>
+    <string name="charts_provider_label">Provider</string>
+    <string name="charts_provider_deezer">Deezer</string>
+    <string name="charts_provider_apple">Apple Music</string>
+    <string name="charts_country_label">Country (ISO-2 for Apple Music)</string>
+    <string name="charts_refresh">Refresh charts</string>
+    <string name="charts_empty">Charts are empty</string>
+    <string name="charts_unavailable">Charts unavailable</string>
+
+    <!-- Deezer Flow tuners and library -->
+    <string name="deezer_section_title">Deezer: Flow and library</string>
+    <string name="deezer_flow_button">Deezer Flow</string>
+    <string name="deezer_flow_tuners_load">Load Flow tuners</string>
+    <string name="deezer_flow_tuners_empty">No tuners available</string>
+    <string name="deezer_flow_tuners_loaded">Tuners: %1$d</string>
+    <string name="deezer_flow_tuner_none">No tuner</string>
+    <string name="deezer_flow_with_tuner">Flow with selected tuner</string>
+    <string name="deezer_flow_loaded">Flow tracks: %1$d</string>
+    <string name="deezer_flow_need_login">Sign in to Deezer to use Flow</string>
+    <string name="deezer_lib_favorites_import">Import Deezer favorites</string>
+    <string name="deezer_lib_imported_count">Tracks imported: %1$d</string>
+    <string name="deezer_lib_playlists_load">Load Deezer playlists</string>
+    <string name="deezer_lib_playlists_empty">No playlists</string>
+    <string name="deezer_lib_playlist_import">Import to local library</string>
+    <string name="deezer_lib_playlist_tracks_load">Load playlist tracks</string>
+    <string name="deezer_lib_playlist_tracks_loaded">Playlist tracks: %1$d</string>
+    <string name="deezer_lib_select_all">Select all</string>
+    <string name="deezer_lib_clear_selection">Clear selection</string>
+    <string name="deezer_lib_create_label">New Deezer playlist title</string>
+    <string name="deezer_lib_create">Create Deezer playlist</string>
+    <string name="deezer_lib_created">Deezer playlist created: %1$s</string>
+    <string name="deezer_lib_add_selected">Add selected to Deezer playlist</string>
+    <string name="deezer_lib_remove_selected">Remove selected from Deezer playlist</string>
+    <string name="deezer_lib_added_count">Tracks added: %1$d</string>
+    <string name="deezer_lib_removed_count">Tracks removed: %1$d</string>
+    <string name="deezer_lib_need_login">Sign in to Deezer in the sources section</string>
+    <string name="deezer_lib_no_tracks">No tracks</string>
+    <string name="deezer_lib_set_favorite">Like on Deezer</string>
+    <string name="deezer_lib_unset_favorite">Unlike on Deezer</string>
+    <string name="deezer_lib_favorite_set">Deezer favorite updated</string>
+    <string name="deezer_lib_log_listen">Deezer listen log (deezer.log.listen)</string>
+    <string name="deezer_lib_log_listen_hint">Report listens to Deezer for tracks with a Deezer id</string>
+    <string name="deezer_lib_playlist_target">Deezer playlist for add/remove</string>
+    <string name="deezer_lib_select_hint">Select tracks for playlist operations</string>
+
+    <!-- Microphone recognition -->
+    <string name="mic_title">Microphone recognition</string>
+    <string name="mic_hint">Record up to 10 seconds of music — AcoustID will identify the track</string>
+    <string name="mic_start">Record</string>
+    <string name="mic_stop">Stop</string>
+    <string name="mic_recording">Recording… %1$d s left</string>
+    <string name="mic_processing">Recognizing…</string>
+    <string name="mic_permission_denied">RECORD_AUDIO permission was denied</string>
+    <string name="mic_no_match">No matches found</string>
+    <string name="mic_match_found">Found: %1$s</string>
+    <string name="mic_match_score">Match: %1$d%%</string>
+    <string name="mic_play_found">Find and play</string>
+    <string name="mic_searching">Searching the catalog…</string>
+    <string name="mic_search_empty">Track not found in the catalog</string>
+    <string name="mic_too_short">Recording is too short</string>
+    <string name="mic_error_fmt">Microphone error: %1$s</string>
+
+    <!-- Local playlist names for account imports -->
+    <string name="deezer_favorites_playlist_name">Deezer: Favorites</string>
+    <string name="deezer_playlist_import_name_fmt">Deezer: %1$s</string>
+    <string name="spotify_liked_playlist_name">Spotify: Liked Songs</string>
+    <string name="spotify_playlist_import_name_fmt">Spotify: %1$s</string>
+    <string name="youtube_liked_playlist_name">YouTube: Liked</string>
+    <string name="youtube_history_playlist_name">YouTube: History</string>
+    <string name="youtube_playlist_import_name_fmt">YouTube: %1$s</string>
+
+    <string name="playlist_saved_count">Playlist "%1$s": %2$d tracks</string>
+
+    <!-- Shared track actions -->
+    <string name="common_play">Play</string>
+    <string name="common_queue">Add to queue</string>
+</resources>

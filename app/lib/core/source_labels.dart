@@ -20,6 +20,24 @@ const List<String> _priorityLabels = [
   'MusicBrainz',
 ];
 
+/// Prefix of the dynamic radio source badge built by `PlayerQueueItem.fromRadio`
+/// (`Радио · RU`).
+const String _radioBadgePrefix = 'Радио · ';
+
+/// Translates a source badge on the display side through the caller-provided [tr] / [trArgs]
+/// helpers. Plain badges are translated by their exact source text; the dynamic radio badge
+/// keeps a localisable template (`Радио · {0}`) with the country code as its argument.
+String localizedSourceBadge(
+  String badge, {
+  required String Function(String source) tr,
+  required String Function(String template, List<Object?> args) trArgs,
+}) {
+  if (badge.startsWith(_radioBadgePrefix)) {
+    return trArgs('Радио · {0}', [badge.substring(_radioBadgePrefix.length)]);
+  }
+  return tr(badge);
+}
+
 String? _matchLabel(String rawKey) {
   final key = rawKey.toLowerCase();
   if (key == 'youtube' || key == 'ytm' || key.contains('youtube')) {

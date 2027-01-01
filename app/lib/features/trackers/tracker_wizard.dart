@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/app_settings.dart';
+import '../../core/l10n.dart';
 import '../../core/public_keys.dart';
 import '../../core/secret_store.dart';
 import 'tracker_controller.dart';
@@ -158,7 +159,9 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
       if (!mounted) return;
       setState(() {
         _lastFmStatus = null;
-        _lastFmError = 'Время ожидания подтверждения Last.fm истекло — начните вход заново';
+        _lastFmError = context.tr(
+          'Время ожидания подтверждения Last.fm истекло — начните вход заново',
+        );
       });
     });
   }
@@ -175,7 +178,7 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
     setState(() {
       _lastFmStarting = true;
       _lastFmError = null;
-      _lastFmStatus = 'Получаем токен Last.fm…';
+      _lastFmStatus = context.tr('Получаем токен Last.fm…');
     });
     try {
       final controller = ref.read(trackerControllerProvider.notifier);
@@ -187,18 +190,23 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
         _lastFmApiKey = start.apiKey;
         _lastFmApiSecret = start.apiSecret;
         _lastFmAuthUrl = start.authUrl;
-        _lastFmStatus = 'Откройте страницу Last.fm, подтвердите доступ и нажмите «Я подтвердил».';
+        _lastFmStatus = context.tr(
+          'Откройте страницу Last.fm, подтвердите доступ и нажмите «Я подтвердил».',
+        );
       });
       final opened = await _openUrl(start.authUrl);
       if (!mounted) return;
       if (!opened) {
         setState(
-          () => _lastFmError =
-              'Не удалось открыть браузер — скопируйте ссылку вручную.',
+          () => _lastFmError = context.tr(
+            'Не удалось открыть браузер — скопируйте ссылку вручную.',
+          ),
         );
       } else if (Platform.isAndroid) {
         setState(
-          () => _lastFmStatus = 'Ссылка скопирована в буфер обмена — откройте её в браузере и подтвердите доступ.',
+          () => _lastFmStatus = context.tr(
+            'Ссылка скопирована в буфер обмена — откройте её в браузере и подтвердите доступ.',
+          ),
         );
       }
       _startPolling();
@@ -235,13 +243,14 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
             _lastFmChecking = false;
             _lastFmToken = null;
             _lastFmAuthUrl = null;
-            _lastFmStatus = outcome.message ?? 'Last.fm подключён';
+            _lastFmStatus = outcome.message ?? context.tr('Last.fm подключён');
           });
         case LastFmWebAuthStatus.pending:
           setState(() {
             _lastFmChecking = false;
             _lastFmStatus =
-                outcome.message ?? 'Ожидаем подтверждение на сайте Last.fm…';
+                outcome.message ??
+                context.tr('Ожидаем подтверждение на сайте Last.fm…');
           });
         case LastFmWebAuthStatus.failed:
           _stopPolling();
@@ -249,7 +258,8 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
             _lastFmChecking = false;
             _lastFmStatus = null;
             _lastFmError =
-                outcome.message ?? 'Не удалось получить сессию Last.fm';
+                outcome.message ??
+                context.tr('Не удалось получить сессию Last.fm');
           });
       }
     } catch (error) {
@@ -266,7 +276,7 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
     final password = _lastfmPassword.text;
     if (username.isEmpty || password.isEmpty) {
       setState(() {
-        _lastFmError = 'Укажите логин и пароль Last.fm';
+        _lastFmError = context.tr('Укажите логин и пароль Last.fm');
         _lastFmStatus = null;
       });
       return;
@@ -274,7 +284,7 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
     setState(() {
       _lastFmStarting = true;
       _lastFmError = null;
-      _lastFmStatus = 'Вход в Last.fm…';
+      _lastFmStatus = context.tr('Вход в Last.fm…');
     });
     try {
       final controller = ref.read(trackerControllerProvider.notifier);
@@ -291,7 +301,9 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
       setState(() {
         _lastFmStarting = false;
         _lastFmError = failed ? tracker.error : null;
-        _lastFmStatus = failed ? null : (tracker.info ?? 'Last.fm подключён');
+        _lastFmStatus = failed
+            ? null
+            : (tracker.info ?? context.tr('Last.fm подключён'));
       });
     } catch (error) {
       _lastfmPassword.clear();
@@ -310,7 +322,7 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
     if (!mounted) return;
     if (text.isEmpty) {
       setState(() {
-        _listenbrainzError = 'Буфер обмена пуст';
+        _listenbrainzError = context.tr('Буфер обмена пуст');
         _listenbrainzStatus = null;
       });
       return;
@@ -318,8 +330,9 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
     _listenbrainzToken.text = text;
     setState(() {
       _listenbrainzError = null;
-      _listenbrainzStatus =
-          'Токен вставлен из буфера — нажмите «Проверить и сохранить»';
+      _listenbrainzStatus = context.tr(
+        'Токен вставлен из буфера — нажмите «Проверить и сохранить»',
+      );
     });
   }
 
@@ -329,14 +342,20 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
     if (!mounted) return;
     setState(() {
       if (!opened) {
-        _listenbrainzError =
-            'Не удалось открыть браузер — откройте вручную: $url';
+        _listenbrainzError = context.trArgs(
+          'Не удалось открыть браузер — откройте вручную: {0}',
+          [url],
+        );
         return;
       }
       _listenbrainzError = null;
       _listenbrainzStatus = Platform.isAndroid
-          ? 'Ссылка скопирована в буфер обмена — откройте её в браузере, скопируйте токен и вставьте сюда.'
-          : 'ListenBrainz → Settings → API tokens: скопируйте пользовательский токен.';
+          ? context.tr(
+              'Ссылка скопирована в буфер обмена — откройте её в браузере, скопируйте токен и вставьте сюда.',
+            )
+          : context.tr(
+              'ListenBrainz → Settings → API tokens: скопируйте пользовательский токен.',
+            );
     });
   }
 
@@ -345,7 +364,7 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
     final token = _listenbrainzToken.text.trim();
     if (token.isEmpty) {
       setState(() {
-        _listenbrainzError = 'Введите токен ListenBrainz';
+        _listenbrainzError = context.tr('Введите токен ListenBrainz');
         _listenbrainzStatus = null;
       });
       return;
@@ -353,7 +372,7 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
     setState(() {
       _listenbrainzBusy = true;
       _listenbrainzError = null;
-      _listenbrainzStatus = 'Проверяем токен ListenBrainz…';
+      _listenbrainzStatus = context.tr('Проверяем токен ListenBrainz…');
     });
     final outcome = await ref
         .read(trackerControllerProvider.notifier)
@@ -372,13 +391,20 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
     if (!mounted) return;
     setState(() {
       if (!opened) {
-        _acoustidError = 'Не удалось открыть браузер — откройте вручную: $url';
+        _acoustidError = context.trArgs(
+          'Не удалось открыть браузер — откройте вручную: {0}',
+          [url],
+        );
         return;
       }
       _acoustidError = null;
       _acoustidStatus = Platform.isAndroid
-          ? 'Ссылка скопирована в буфер обмена — получите personal user key на acoustid.org/api-keys и вставьте его сюда.'
-          : 'Создайте application и скопируйте personal user key на acoustid.org/api-keys.';
+          ? context.tr(
+              'Ссылка скопирована в буфер обмена — получите personal user key на acoustid.org/api-keys и вставьте его сюда.',
+            )
+          : context.tr(
+              'Создайте application и скопируйте personal user key на acoustid.org/api-keys.',
+            );
     });
   }
 
@@ -397,9 +423,11 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
       setState(() {
         _acoustidBusy = false;
         _acoustidStatus = key.isEmpty
-            ? 'Ключ AcoustID очищен'
-            : 'Ключ AcoustID сохранён и будет отправлен как user=<key> при распознавании. '
-                  'Если AcoustID вернёт ошибку 21 (user_key_required), проверьте ключ на acoustid.org/api-keys.';
+            ? context.tr('Ключ AcoustID очищен')
+            : context.tr(
+                'Ключ AcoustID сохранён и будет отправлен как user=<key> при распознавании. '
+                'Если AcoustID вернёт ошибку 21 (user_key_required), проверьте ключ на acoustid.org/api-keys.',
+              );
       });
     } catch (error) {
       if (!mounted) return;
@@ -433,10 +461,10 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
                     color: Theme.of(context).colorScheme.primary,
                   ),
                   const SizedBox(width: 10),
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'Мастер подключения трекеров',
-                      style: TextStyle(
+                      context.tr('Мастер подключения трекеров'),
+                      style: const TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w800,
                       ),
@@ -444,7 +472,7 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
                   ),
                   IconButton(
                     key: const ValueKey('tracker-wizard-close'),
-                    tooltip: 'Закрыть',
+                    tooltip: context.tr('Закрыть'),
                     onPressed: () => Navigator.of(context).pop(),
                     icon: const Icon(Icons.close_rounded),
                   ),
@@ -494,17 +522,21 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
         children: [
           Text(
             tracker.lastfmConfigured
-                ? 'Last.fm подключён: ${tracker.lastfmUsername}'
-                : 'Last.fm не настроен',
+                ? context.trArgs('Last.fm подключён: {0}', [
+                    tracker.lastfmUsername,
+                  ])
+                : context.tr('Last.fm не настроен'),
             key: const ValueKey('tracker-wizard-lastfm-state'),
             style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 8),
-          const Text(
-            'Вход через браузер: приложение получит токен, откроет страницу Last.fm '
-            'для подтверждения и сохранит только session key в защищённом хранилище. '
-            'Пароль не сохраняется.',
-            style: TextStyle(fontSize: 12, height: 1.35),
+          Text(
+            context.tr(
+              'Вход через браузер: приложение получит токен, откроет страницу Last.fm '
+              'для подтверждения и сохранит только session key в защищённом хранилище. '
+              'Пароль не сохраняется.',
+            ),
+            style: const TextStyle(fontSize: 12, height: 1.35),
           ),
           const SizedBox(height: 12),
           Wrap(
@@ -512,7 +544,7 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
             children: [
               ChoiceChip(
                 key: const ValueKey('tracker-wizard-lastfm-mode-web'),
-                label: const Text('Через браузер'),
+                label: Text(context.tr('Через браузер')),
                 selected: !_lastFmPasswordMode,
                 onSelected: (_) => setState(() {
                   _lastFmPasswordMode = false;
@@ -521,7 +553,7 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
               ),
               ChoiceChip(
                 key: const ValueKey('tracker-wizard-lastfm-mode-password'),
-                label: const Text('Пароль'),
+                label: Text(context.tr('Пароль')),
                 selected: _lastFmPasswordMode,
                 onSelected: (_) => setState(() {
                   _lastFmPasswordMode = true;
@@ -538,7 +570,7 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
               key: const ValueKey('tracker-wizard-lastfm-web-login'),
               onPressed: busy ? null : _startLastFmWebAuth,
               icon: const Icon(Icons.login_rounded, size: 18),
-              label: const Text('Войти через Last.fm'),
+              label: Text(context.tr('Войти через Last.fm')),
             ),
             if (_lastFmAuthUrl != null) ...[
               const SizedBox(height: 12),
@@ -570,12 +602,16 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
                       _openUrl(_lastFmAuthUrl!).then((opened) {
                         if (!mounted) return;
                         setState(() {
-                          _lastFmError = opened ? null : 'Не удалось открыть браузер — скопируйте ссылку вручную.';
+                          _lastFmError = opened
+                              ? null
+                              : context.tr(
+                                  'Не удалось открыть браузер — скопируйте ссылку вручную.',
+                                );
                         });
                       }),
                     ),
                     icon: const Icon(Icons.open_in_browser_rounded, size: 18),
-                    label: const Text('Открыть страницу'),
+                    label: Text(context.tr('Открыть страницу')),
                   ),
                   FilledButton.icon(
                     key: const ValueKey('tracker-wizard-lastfm-confirm'),
@@ -583,7 +619,7 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
                         ? null
                         : () => unawaited(_checkLastFmSession()),
                     icon: const Icon(Icons.check_rounded, size: 18),
-                    label: const Text('Я подтвердил'),
+                    label: Text(context.tr('Я подтвердил')),
                   ),
                 ],
               ),
@@ -592,9 +628,9 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
             TextField(
               key: const ValueKey('tracker-wizard-lastfm-username'),
               controller: _lastfmUser,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 isDense: true,
-                labelText: 'Last.fm логин',
+                labelText: context.tr('Last.fm логин'),
               ),
             ),
             const SizedBox(height: 10),
@@ -602,9 +638,9 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
               key: const ValueKey('tracker-wizard-lastfm-password'),
               controller: _lastfmPassword,
               obscureText: true,
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 isDense: true,
-                labelText: 'Last.fm пароль (не сохраняется)',
+                labelText: context.tr('Last.fm пароль (не сохраняется)'),
               ),
               onSubmitted: (_) => unawaited(_loginLastFmWithPassword()),
             ),
@@ -615,13 +651,15 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
                   ? null
                   : () => unawaited(_loginLastFmWithPassword()),
               icon: const Icon(Icons.key_rounded, size: 18),
-              label: const Text('Войти по паролю'),
+              label: Text(context.tr('Войти по паролю')),
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Пароль используется только для получения session key и сразу '
-              'очищается; в хранилище остаётся только session key.',
-              style: TextStyle(fontSize: 11.5),
+            Text(
+              context.tr(
+                'Пароль используется только для получения session key и сразу '
+                'очищается; в хранилище остаётся только session key.',
+              ),
+              style: const TextStyle(fontSize: 11.5),
             ),
           ],
           _WizardMessage(text: _lastFmStatus, isError: false),
@@ -640,25 +678,29 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
         children: [
           Text(
             tracker.listenbrainzConfigured
-                ? 'ListenBrainz подключён: ${tracker.listenbrainzUsername}'
-                : 'ListenBrainz не настроен',
+                ? context.trArgs('ListenBrainz подключён: {0}', [
+                    tracker.listenbrainzUsername,
+                  ])
+                : context.tr('ListenBrainz не настроен'),
             key: const ValueKey('tracker-wizard-listenbrainz-state'),
             style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 8),
-          const Text(
-            'У ListenBrainz для скробблинга нет OAuth — нужен пользовательский токен '
-            'из настроек ListenBrainz (Settings → API tokens). Проверка выполняется '
-            'одним запросом validate-token (лимит 1 запрос/с), токен сохраняется '
-            'только в защищённом хранилище.',
-            style: TextStyle(fontSize: 12, height: 1.35),
+          Text(
+            context.tr(
+              'У ListenBrainz для скробблинга нет OAuth — нужен пользовательский токен '
+              'из настроек ListenBrainz (Settings → API tokens). Проверка выполняется '
+              'одним запросом validate-token (лимит 1 запрос/с), токен сохраняется '
+              'только в защищённом хранилище.',
+            ),
+            style: const TextStyle(fontSize: 12, height: 1.35),
           ),
           const SizedBox(height: 12),
           OutlinedButton.icon(
             key: const ValueKey('tracker-wizard-listenbrainz-open'),
             onPressed: () => unawaited(_openListenbrainzSettings()),
             icon: const Icon(Icons.open_in_browser_rounded, size: 18),
-            label: const Text('Открыть настройки ListenBrainz'),
+            label: Text(context.tr('Открыть настройки ListenBrainz')),
           ),
           const SizedBox(height: 12),
           TextField(
@@ -679,7 +721,7 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
                 key: const ValueKey('tracker-wizard-listenbrainz-paste'),
                 onPressed: () => unawaited(_pasteListenbrainzToken()),
                 icon: const Icon(Icons.content_paste_rounded, size: 18),
-                label: const Text('Вставить из буфера'),
+                label: Text(context.tr('Вставить из буфера')),
               ),
               FilledButton.icon(
                 key: const ValueKey('tracker-wizard-listenbrainz-save'),
@@ -687,7 +729,7 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
                     ? null
                     : () => unawaited(_connectListenbrainz()),
                 icon: const Icon(Icons.verified_rounded, size: 18),
-                label: const Text('Проверить и сохранить'),
+                label: Text(context.tr('Проверить и сохранить')),
               ),
             ],
           ),
@@ -710,25 +752,27 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
         children: [
           Text(
             hasPersonalKey
-                ? 'AcoustID user key сохранён'
-                : 'AcoustID user key не указан',
+                ? context.tr('AcoustID user key сохранён')
+                : context.tr('AcoustID user key не указан'),
             key: const ValueKey('tracker-wizard-acoustid-state'),
             style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
           ),
           const SizedBox(height: 8),
-          const Text(
-            'С 2027 года AcoustID требует персональный user key вместе со встроенным '
-            'ключом приложения (иначе ошибка 21 user_key_required). Ключ отправляется '
-            'как параметр user=<key> при распознавании и хранится только в защищённом '
-            'хранилище.',
-            style: TextStyle(fontSize: 12, height: 1.35),
+          Text(
+            context.tr(
+              'С 2027 года AcoustID требует персональный user key вместе со встроенным '
+              'ключом приложения (иначе ошибка 21 user_key_required). Ключ отправляется '
+              'как параметр user=<key> при распознавании и хранится только в защищённом '
+              'хранилище.',
+            ),
+            style: const TextStyle(fontSize: 12, height: 1.35),
           ),
           const SizedBox(height: 12),
           OutlinedButton.icon(
             key: const ValueKey('tracker-wizard-acoustid-open'),
             onPressed: () => unawaited(_openAcoustidKeys()),
             icon: const Icon(Icons.open_in_browser_rounded, size: 18),
-            label: const Text('Открыть acoustid.org/api-keys'),
+            label: Text(context.tr('Открыть acoustid.org/api-keys')),
           ),
           const SizedBox(height: 12),
           TextField(
@@ -747,15 +791,17 @@ class _TrackerWizardState extends ConsumerState<TrackerWizard>
                 ? null
                 : () => unawaited(_saveAcoustidKey()),
             icon: const Icon(Icons.save_rounded, size: 18),
-            label: const Text('Проверить и сохранить'),
+            label: Text(context.tr('Проверить и сохранить')),
           ),
           const SizedBox(height: 8),
-          const Text(
-            'Отдельного эндпоинта проверки user key нет: ключ сохраняется и '
-            'проверяется при первом распознавании. При ошибке 21 '
-            '(user_key_required) будет показана подсказка со ссылкой на '
-            'acoustid.org/api-keys.',
-            style: TextStyle(fontSize: 11.5),
+          Text(
+            context.tr(
+              'Отдельного эндпоинта проверки user key нет: ключ сохраняется и '
+              'проверяется при первом распознавании. При ошибке 21 '
+              '(user_key_required) будет показана подсказка со ссылкой на '
+              'acoustid.org/api-keys.',
+            ),
+            style: const TextStyle(fontSize: 11.5),
           ),
           _WizardMessage(text: _acoustidStatus, isError: false),
           _WizardMessage(text: _acoustidError, isError: true),
@@ -787,7 +833,7 @@ class _WizardMessage extends StatelessWidget {
         border: Border.all(color: color.withValues(alpha: 0.3)),
       ),
       child: Text(
-        value,
+        context.tr(value),
         key: ValueKey(isError ? 'tracker-wizard-error' : 'tracker-wizard-info'),
         style: TextStyle(
           fontSize: 12,

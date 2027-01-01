@@ -1038,6 +1038,397 @@ class OmniCore private constructor(
     suspend fun radioRecordingStop(stationId: String): Result<String> =
         call { nativeCore().radioRecordingStop(stationId) }
 
+    // ---- 1.0.0 parity: Deezer Flow tuners/library, accounts, charts providers, RSS, mic --------
+
+    /**
+     * Runs [block] with the explicit route when [mode] is non-blank, otherwise with the route of
+     * the current VPN state (mode + loopback SOCKS port).
+     */
+    private fun <T> withRoute(
+        mode: String,
+        socksPort: UShort?,
+        block: (String, UShort?) -> T,
+    ): T {
+        val cleanMode = mode.trim()
+        if (cleanMode.isNotEmpty()) return block(cleanMode, socksPort)
+        val route = currentRoute()
+        return block(route.mode, route.socksPort)
+    }
+
+    suspend fun deezerFlowTunersJson(
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().deezerFlowTunersJson(routeMode, routePort)
+            }
+        }
+
+    suspend fun deezerFlowTracksWithTunerJson(
+        limit: UInt = 25u,
+        tuner: String? = null,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().deezerFlowTracksWithTunerJson(
+                    limit,
+                    tuner?.trim()?.takeIf { it.isNotEmpty() },
+                    routeMode,
+                    routePort,
+                )
+            }
+        }
+
+    suspend fun deezerFetchFavoritesJson(
+        limit: UInt = DEFAULT_LIBRARY_LIMIT,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().deezerFetchFavoritesJson(limit, routeMode, routePort)
+            }
+        }
+
+    suspend fun deezerFetchPlaylistsJson(
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().deezerFetchPlaylistsJson(routeMode, routePort)
+            }
+        }
+
+    suspend fun deezerFetchPlaylistTracksJson(
+        playlistId: String,
+        limit: UInt = DEFAULT_LIBRARY_LIMIT,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().deezerFetchPlaylistTracksJson(playlistId, limit, routeMode, routePort)
+            }
+        }
+
+    suspend fun deezerSetFavorite(
+        trackId: String,
+        liked: Boolean,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<Unit> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().deezerSetFavorite(trackId, liked, routeMode, routePort)
+            }
+        }
+
+    suspend fun deezerCreatePlaylist(
+        title: String,
+        trackIds: List<String> = emptyList(),
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().deezerCreatePlaylist(title, trackIds, routeMode, routePort)
+            }
+        }
+
+    suspend fun deezerAddToPlaylist(
+        playlistId: String,
+        trackIds: List<String>,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<Unit> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().deezerAddToPlaylist(playlistId, trackIds, routeMode, routePort)
+            }
+        }
+
+    suspend fun deezerRemoveFromPlaylist(
+        playlistId: String,
+        trackIds: List<String>,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<Unit> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().deezerRemoveFromPlaylist(playlistId, trackIds, routeMode, routePort)
+            }
+        }
+
+    suspend fun deezerLogListen(
+        trackId: String,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<Unit> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().deezerLogListen(trackId, routeMode, routePort)
+            }
+        }
+
+    suspend fun accountsConfigure(
+        spotifySpDc: String,
+        spotifySpKey: String = "",
+        youtubeCookie: String = "",
+    ): Result<String> = call { nativeCore().accountsConfigure(spotifySpDc, spotifySpKey, youtubeCookie) }
+
+    suspend fun accountsStatusJson(): Result<String> = call { nativeCore().accountsStatusJson() }
+
+    /** Parsed Spotify/YouTube account status (configured flags, cached profile, last error). */
+    internal suspend fun accountsStatus(): Result<AccountsStatus> =
+        accountsStatusJson().fold(
+            onSuccess = { raw -> Result.success(parseAccountsStatus(raw)) },
+            onFailure = { error -> Result.failure(error) },
+        )
+
+    suspend fun spotifyLogin(
+        spDc: String,
+        spKey: String = "",
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().spotifyLogin(spDc, spKey, routeMode, routePort)
+            }
+        }
+
+    suspend fun spotifyLogout(): Result<String> = call { nativeCore().spotifyLogout() }
+
+    suspend fun spotifyProfile(
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().spotifyProfile(routeMode, routePort)
+            }
+        }
+
+    suspend fun spotifySavedTracksJson(
+        limit: UInt = DEFAULT_LIBRARY_LIMIT,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().spotifySavedTracksJson(limit, routeMode, routePort)
+            }
+        }
+
+    suspend fun spotifyPlaylistsJson(
+        limit: UInt = DEFAULT_LIBRARY_LIMIT,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().spotifyPlaylistsJson(limit, routeMode, routePort)
+            }
+        }
+
+    suspend fun spotifyPlaylistTracksJson(
+        playlistId: String,
+        limit: UInt = DEFAULT_LIBRARY_LIMIT,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().spotifyPlaylistTracksJson(playlistId, limit, routeMode, routePort)
+            }
+        }
+
+    suspend fun spotifyRecommendationsJson(
+        seedTracks: List<String>,
+        seedArtists: List<String> = emptyList(),
+        limit: UInt = DEFAULT_SEARCH_LIMIT,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().spotifyRecommendationsJson(
+                    seedTracks,
+                    seedArtists,
+                    limit,
+                    routeMode,
+                    routePort,
+                )
+            }
+        }
+
+    suspend fun spotifyCanvasUrl(
+        trackId: String,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String?> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().spotifyCanvasUrl(trackId, routeMode, routePort)
+            }
+        }
+
+    suspend fun spotifyLyricsJson(
+        trackId: String,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String?> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().spotifyLyricsJson(trackId, routeMode, routePort)
+            }
+        }
+
+    suspend fun spotifySetSaved(
+        trackId: String,
+        saved: Boolean,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<Unit> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().spotifySetSaved(trackId, saved, routeMode, routePort)
+            }
+        }
+
+    suspend fun youtubeLogin(
+        cookie: String,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().youtubeLogin(cookie, routeMode, routePort)
+            }
+        }
+
+    suspend fun youtubeLogout(): Result<String> = call { nativeCore().youtubeLogout() }
+
+    suspend fun youtubeProfile(
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().youtubeProfile(routeMode, routePort)
+            }
+        }
+
+    suspend fun youtubeLikedSongsJson(
+        limit: UInt = DEFAULT_LIBRARY_LIMIT,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().youtubeLikedSongsJson(limit, routeMode, routePort)
+            }
+        }
+
+    suspend fun youtubePlaylistsJson(
+        limit: UInt = DEFAULT_LIBRARY_LIMIT,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().youtubePlaylistsJson(limit, routeMode, routePort)
+            }
+        }
+
+    suspend fun youtubePlaylistTracksJson(
+        playlistId: String,
+        limit: UInt = DEFAULT_LIBRARY_LIMIT,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().youtubePlaylistTracksJson(playlistId, limit, routeMode, routePort)
+            }
+        }
+
+    suspend fun youtubeHistoryJson(
+        limit: UInt = DEFAULT_LIBRARY_LIMIT,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().youtubeHistoryJson(limit, routeMode, routePort)
+            }
+        }
+
+    suspend fun youtubeSetLiked(
+        videoId: String,
+        liked: Boolean,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<Unit> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().youtubeSetLiked(videoId, liked, routeMode, routePort)
+            }
+        }
+
+    suspend fun youtubeRssFetchJson(
+        input: String,
+        limit: UInt = 25u,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().youtubeRssFetchJson(input, limit, routeMode, routePort)
+            }
+        }
+
+    suspend fun importServicePlaylistJson(
+        input: String,
+        limit: UInt = DEFAULT_LIBRARY_LIMIT,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().importServicePlaylistJson(input, limit, routeMode, routePort)
+            }
+        }
+
+    suspend fun detectServiceLinkJson(input: String): Result<String?> =
+        call { nativeCore().detectServiceLinkJson(input) }
+
+    suspend fun catalogChartsProviderJson(
+        provider: String,
+        country: String? = null,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            withRoute(mode, socksPort) { routeMode, routePort ->
+                nativeCore().catalogChartsProviderJson(
+                    provider,
+                    country?.trim()?.takeIf { it.isNotEmpty() },
+                    routeMode,
+                    routePort,
+                )
+            }
+        }
+
+    suspend fun micFingerprintPcm(
+        pcmLeBytes: ByteArray,
+        sampleRate: UInt = MIC_SAMPLE_RATE,
+    ): Result<String> = call { nativeCore().micFingerprintPcmJson(pcmLeBytes, sampleRate) }
+
     private suspend fun <T> call(block: () -> T): Result<T> =
         withContext(Dispatchers.IO) {
             try {
@@ -1063,6 +1454,13 @@ class OmniCore private constructor(
         const val DEFAULT_VPN_PORT_NUMBER = 10808
         val DEFAULT_VPN_PORT: UShort = DEFAULT_VPN_PORT_NUMBER.toUShort()
         const val DEFAULT_SEARCH_LIMIT: UInt = 20u
+
+        /** Library/account listing page size requested from the Rust core (clamped to 1..=1000). */
+        const val DEFAULT_LIBRARY_LIMIT: UInt = 200u
+
+        /** Microphone capture parameters required by the Chromaprint PCM fingerprint. */
+        const val MIC_SAMPLE_RATE: UInt = 44_100u
+        const val MIC_MAX_SECONDS: Int = 10
 
         const val VPN_MODE_AUTO = "auto"
         const val VPN_MODE_VPN_ONLY = "vpn_only"

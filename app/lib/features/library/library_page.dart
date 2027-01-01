@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/artwork_palette.dart';
 import '../../core/database/app_database_repo.dart';
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../core/providers.dart';
 import '../../src/rust/api.dart' as rust;
@@ -109,7 +110,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     } catch (_) {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        const SnackBar(content: Text('Не удалось обновить избранное')),
+        SnackBar(content: Text(context.tr('Не удалось обновить избранное'))),
       );
     }
   }
@@ -152,10 +153,10 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
         .playQueue(_items(tracks), startIndex: index);
   }
 
-  static String _primaryArtist(rust.CanonicalTrack track) {
-    if (track.artists.isEmpty) return 'Неизвестный исполнитель';
+  String _primaryArtist(rust.CanonicalTrack track) {
+    if (track.artists.isEmpty) return context.tr('Неизвестный исполнитель');
     return track.artists.first.trim().isEmpty
-        ? 'Неизвестный исполнитель'
+        ? context.tr('Неизвестный исполнитель')
         : track.artists.first;
   }
 
@@ -211,15 +212,15 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
     ];
   }
 
-  static String _tracksLabel(int count) {
+  String _tracksLabel(int count) {
     final mod10 = count % 10;
     final mod100 = count % 100;
-    final word = mod10 == 1 && mod100 != 11
-        ? 'трек'
+    final template = mod10 == 1 && mod100 != 11
+        ? '{0} трек'
         : mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)
-        ? 'трека'
-        : 'треков';
-    return '$count $word';
+        ? '{0} трека'
+        : '{0} треков';
+    return context.trArgs(template, [count]);
   }
 
   Future<void> _openCollection(_Collection collection) {
@@ -399,7 +400,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
                 ),
                 sliver: SliverToBoxAdapter(
                   child: _LibraryBanner(
-                    text: library.error!,
+                    text: context.tr(library.error!),
                     background: scheme.errorContainer.withValues(alpha: 0.5),
                     foreground: scheme.onErrorContainer,
                     icon: Icons.error_outline_rounded,
@@ -551,8 +552,9 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               sliver: SliverToBoxAdapter(
                 child: _NoResults(
                   query: _query,
-                  emptyText:
-                      'Альбомы появятся, когда у треков будут теги альбома',
+                  emptyText: context.tr(
+                    'Альбомы появятся, когда у треков будут теги альбома',
+                  ),
                 ),
               ),
             ),
@@ -577,7 +579,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               sliver: SliverToBoxAdapter(
                 child: _NoResults(
                   query: _query,
-                  emptyText: 'Исполнители не найдены',
+                  emptyText: context.tr('Исполнители не найдены'),
                 ),
               ),
             ),
@@ -601,7 +603,7 @@ class _LibraryPageState extends ConsumerState<LibraryPage> {
               padding: EdgeInsets.fromLTRB(hPad, OmniSpace.md, hPad, 0),
               sliver: SliverToBoxAdapter(
                 child: _LibraryBanner(
-                  text: playlistsError,
+                  text: context.tr(playlistsError),
                   background: scheme.errorContainer.withValues(alpha: 0.45),
                   foreground: scheme.onErrorContainer,
                   icon: Icons.error_outline_rounded,
@@ -796,7 +798,7 @@ class _LibraryHero extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Медиатека',
+                            context.tr('Медиатека'),
                             style: TextStyle(
                               fontSize: 30,
                               fontWeight: FontWeight.w800,
@@ -815,7 +817,7 @@ class _LibraryHero extends StatelessWidget {
                               ),
                               const SizedBox(width: OmniSpace.xs),
                               Text(
-                                'Локальная медиатека',
+                                context.tr('Локальная медиатека'),
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   color: scheme.onSurfaceVariant,
@@ -847,7 +849,9 @@ class _LibraryHero extends StatelessWidget {
                             )
                           : const Icon(Icons.folder_open_rounded, size: 18),
                       label: Text(
-                        scanning ? 'Сканирование…' : 'Добавить папку',
+                        scanning
+                            ? context.tr('Сканирование…')
+                            : context.tr('Добавить папку'),
                       ),
                     ),
                   ],
@@ -857,12 +861,24 @@ class _LibraryHero extends StatelessWidget {
                   spacing: OmniSpace.sm,
                   runSpacing: OmniSpace.sm,
                   children: [
-                    _StatPill(label: 'Треков', value: '$tracksCount'),
-                    _StatPill(label: 'Альбомов', value: '$albumsCount'),
-                    _StatPill(label: 'Исполнителей', value: '$artistsCount'),
+                    _StatPill(
+                      label: context.tr('Треков'),
+                      value: '$tracksCount',
+                    ),
+                    _StatPill(
+                      label: context.tr('Альбомов'),
+                      value: '$albumsCount',
+                    ),
+                    _StatPill(
+                      label: context.tr('Исполнителей'),
+                      value: '$artistsCount',
+                    ),
                     if (favoritesCount > 0)
-                      _StatPill(label: 'В избранном', value: '$favoritesCount'),
-                    _StatPill(label: 'Часов', value: hoursLabel),
+                      _StatPill(
+                        label: context.tr('В избранном'),
+                        value: '$favoritesCount',
+                      ),
+                    _StatPill(label: context.tr('Часов'), value: hoursLabel),
                   ],
                 ),
                 const SizedBox(height: OmniSpace.lg),
@@ -878,7 +894,7 @@ class _LibraryHero extends StatelessWidget {
                       ),
                       onPressed: canPlay ? onPlayAll : null,
                       icon: const Icon(Icons.play_arrow_rounded),
-                      label: const Text('Слушать все'),
+                      label: Text(context.tr('Слушать все')),
                     ),
                     OutlinedButton.icon(
                       key: const ValueKey('library-shuffle'),
@@ -893,7 +909,7 @@ class _LibraryHero extends StatelessWidget {
                       ),
                       onPressed: canPlay ? onShuffle : null,
                       icon: const Icon(Icons.shuffle_rounded),
-                      label: const Text('Перемешать'),
+                      label: Text(context.tr('Перемешать')),
                     ),
                   ],
                 ),
@@ -991,13 +1007,13 @@ class _LibrarySearchField extends StatelessWidget {
         textInputAction: TextInputAction.search,
         decoration: InputDecoration(
           isDense: true,
-          hintText: 'Найти в медиатеке: трек, альбом, исполнитель',
+          hintText: context.tr('Найти в медиатеке: трек, альбом, исполнитель'),
           prefixIcon: const Icon(Icons.search_rounded),
           suffixIcon: query.isEmpty
               ? null
               : IconButton(
                   key: const ValueKey('library-search-clear'),
-                  tooltip: 'Очистить',
+                  tooltip: context.tr('Очистить'),
                   icon: const Icon(Icons.close_rounded),
                   onPressed: onClear,
                 ),
@@ -1051,7 +1067,7 @@ class _LibraryTabBar extends StatelessWidget {
               padding: const EdgeInsets.only(right: OmniSpace.sm),
               child: _TabChip(
                 key: ValueKey(_keys[tab]),
-                label: '${_labels[tab]} ${counts[tab] ?? 0}',
+                label: '${context.tr(_labels[tab]!)} ${counts[tab] ?? 0}',
                 icon: tab == _LibraryTab.favorites
                     ? Icons.favorite_rounded
                     : null,
@@ -1250,7 +1266,7 @@ class _CollectionCardState extends State<_CollectionCard> {
                               shape: const CircleBorder(),
                               elevation: 4,
                               child: IconButton(
-                                tooltip: 'Слушать',
+                                tooltip: context.tr('Слушать'),
                                 onPressed: widget.onPlay,
                                 icon: Icon(
                                   Icons.play_arrow_rounded,
@@ -1349,7 +1365,7 @@ class _TrackRowState extends State<_TrackRow> {
       if (track.artists.isNotEmpty)
         track.artists.join(', ')
       else
-        'Неизвестный исполнитель',
+        context.tr('Неизвестный исполнитель'),
       if (track.album != null && track.album!.isNotEmpty) track.album!,
     ].join(' · ');
     final badges = <String>[
@@ -1518,8 +1534,8 @@ class _TrackRowState extends State<_TrackRow> {
                     IconButton(
                       key: ValueKey('library-favorite-${track.id}'),
                       tooltip: widget.favorite
-                          ? 'Убрать из избранного'
-                          : 'В избранное',
+                          ? context.tr('Убрать из избранного')
+                          : context.tr('В избранное'),
                       onPressed: widget.onToggleFavorite,
                       icon: Icon(
                         widget.favorite
@@ -1589,7 +1605,7 @@ class _PlaylistRow extends StatelessWidget {
         : scheme.outlineVariant.withValues(alpha: 0.24);
     final description = (playlist.description ?? '').trim();
     final subtitle = [
-      playlist.isSmart ? 'Smart-плейлист' : 'Плейлист',
+      playlist.isSmart ? context.tr('Smart-плейлист') : context.tr('Плейлист'),
       if (description.isNotEmpty) description,
     ].join(' · ');
     return Padding(
@@ -1737,7 +1753,7 @@ class _CollectionSheet extends StatelessWidget {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Закрыть',
+                    tooltip: context.tr('Закрыть'),
                     onPressed: () => Navigator.of(context).pop(),
                     icon: const Icon(Icons.close_rounded),
                   ),
@@ -1757,14 +1773,14 @@ class _CollectionSheet extends StatelessWidget {
                     key: const ValueKey('library-collection-play'),
                     onPressed: () => onPlay(collection.tracks),
                     icon: const Icon(Icons.play_arrow_rounded),
-                    label: const Text('Слушать все'),
+                    label: Text(context.tr('Слушать все')),
                   ),
                   const SizedBox(width: OmniSpace.sm),
                   OutlinedButton.icon(
                     key: const ValueKey('library-collection-shuffle'),
                     onPressed: () => onPlay(collection.tracks, shuffle: true),
                     icon: const Icon(Icons.shuffle_rounded),
-                    label: const Text('Перемешать'),
+                    label: Text(context.tr('Перемешать')),
                   ),
                 ],
               ),
@@ -1794,7 +1810,7 @@ class _CollectionSheet extends StatelessWidget {
                       if (track.artists.isNotEmpty)
                         track.artists.join(', ')
                       else
-                        'Неизвестный исполнитель',
+                        context.tr('Неизвестный исполнитель'),
                       if (track.album != null && track.album!.isNotEmpty)
                         track.album!,
                     ].join(' · '),
@@ -1864,8 +1880,10 @@ class _EmptyFavoritesCard extends StatelessWidget {
               children: [
                 Text(
                   filtered
-                      ? 'По запросу «${query.trim()}» в избранном пусто'
-                      : 'В избранном пока пусто',
+                      ? context.trArgs('По запросу «{0}» в избранном пусто', [
+                          query.trim(),
+                        ])
+                      : context.tr('В избранном пока пусто'),
                   style: TextStyle(
                     fontSize: 15,
                     fontWeight: FontWeight.w700,
@@ -1875,8 +1893,12 @@ class _EmptyFavoritesCard extends StatelessWidget {
                 const SizedBox(height: OmniSpace.xxs),
                 Text(
                   filtered
-                      ? 'Измените запрос или откройте список всех треков.'
-                      : 'Нажмите на сердечко у трека — он появится здесь и всегда будет под рукой.',
+                      ? context.tr(
+                          'Измените запрос или откройте список всех треков.',
+                        )
+                      : context.tr(
+                          'Нажмите на сердечко у трека — он появится здесь и всегда будет под рукой.',
+                        ),
                   style: TextStyle(
                     fontSize: 12.5,
                     height: 1.4,
@@ -1921,7 +1943,7 @@ class _EmptyLibraryCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'В медиатеке пока пусто',
+                  context.tr('В медиатеке пока пусто'),
                   style: TextStyle(
                     fontSize: 16,
                     fontWeight: FontWeight.w700,
@@ -1930,8 +1952,10 @@ class _EmptyLibraryCard extends StatelessWidget {
                 ),
                 const SizedBox(height: OmniSpace.xxs),
                 Text(
-                  'Нажмите «Добавить папку» и выберите локальный каталог. '
-                  'Поддержаны FLAC, WAV, MP3, M4A, Opus/OGG и .cue-образы.',
+                  context.tr(
+                    'Нажмите «Добавить папку» и выберите локальный каталог. '
+                    'Поддержаны FLAC, WAV, MP3, M4A, Opus/OGG и .cue-образы.',
+                  ),
                   style: TextStyle(
                     color: scheme.onSurfaceVariant,
                     fontSize: 12.5,
@@ -1943,7 +1967,7 @@ class _EmptyLibraryCard extends StatelessWidget {
                   key: const ValueKey('library-empty-pick-folder'),
                   onPressed: onPickFolder,
                   icon: const Icon(Icons.folder_open_rounded, size: 18),
-                  label: const Text('Добавить папку'),
+                  label: Text(context.tr('Добавить папку')),
                 ),
               ],
             ),
@@ -1980,8 +2004,10 @@ class _EmptyPlaylistsCard extends StatelessWidget {
         children: [
           Text(
             filtered
-                ? 'По запросу «${query.trim()}» плейлистов нет'
-                : 'Плейлистов пока нет',
+                ? context.trArgs('По запросу «{0}» плейлистов нет', [
+                    query.trim(),
+                  ])
+                : context.tr('Плейлистов пока нет'),
             style: TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w700,
@@ -1990,7 +2016,11 @@ class _EmptyPlaylistsCard extends StatelessWidget {
           ),
           const SizedBox(height: OmniSpace.xxs),
           Text(
-            filtered ? 'Измените запрос или откройте раздел плейлистов.' : 'Создайте плейлист или сохраните текущую очередь на странице плейлистов.',
+            filtered
+                ? context.tr('Измените запрос или откройте раздел плейлистов.')
+                : context.tr(
+                    'Создайте плейлист или сохраните текущую очередь на странице плейлистов.',
+                  ),
             style: TextStyle(
               fontSize: 12.5,
               height: 1.4,
@@ -2002,7 +2032,7 @@ class _EmptyPlaylistsCard extends StatelessWidget {
             key: const ValueKey('library-open-playlists'),
             onPressed: onOpen,
             icon: const Icon(Icons.queue_music_rounded, size: 18),
-            label: const Text('Открыть плейлисты'),
+            label: Text(context.tr('Открыть плейлисты')),
           ),
         ],
       ),
@@ -2020,8 +2050,8 @@ class _NoResults extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     final text = query.trim().isEmpty
-        ? (emptyText ?? 'Ничего не найдено')
-        : 'По запросу «${query.trim()}» ничего нет';
+        ? (emptyText ?? context.tr('Ничего не найдено'))
+        : context.trArgs('По запросу «{0}» ничего нет', [query.trim()]);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: OmniSpace.lg),
       child: Row(
@@ -2095,7 +2125,7 @@ class _ScanIssuesTile extends StatelessWidget {
         tilePadding: EdgeInsets.zero,
         childrenPadding: const EdgeInsets.only(bottom: OmniSpace.sm),
         title: Text(
-          'Предупреждения сканирования: ${issues.length}',
+          context.trArgs('Предупреждения сканирования: {0}', [issues.length]),
           style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
         ),
         children: [

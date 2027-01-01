@@ -8,6 +8,7 @@ import '../../core/core_bridge.dart';
 import '../../core/secret_store.dart';
 import '../../src/rust/api.dart' as rust;
 import '../vpn/vpn_controller.dart';
+import 'web_login_page.dart';
 
 /// Secret keys for built-in source credentials (stored only in secure storage).
 class SourceSecretKeys {
@@ -352,6 +353,18 @@ class SourcesController extends Notifier<SourcesState> {
     }
   }
 
+  /// Clears the WebView login cookies after a sign-out. A missing platform plugin or any
+  /// other failure is non-fatal: the credentials are already removed.
+  Future<void> _clearWebLoginCookies() async {
+    try {
+      await clearWebLoginCookies();
+    } catch (error) {
+      debugPrint(
+        'OmniMusic: web login cookies clear skipped (${error.runtimeType})',
+      );
+    }
+  }
+
   /// Loads once; subsequent calls are no-ops while loaded or in flight.
   Future<void> ensureLoaded() async {
     if (state.loaded || _loading) return;
@@ -509,12 +522,23 @@ class SourcesController extends Notifier<SourcesState> {
     }
   }
 
+  /// Entry point for the WebView/manual login form: validates [arl] through the Rust
+  /// core (and persists it only on success). Returns a user-facing error or `null`.
+  Future<String?> loginDeezerFromForm(String arl) async {
+    if (state.busy) return 'Подождите: уже выполняется вход';
+    await loginDeezer(arl);
+    final error = state.error;
+    if (error != null && error.isNotEmpty) return error;
+    return state.deezerLoggedIn ? null : 'Deezer: вход не выполнен';
+  }
+
   Future<void> logoutDeezer() async {
     if (state.busy) return;
     state = state.copyWith(busy: true, clearError: true, clearInfo: true);
     try {
       _deezerArl = null;
       await _secrets.delete(SourceSecretKeys.deezerArl);
+      await _clearWebLoginCookies();
       final raw = _bridge.deezerLogout();
       _applyStatus(raw);
       state = state.copyWith(
@@ -594,6 +618,16 @@ class SourcesController extends Notifier<SourcesState> {
     }
   }
 
+  /// Entry point for the Qobuz WebView/manual login form: validates the captured
+  /// `user_auth_token`, persists the issued credentials and returns an error or `null`.
+  Future<String?> loginQobuzTokenFromForm(String token) async {
+    if (state.busy) return 'Подождите: уже выполняется вход';
+    await loginQobuzToken(token);
+    final error = state.error;
+    if (error != null && error.isNotEmpty) return error;
+    return state.qobuzConfigured ? null : 'Qobuz: вход не выполнен';
+  }
+
   Future<void> logoutQobuz() async {
     if (state.busy) return;
     state = state.copyWith(busy: true, clearError: true, clearInfo: true);
@@ -606,6 +640,7 @@ class SourcesController extends Notifier<SourcesState> {
       ]) {
         await _secrets.delete(key);
       }
+      await _clearWebLoginCookies();
       final raw = _bridge.qobuzLogout();
       _applyStatus(raw);
       state = state.copyWith(

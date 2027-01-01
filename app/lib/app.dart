@@ -1,9 +1,14 @@
+import 'package:cupertino_ui/cupertino_ui.dart'
+    show GlobalCupertinoLocalizations;
+import 'package:flutter_localizations/flutter_localizations.dart'
+    show GlobalWidgetsLocalizations;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/app_settings.dart';
 import 'core/artwork_palette.dart';
+import 'core/l10n.dart';
 import 'core/theme.dart';
 import 'core/theme_preset.dart';
 import 'features/clips/clips_page.dart';
@@ -122,6 +127,24 @@ class _OmniMusicAppState extends ConsumerState<OmniMusicApp> {
       theme: lightTheme,
       darkTheme: darkTheme,
       themeMode: themeMode,
+      locale: localeForSetting(settings.language),
+      supportedLocales: kSupportedLocales,
+      localizationsDelegates: const [
+        OmniLocalizations.delegate,
+        GlobalMaterialLocalizations.delegate,
+        GlobalWidgetsLocalizations.delegate,
+        GlobalCupertinoLocalizations.delegate,
+      ],
+      localeListResolutionCallback: (locales, supported) {
+        for (final locale in locales ?? const <Locale>[]) {
+          for (final candidate in supported) {
+            if (candidate.languageCode == locale.languageCode) {
+              return candidate;
+            }
+          }
+        }
+        return kFallbackLocale;
+      },
       routerConfig: _router,
     );
   }

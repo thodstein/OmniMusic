@@ -9,20 +9,23 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import '../../core/database/app_database_repo.dart';
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../core/platform_services.dart';
 import 'clips_controller.dart';
 
 const double _maxContentWidth = 1100;
 
-String _pluralClips(int count) {
+String _pluralClips(BuildContext context, int count) {
   final mod10 = count % 10;
   final mod100 = count % 100;
-  if (mod10 == 1 && mod100 != 11) return '$count клип';
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
-    return '$count клипа';
+  if (mod10 == 1 && mod100 != 11) {
+    return context.trArgs('{0} клип', [count]);
   }
-  return '$count клипов';
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return context.trArgs('{0} клипа', [count]);
+  }
+  return context.trArgs('{0} клипов', [count]);
 }
 
 InputDecoration _fieldDecoration(
@@ -42,8 +45,8 @@ InputDecoration _fieldDecoration(
   );
   return InputDecoration(
     isDense: true,
-    labelText: label,
-    hintText: hint,
+    labelText: context.tr(label),
+    hintText: hint == null ? null : context.tr(hint),
     filled: true,
     fillColor: isDark
         ? Colors.white.withValues(alpha: 0.04)
@@ -182,24 +185,26 @@ class _ClipsPageState extends ConsumerState<ClipsPage> {
                   children: [
                     _PageHero(
                       icon: Icons.movie_rounded,
-                      title: 'Клипы и PiP',
-                      subtitle: 'Нарезка моментов из локальных файлов и URL, просмотр и Picture-in-Picture',
+                      title: context.tr('Клипы и PiP'),
+                      subtitle: context.tr(
+                        'Нарезка моментов из локальных файлов и URL, просмотр и Picture-in-Picture',
+                      ),
                       chips: [
                         _HeroStatChip(
                           icon: Icons.video_library_rounded,
-                          label: _pluralClips(state.clips.length),
+                          label: _pluralClips(context, state.clips.length),
                         ),
                         if (state.busy)
-                          const _HeroStatChip(
+                          _HeroStatChip(
                             icon: Icons.hourglass_top_rounded,
-                            label: 'Выполняется…',
+                            label: context.tr('Выполняется…'),
                           ),
                       ],
                     ),
                     if (state.error != null) ...[
                       const SizedBox(height: OmniSpace.md),
                       _Banner(
-                        text: state.error!,
+                        text: context.tr(state.error!),
                         color: scheme.error,
                         icon: Icons.error_outline_rounded,
                       ),
@@ -207,7 +212,7 @@ class _ClipsPageState extends ConsumerState<ClipsPage> {
                     if (state.info != null) ...[
                       const SizedBox(height: OmniSpace.md),
                       _Banner(
-                        text: state.info!,
+                        text: context.tr(state.info!),
                         color: scheme.primary,
                         icon: Icons.check_circle_outline_rounded,
                       ),
@@ -215,8 +220,10 @@ class _ClipsPageState extends ConsumerState<ClipsPage> {
                     const SizedBox(height: OmniSpace.lg),
                     _GlassCard(
                       icon: Icons.movie_creation_outlined,
-                      title: 'Новый клип',
-                      subtitle: 'Укажите название, источник видео и диапазон в секундах.',
+                      title: context.tr('Новый клип'),
+                      subtitle: context.tr(
+                        'Укажите название, источник видео и диапазон в секундах.',
+                      ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
@@ -243,7 +250,7 @@ class _ClipsPageState extends ConsumerState<ClipsPage> {
                                 key: const ValueKey('clips-pick'),
                                 onPressed: _pickVideo,
                                 icon: Icons.folder_open_rounded,
-                                label: 'Выбрать',
+                                label: context.tr('Выбрать'),
                               );
                               if (constraints.maxWidth < 480) {
                                 return Column(
@@ -328,7 +335,7 @@ class _ClipsPageState extends ConsumerState<ClipsPage> {
                               key: const ValueKey('clips-save'),
                               onPressed: state.busy ? null : _save,
                               icon: Icons.movie_creation_outlined,
-                              label: 'Сохранить клип',
+                              label: context.tr('Сохранить клип'),
                             ),
                           ),
                         ],
@@ -337,8 +344,8 @@ class _ClipsPageState extends ConsumerState<ClipsPage> {
                     const SizedBox(height: OmniSpace.lg),
                     _GlassCard(
                       icon: Icons.video_library_rounded,
-                      title: 'Сохранённые клипы',
-                      subtitle: _pluralClips(state.clips.length),
+                      title: context.tr('Сохранённые клипы'),
+                      subtitle: _pluralClips(context, state.clips.length),
                       child: state.clips.isEmpty
                           ? Padding(
                               padding: const EdgeInsets.symmetric(
@@ -346,8 +353,10 @@ class _ClipsPageState extends ConsumerState<ClipsPage> {
                               ),
                               child: _EmptyState(
                                 icon: Icons.movie_filter_outlined,
-                                title: 'Клипов пока нет',
-                                message: 'Клипов пока нет. Добавьте локальный видеофайл или URL и укажите диапазон.',
+                                title: context.tr('Клипов пока нет'),
+                                message: context.tr(
+                                  'Клипов пока нет. Добавьте локальный видеофайл или URL и укажите диапазон.',
+                                ),
                               ),
                             )
                           : Column(
@@ -394,8 +403,12 @@ class _ClipRow extends StatelessWidget {
     final source = clip.sourcePath?.isNotEmpty == true
         ? clip.sourcePath!
         : clip.videoUrl ?? '';
-    final meta =
-        '${clip.startMs ~/ 1000}–${clip.endMs == null ? '∞' : clip.endMs! ~/ 1000} с · $source';
+    final endLabel = clip.endMs == null ? '∞' : '${clip.endMs! ~/ 1000}';
+    final meta = context.trArgs('{0}–{1} с · {2}', [
+      clip.startMs ~/ 1000,
+      endLabel,
+      source,
+    ]);
     return Container(
       margin: const EdgeInsets.only(bottom: OmniSpace.sm),
       padding: const EdgeInsets.all(OmniSpace.md),
@@ -461,7 +474,7 @@ class _ClipRow extends StatelessWidget {
           ),
           IconButton(
             key: ValueKey('clip-play-${clip.id}'),
-            tooltip: 'Смотреть / PiP',
+            tooltip: context.tr('Смотреть / PiP'),
             onPressed: onPlay,
             style: IconButton.styleFrom(
               foregroundColor: scheme.primary,
@@ -472,7 +485,7 @@ class _ClipRow extends StatelessWidget {
           const SizedBox(width: OmniSpace.xxs),
           IconButton(
             key: ValueKey('clip-delete-${clip.id}'),
-            tooltip: 'Удалить',
+            tooltip: context.tr('Удалить'),
             onPressed: onDelete,
             icon: Icon(
               Icons.delete_outline_rounded,
@@ -587,7 +600,7 @@ class _ClipPlayerDialogState extends ConsumerState<_ClipPlayerDialog> {
         width: 560,
         height: 360,
         child: _error != null
-            ? Center(child: Text(_error!))
+            ? Center(child: Text(context.tr(_error!)))
             : Column(
                 children: [
                   Expanded(
@@ -615,7 +628,7 @@ class _ClipPlayerDialogState extends ConsumerState<_ClipPlayerDialog> {
                         onPressed: () =>
                             _player.seek(Duration(milliseconds: clip.startMs)),
                         icon: Icons.replay_rounded,
-                        label: 'В начало клипа',
+                        label: context.tr('В начало клипа'),
                       ),
                     ],
                   ),
@@ -625,7 +638,7 @@ class _ClipPlayerDialogState extends ConsumerState<_ClipPlayerDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Закрыть'),
+          child: Text(context.tr('Закрыть')),
         ),
       ],
     );

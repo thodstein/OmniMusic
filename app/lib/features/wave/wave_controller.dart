@@ -15,6 +15,42 @@ import '../playlists/smart_rules.dart';
 import '../settings/sources_controller.dart';
 import '../vpn/vpn_controller.dart';
 
+/// One Deezer Flow tuner (mood/theme preset) returned by `deezerFlowTunersJson`.
+class WaveFlowTuner {
+  const WaveFlowTuner({required this.id, required this.title});
+
+  final String id;
+  final String title;
+
+  /// Parses the Rust payload `[{"id":"...","title":"..."}]`, skipping malformed rows.
+  /// Throws a [FormatException] with a Russian message when the payload is not JSON list.
+  static List<WaveFlowTuner> parseList(String raw) {
+    Object? decoded;
+    try {
+      decoded = jsonDecode(raw);
+    } catch (_) {
+      throw const FormatException('некорректный формат списка тюнеров');
+    }
+    if (decoded is! List) {
+      throw const FormatException('некорректный формат списка тюнеров');
+    }
+    final seen = <String>{};
+    final out = <WaveFlowTuner>[];
+    for (final item in decoded) {
+      if (item is! Map) continue;
+      final id = item['id'];
+      final title = item['title'];
+      if (id is! String || title is! String) continue;
+      final cleanId = id.trim();
+      final cleanTitle = title.trim();
+      if (cleanId.isEmpty || cleanTitle.isEmpty) continue;
+      if (!seen.add(cleanId)) continue;
+      out.add(WaveFlowTuner(id: cleanId, title: cleanTitle));
+    }
+    return out;
+  }
+}
+
 class WaveState {
   const WaveState({
     this.config = const rust.WaveConfig(
@@ -36,6 +72,10 @@ class WaveState {
     this.trackedArtists = const [],
     this.playlists = const [],
     this.smartResults = const {},
+    this.flowTuners = const [],
+    this.flowTunersLoading = false,
+    this.flowTunersLoaded = false,
+    this.flowTunersError,
     this.loading = false,
     this.busy = false,
     this.error,
@@ -55,6 +95,16 @@ class WaveState {
   final List<String> trackedArtists;
   final List<DbPlaylist> playlists;
   final Map<String, List<rust.CanonicalTrack>> smartResults;
+
+  /// Deezer Flow tuners (`deezerFlowTunersJson`) available for the logged-in account.
+  final List<WaveFlowTuner> flowTuners;
+  final bool flowTunersLoading;
+
+  /// True once a tuner-list load has completed successfully (even with an empty list).
+  final bool flowTunersLoaded;
+
+  /// Russian message describing why the tuner list could not be loaded.
+  final String? flowTunersError;
   final bool loading;
   final bool busy;
   final String? error;
@@ -75,6 +125,11 @@ class WaveState {
     List<String>? trackedArtists,
     List<DbPlaylist>? playlists,
     Map<String, List<rust.CanonicalTrack>>? smartResults,
+    List<WaveFlowTuner>? flowTuners,
+    bool? flowTunersLoading,
+    bool? flowTunersLoaded,
+    String? flowTunersError,
+    bool clearFlowTunersError = false,
     bool? loading,
     bool? busy,
     String? error,
@@ -93,6 +148,12 @@ class WaveState {
     trackedArtists: trackedArtists ?? this.trackedArtists,
     playlists: playlists ?? this.playlists,
     smartResults: smartResults ?? this.smartResults,
+    flowTuners: flowTuners ?? this.flowTuners,
+    flowTunersLoading: flowTunersLoading ?? this.flowTunersLoading,
+    flowTunersLoaded: flowTunersLoaded ?? this.flowTunersLoaded,
+    flowTunersError: clearFlowTunersError
+        ? null
+        : (flowTunersError ?? this.flowTunersError),
     loading: loading ?? this.loading,
     busy: busy ?? this.busy,
     error: error,
@@ -111,12 +172,24 @@ class WaveController extends Notifier<WaveState> {
   List<String> _excludedArtists = const [];
   bool _excludedLoaded = false;
 
+  /// Deezer Flow tuner cache. Kept on the notifier for the same reason as
+  /// [_excludedArtists]: picking a tuner persists `deezerFlowTuner` in app settings, which
+  /// re-runs [build] and would otherwise drop the loaded tuner list.
+  List<WaveFlowTuner> _flowTuners = const [];
+  bool _flowTunersLoading = false;
+  bool _flowTunersLoaded = false;
+  String? _flowTunersError;
+
   @override
   WaveState build() {
     _bridge = ref.watch(coreBridgeProvider);
     final settings = ref.watch(appSettingsProvider);
     return WaveState(
       config: _configFromSettings(settings, excludeArtists: _excludedArtists),
+      flowTuners: _flowTuners,
+      flowTunersLoading: _flowTunersLoading,
+      flowTunersLoaded: _flowTunersLoaded,
+      flowTunersError: _flowTunersError,
     );
   }
 
@@ -559,33 +632,150 @@ class WaveController extends Notifier<WaveState> {
     ref.read(playerControllerProvider.notifier).playQueue(items);
   }
 
+  /// Message shown whenever Deezer needs a (new) account login.
+  static const deezerLoginHint =
+      'Deezer: войдите в аккаунт в настройках источников';
+
+  /// Strips Rust/FRB exception wrappers so the UI shows the human-readable message.
+  static String _decodeError(Object error) {
+    var message = error.toString().trim();
+    var changed = true;
+    while (changed) {
+      changed = false;
+      for (final prefix in const [
+        'AnyhowException:',
+        'Exception:',
+        'StateError:',
+        'Bad state:',
+        'FormatException:',
+      ]) {
+        if (message.startsWith(prefix)) {
+          message = message.substring(prefix.length).trim();
+          changed = true;
+        }
+      }
+      if (message.startsWith('AnyhowException(') && message.endsWith(')')) {
+        message = message
+            .substring('AnyhowException('.length, message.length - 1)
+            .trim();
+        changed = true;
+      }
+    }
+    return message.isEmpty ? 'неизвестная ошибка' : message;
+  }
+
+  /// Maps a Flow tuner failure to a Russian message; auth failures point to Settings.
+  static String describeFlowTunerError(Object error) {
+    final message = _decodeError(error);
+    final lower = message.toLowerCase();
+    if (lower.contains('unauthorized') ||
+        lower.contains('unauthorised') ||
+        lower.contains('not logged') ||
+        lower.contains('not authenticated') ||
+        lower.contains('authentication') ||
+        lower.contains('войдите в аккаунт') ||
+        lower.contains('не авториз') ||
+        lower.contains('invalid arl')) {
+      return deezerLoginHint;
+    }
+    return 'Тюнеры Flow: $message';
+  }
+
+  /// Loads the Deezer Flow tuner list for the logged-in account
+  /// (`deezerFlowTunersJson`). Failures are reported through
+  /// [WaveState.flowTunersError] and never block starting the default Flow.
+  Future<void> loadFlowTuners() async {
+    if (_flowTunersLoading) return;
+    _flowTunersLoading = true;
+    _flowTunersError = null;
+    state = state.copyWith(flowTunersLoading: true, clearFlowTunersError: true);
+    try {
+      final (mode, proxy) = _route();
+      final raw = await _bridge.deezerFlowTunersJson(
+        mode: mode,
+        socksPort: proxy,
+      );
+      final tuners = WaveFlowTuner.parseList(raw);
+      _flowTuners = tuners;
+      _flowTunersLoading = false;
+      _flowTunersLoaded = true;
+      _flowTunersError = null;
+      state = state.copyWith(
+        flowTuners: tuners,
+        flowTunersLoading: false,
+        flowTunersLoaded: true,
+        clearFlowTunersError: true,
+      );
+    } catch (error) {
+      _flowTuners = const [];
+      _flowTunersLoading = false;
+      _flowTunersLoaded = false;
+      _flowTunersError = describeFlowTunerError(error);
+      state = state.copyWith(
+        flowTuners: const [],
+        flowTunersLoading: false,
+        flowTunersLoaded: false,
+        flowTunersError: _flowTunersError,
+      );
+    }
+  }
+
+  /// Persists the selected Deezer Flow tuner id (`''` = default Flow).
+  Future<void> selectFlowTuner(String tunerId) =>
+      ref.read(appSettingsProvider.notifier).setDeezerFlowTuner(tunerId.trim());
+
+  /// Returns the tuner id to send to `deezerFlowTracksWithTuner`, or `null` for the
+  /// default Flow. A failed tuner-list load or an unknown saved id falls back to `null`.
+  String? _selectedFlowTuner() {
+    final selected = ref.read(appSettingsProvider).deezerFlowTuner.trim();
+    if (selected.isEmpty) return null;
+    if (_flowTunersError != null) return null;
+    if (!_flowTunersLoaded) return selected;
+    return _flowTuners.any((tuner) => tuner.id == selected) ? selected : null;
+  }
+
+  String? _flowTunerTitle(String tunerId) {
+    for (final tuner in _flowTuners) {
+      if (tuner.id == tunerId) return tuner.title;
+    }
+    return null;
+  }
+
   /// Loads personalized Deezer Flow tracks (requires a logged-in Deezer account)
-  /// and starts playback of the returned queue.
+  /// with the persisted Flow tuner and starts playback of the returned queue.
   Future<void> playDeezerFlow() async {
     if (state.busy) return;
     state = state.copyWith(busy: true, error: null, info: null);
     try {
-      final tracks = await ref
-          .read(sourcesControllerProvider.notifier)
-          .loadFlowTracks(limit: 25);
+      if (!ref.read(sourcesControllerProvider).deezerLoggedIn) {
+        await ref.read(sourcesControllerProvider.notifier).refreshStatus();
+      }
+      if (!ref.read(sourcesControllerProvider).deezerLoggedIn) {
+        throw StateError(deezerLoginHint);
+      }
+      final tuner = _selectedFlowTuner();
+      final (mode, proxy) = _route();
+      final tracks = await _bridge.deezerFlowTracksWithTuner(
+        limit: 25,
+        tuner: tuner,
+        mode: mode,
+        socksPort: proxy,
+      );
       if (tracks.isEmpty) {
         throw StateError(
           'Deezer Flow не вернул треки (проверьте ARL в настройках источников)',
         );
       }
+      final title = tuner == null ? null : _flowTunerTitle(tuner);
       playTracks(tracks, context: 'flow');
       state = state.copyWith(
         busy: false,
-        info: 'Flow Deezer: ${tracks.length} треков',
+        info:
+            'Flow Deezer${title == null ? '' : ' · $title'}: '
+            '${tracks.length} треков',
       );
     } catch (error) {
-      var message = '$error';
-      for (final prefix in const ['Bad state: ', 'Exception: ']) {
-        if (message.startsWith(prefix)) {
-          message = message.substring(prefix.length);
-        }
-      }
-      state = state.copyWith(busy: false, error: message);
+      state = state.copyWith(busy: false, error: _decodeError(error));
     }
   }
 

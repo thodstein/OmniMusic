@@ -1,0 +1,38 @@
+{
+  "data": [
+    {
+      "id": 3135556,
+      "title": "One More Time",
+      "duration": 320,
+      "explicit_lyrics": false,
+      "artist": { "id": 27, "name": "Daft Punk" },
+      "album": {
+        "id": 302127,
+        "title": "Discovery",
+        "cover": "https://api.deezer.com/album/302127/image?size=small",
+        "cover_big": "https://api.deezer.com/album/302127/image?size=big",
+        "cover_xl": "https://api.deezer.com/album/302127/image?size=xl"
+      },
+      "link": "https://www.deezer.com/track/3135556"
+    },
+    {
+      "id": 3135557,
+      "title": "Explicit Song",
+      "duration": 185,
+      "explicit_lyrics": true,
+      "artist": { "name": "Artist Two" },
+      "album": { "title": "Record Two" }
+    },
+    {
+      "id": "not-a-number",
+      "title": "Broken Id",
+      "duration": 10,
+      "artist": { "name": "X" }
+    },
+    {
+      "id": 3135559,
+      "duration": 10,
+      "artist": { "name": "Missing Title" }
+    }
+  ]
+}

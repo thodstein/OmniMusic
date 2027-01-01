@@ -11,12 +11,14 @@ import 'package:go_router/go_router.dart';
 import '../../core/app_settings.dart';
 import '../../core/artwork_palette.dart';
 import '../../core/database/app_database_repo.dart';
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../core/platform_services.dart';
 import '../../core/providers.dart';
 import '../../widgets/ambient_background.dart';
 import '../../widgets/media_tile.dart';
 import '../../widgets/omni_artwork.dart';
+import '../../widgets/spotify_canvas_overlay.dart';
 import '../playlists/playlist_actions.dart';
 import '../share/share_card.dart';
 import '../trackers/tracker_controller.dart';
@@ -126,7 +128,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     if (!mounted) return;
     final state = ref.read(trackerControllerProvider);
     ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(state.info ?? state.error ?? 'Last.fm')),
+      SnackBar(
+        content: Text(context.tr(state.info ?? state.error ?? 'Last.fm')),
+      ),
     );
   }
 
@@ -141,44 +145,50 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     final rawName = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Сохранить очередь в плейлист'),
+        title: Text(dialogContext.tr('Сохранить очередь в плейлист')),
         content: TextField(
           key: const ValueKey('player-save-queue-name'),
           controller: nameController,
           autofocus: true,
-          decoration: const InputDecoration(
+          decoration: InputDecoration(
             isDense: true,
-            hintText: 'Название плейлиста',
+            hintText: dialogContext.tr('Название плейлиста'),
           ),
           onSubmitted: (value) => Navigator.of(dialogContext).pop(value),
         ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Отмена'),
+            child: Text(dialogContext.tr('Отмена')),
           ),
           FilledButton(
             key: const ValueKey('player-save-queue-confirm'),
             onPressed: () =>
                 Navigator.of(dialogContext).pop(nameController.text),
-            child: const Text('Сохранить'),
+            child: Text(dialogContext.tr('Сохранить')),
           ),
         ],
       ),
     );
     nameController.dispose();
     if (rawName == null) return;
-    final name = rawName.trim().isEmpty ? 'Очередь' : rawName.trim();
+    if (!mounted) return;
+    final name = rawName.trim().isEmpty
+        ? context.tr('Очередь')
+        : rawName.trim();
     String message;
     try {
       final playlistId = await controller.saveQueueAsPlaylist(name);
+      if (!mounted) return;
       message = playlistId == null
-          ? 'В очереди нет треков, которые можно сохранить в плейлист'
-          : 'Очередь сохранена в плейлист «$name»';
+          ? context.tr(
+              'В очереди нет треков, которые можно сохранить в плейлист',
+            )
+          : context.trArgs('Очередь сохранена в плейлист «{0}»', [name]);
     } catch (error) {
-      message = 'Не удалось сохранить очередь: $error';
+      if (!mounted) return;
+      message = context.trArgs('Не удалось сохранить очередь: {0}', [error]);
     }
-    if (!mounted) return;
     ScaffoldMessenger.of(context)
         .showSnackBar(SnackBar(content: Text(message)));
   }
@@ -220,12 +230,15 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
               : '',
           seed: seed,
         ),
+        tr: context.tr,
       );
     } catch (error) {
       debugPrint('OmniMusic: share card render failed (${error.runtimeType})');
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Не удалось построить карточку трека')),
+        SnackBar(
+          content: Text(context.tr('Не удалось построить карточку трека')),
+        ),
       );
       return;
     }
@@ -251,10 +264,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text(
-                'Карточка «Сейчас играет»',
+              Text(
+                sheetContext.tr('Карточка «Сейчас играет»'),
                 textAlign: TextAlign.center,
-                style: TextStyle(
+                style: const TextStyle(
                   fontSize: 17,
                   fontWeight: FontWeight.w800,
                   letterSpacing: -0.2,
@@ -271,10 +284,12 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       key: const ValueKey('share-card-preview'),
                       fit: BoxFit.contain,
                       gaplessPlayback: true,
-                      errorBuilder: (_, _, _) => const Padding(
-                        padding: EdgeInsets.all(OmniSpace.xl),
+                      errorBuilder: (_, _, _) => Padding(
+                        padding: const EdgeInsets.all(OmniSpace.xl),
                         child: Text(
-                          'Не удалось показать превью карточки',
+                          sheetContext.tr(
+                            'Не удалось показать превью карточки',
+                          ),
                           textAlign: TextAlign.center,
                         ),
                       ),
@@ -289,7 +304,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                     child: OutlinedButton(
                       key: const ValueKey('share-card-close'),
                       onPressed: () => Navigator.of(sheetContext).pop(),
-                      child: const Text('Закрыть'),
+                      child: Text(sheetContext.tr('Закрыть')),
                     ),
                   ),
                   const SizedBox(width: OmniSpace.sm),
@@ -298,7 +313,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                       key: const ValueKey('share-card-save'),
                       onPressed: () => _saveShareCardPng(png),
                       icon: const Icon(Icons.download_rounded, size: 18),
-                      label: const Text('Сохранить PNG'),
+                      label: Text(sheetContext.tr('Сохранить PNG')),
                     ),
                   ),
                 ],
@@ -318,14 +333,23 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       if (!mounted) return;
       messenger?.showSnackBar(
         SnackBar(
-          content: Text('PNG сохранён: $path · Путь скопирован в буфер обмена'),
+          content: Text(
+            context.trArgs(
+              'PNG сохранён: {0} · Путь скопирован в буфер обмена',
+              [path],
+            ),
+          ),
         ),
       );
     } catch (error) {
       debugPrint('OmniMusic: share card save failed (${error.runtimeType})');
       if (!mounted) return;
       messenger?.showSnackBar(
-        SnackBar(content: Text('Не удалось сохранить PNG: $error')),
+        SnackBar(
+          content: Text(
+            context.trArgs('Не удалось сохранить PNG: {0}', [error]),
+          ),
+        ),
       );
     }
   }
@@ -375,6 +399,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
     final hasCover = item?.coverUrl?.trim().isNotEmpty ?? false;
     final palette = ref.watch(artworkPaletteProvider);
     final seed = (hasCover ? palette : null) ?? scheme.primary;
+    final canvasSpotifyId = item?.track?.sourceHints['spotify'];
+    final canvasTrackKey = item == null ? null : '${item.kind.name}:${item.id}';
 
     ref.listen<PlayerState>(playerControllerProvider, (previous, next) {
       if (next.lyricsVisible &&
@@ -392,6 +418,12 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
             artworkUrl: item?.coverUrl,
             blurSigma: 72,
             opacity: 0.85,
+          ),
+        ),
+        Positioned.fill(
+          child: SpotifyCanvasOverlay(
+            spotifyId: canvasSpotifyId,
+            trackKey: canvasTrackKey,
           ),
         ),
         Scaffold(
@@ -449,7 +481,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         padding: const EdgeInsets.only(left: OmniSpace.sm),
         child: _GlassIconButton(
           key: const ValueKey('player-back'),
-          tooltip: 'Назад',
+          tooltip: context.tr('Назад'),
           icon: Icons.keyboard_arrow_down_rounded,
           iconSize: 26,
           onPressed: _closePlayer,
@@ -459,11 +491,11 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         crossAxisAlignment: CrossAxisAlignment.start,
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Text(
-            'Сейчас играет',
+          Text(
+            context.tr('Сейчас играет'),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: TextStyle(
+            style: const TextStyle(
               fontSize: 15,
               fontWeight: FontWeight.w700,
               letterSpacing: -0.1,
@@ -474,7 +506,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
             Padding(
               padding: const EdgeInsets.only(top: 1),
               child: Text(
-                badge,
+                context.tr(badge),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -498,7 +530,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                   ),
                   const SizedBox(width: 4),
                   Text(
-                    'Инкогнито',
+                    context.tr('Инкогнито'),
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w700,
@@ -513,7 +545,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       actions: [
         _GlassIconButton(
           key: const ValueKey('player-add-playlist'),
-          tooltip: 'Добавить в плейлист',
+          tooltip: context.tr('Добавить в плейлист'),
           icon: Icons.playlist_add_rounded,
           onPressed: item == null
               ? null
@@ -522,7 +554,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         const SizedBox(width: OmniSpace.xxs + 2),
         _GlassIconButton(
           key: const ValueKey('player-love'),
-          tooltip: favorite ? 'Убрать из избранного' : 'В избранное',
+          tooltip: favorite
+              ? context.tr('Убрать из избранного')
+              : context.tr('В избранное'),
           icon: favorite
               ? Icons.favorite_rounded
               : Icons.favorite_border_rounded,
@@ -533,7 +567,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         const SizedBox(width: OmniSpace.xxs + 2),
         _GlassIconButton(
           key: const ValueKey('player-lyrics-toggle'),
-          tooltip: 'Текст песни',
+          tooltip: context.tr('Текст песни'),
           icon: player.lyricsVisible
               ? Icons.lyrics_rounded
               : Icons.lyrics_outlined,
@@ -542,7 +576,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         ),
         PopupMenuButton<String>(
           key: const ValueKey('player-overflow'),
-          tooltip: 'Ещё',
+          tooltip: context.tr('Ещё'),
           enabled: item != null,
           color: const Color(0xFF101724),
           shape: RoundedRectangleBorder(
@@ -564,7 +598,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                   const SizedBox(width: OmniSpace.sm),
                   Flexible(
                     child: Text(
-                      incognito ? 'Инкогнито: вкл' : 'Инкогнито: выкл',
+                      incognito
+                          ? context.tr('Инкогнито: вкл')
+                          : context.tr('Инкогнито: выкл'),
                     ),
                   ),
                 ],
@@ -585,8 +621,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                   Flexible(
                     child: Text(
                       smartAutoplay
-                          ? 'Smart Autoplay: вкл'
-                          : 'Smart Autoplay: выкл',
+                          ? context.tr('Smart Autoplay: вкл')
+                          : context.tr('Smart Autoplay: выкл'),
                     ),
                   ),
                 ],
@@ -596,11 +632,11 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
               key: const ValueKey('player-share-card'),
               value: 'share-card',
               enabled: item != null,
-              child: const Row(
+              child: Row(
                 children: [
-                  Icon(Icons.ios_share_rounded, size: 20),
-                  SizedBox(width: OmniSpace.sm),
-                  Flexible(child: Text('Поделиться')),
+                  const Icon(Icons.ios_share_rounded, size: 20),
+                  const SizedBox(width: OmniSpace.sm),
+                  Flexible(child: Text(context.tr('Поделиться'))),
                 ],
               ),
             ),
@@ -608,22 +644,22 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
               key: const ValueKey('player-lastfm-love'),
               value: 'lastfm-love',
               enabled: item != null,
-              child: const Row(
+              child: Row(
                 children: [
-                  Icon(Icons.favorite_border_rounded, size: 20),
-                  SizedBox(width: OmniSpace.sm),
-                  Flexible(child: Text('Любить в Last.fm')),
+                  const Icon(Icons.favorite_border_rounded, size: 20),
+                  const SizedBox(width: OmniSpace.sm),
+                  Flexible(child: Text(context.tr('Любить в Last.fm'))),
                 ],
               ),
             ),
             PopupMenuItem<String>(
               key: const ValueKey('player-save-queue'),
               value: 'save-queue',
-              child: const Row(
+              child: Row(
                 children: [
-                  Icon(Icons.playlist_add_check_rounded, size: 20),
-                  SizedBox(width: OmniSpace.sm),
-                  Flexible(child: Text('Сохранить очередь')),
+                  const Icon(Icons.playlist_add_check_rounded, size: 20),
+                  const SizedBox(width: OmniSpace.sm),
+                  Flexible(child: Text(context.tr('Сохранить очередь'))),
                 ],
               ),
             ),
@@ -631,11 +667,11 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
               key: const ValueKey('player-clear-queue'),
               value: 'clear-queue',
               enabled: player.queue.isNotEmpty,
-              child: const Row(
+              child: Row(
                 children: [
-                  Icon(Icons.clear_all_rounded, size: 20),
-                  SizedBox(width: OmniSpace.sm),
-                  Flexible(child: Text('Очистить очередь')),
+                  const Icon(Icons.clear_all_rounded, size: 20),
+                  const SizedBox(width: OmniSpace.sm),
+                  Flexible(child: Text(context.tr('Очистить очередь'))),
                 ],
               ),
             ),
@@ -707,10 +743,10 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                   ),
                 ),
                 const SizedBox(height: OmniSpace.xl),
-                const Text(
-                  'Ничего не играет',
+                Text(
+                  context.tr('Ничего не играет'),
                   textAlign: TextAlign.center,
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontSize: 20,
                     fontWeight: FontWeight.w800,
                     letterSpacing: -0.3,
@@ -719,7 +755,9 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 ),
                 const SizedBox(height: OmniSpace.sm),
                 Text(
-                  'Выберите трек в медиатеке, найдите песню или включите радиостанцию — плеер продолжит с того места, где вы остановились.',
+                  context.tr(
+                    'Выберите трек в медиатеке, найдите песню или включите радиостанцию — плеер продолжит с того места, где вы остановились.',
+                  ),
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: Colors.white.withValues(alpha: 0.70),
@@ -732,7 +770,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                   key: const ValueKey('player-empty-search'),
                   onPressed: _openSearch,
                   icon: const Icon(Icons.search_rounded),
-                  label: const Text('Открыть поиск'),
+                  label: Text(context.tr('Открыть поиск')),
                 ),
               ],
             ),
@@ -1147,21 +1185,21 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
       children: [
         _GlassIconButton(
           key: const ValueKey('player-action-queue'),
-          tooltip: 'Очередь',
+          tooltip: context.tr('Очередь'),
           icon: Icons.queue_music_rounded,
           active: _tab == 2,
           onPressed: () => _selectTab(_tab == 2 ? 0 : 2),
         ),
         _GlassIconButton(
           key: const ValueKey('player-action-lyrics'),
-          tooltip: 'Текст песни',
+          tooltip: context.tr('Текст песни'),
           icon: Icons.lyrics_rounded,
           active: _tab == 1,
           onPressed: _toggleLyricsFromAppBar,
         ),
         _GlassIconButton(
           key: const ValueKey('player-action-volume'),
-          tooltip: 'Громкость',
+          tooltip: context.tr('Громкость'),
           icon: volumeIcon,
           active: _volumeVisible,
           onPressed: () => setState(() => _volumeVisible = !_volumeVisible),
@@ -1169,8 +1207,8 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         _GlassIconButton(
           key: const ValueKey('player-quick-mute'),
           tooltip: player.quickMuted
-              ? 'Включить звук'
-              : 'Быстрое приглушение (до смены трека)',
+              ? context.tr('Включить звук')
+              : context.tr('Быстрое приглушение (до смены трека)'),
           icon: player.quickMuted
               ? Icons.volume_off_rounded
               : Icons.volume_mute_rounded,
@@ -1179,7 +1217,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         ),
         _GlassIconButton(
           key: const ValueKey('player-action-sleep'),
-          tooltip: 'Таймер сна',
+          tooltip: context.tr('Таймер сна'),
           icon: Icons.bedtime_rounded,
           active: _sleepChipsVisible || player.hasSleepTimer,
           onPressed: () =>
@@ -1187,15 +1225,15 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
         ),
         _GlassIconButton(
           key: const ValueKey('player-action-dsp'),
-          tooltip: 'Эквалайзер и DSP',
+          tooltip: context.tr('Эквалайзер и DSP'),
           icon: Icons.tune_rounded,
           onPressed: _openDsp,
         ),
         _GlassIconButton(
           key: const ValueKey('player-action-visualizer'),
           tooltip: visualizerOn
-              ? 'Скрыть визуализатор'
-              : 'Показать визуализатор',
+              ? context.tr('Скрыть визуализатор')
+              : context.tr('Показать визуализатор'),
           icon: Icons.equalizer_rounded,
           active: visualizerOn,
           onPressed: _toggleVisualizer,
@@ -1238,7 +1276,7 @@ class _PlayerPageState extends ConsumerState<PlayerPage> {
                 key: const ValueKey('player-lyrics-fetch'),
                 onPressed: controller.fetchLyrics,
                 icon: const Icon(Icons.search_rounded, size: 18),
-                label: const Text('Найти текст'),
+                label: Text(context.tr('Найти текст')),
               ),
             ),
           ),
@@ -1476,8 +1514,8 @@ class _CompactNowPlayingHeader extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text(
                   item.artists.isEmpty
-                      ? 'Неизвестный исполнитель'
-                      : item.artists.join(', '),
+                      ? context.tr('Неизвестный исполнитель')
+                      : item.artists.map((a) => context.tr(a)).join(', '),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(
@@ -1532,8 +1570,8 @@ class _TrackHeading extends StatelessWidget {
         const SizedBox(height: OmniSpace.xs),
         Text(
           item.artists.isEmpty
-              ? 'Неизвестный исполнитель'
-              : item.artists.join(', '),
+              ? context.tr('Неизвестный исполнитель')
+              : item.artists.map((a) => context.tr(a)).join(', '),
           textAlign: textAlign,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
@@ -1551,21 +1589,22 @@ class _TrackHeading extends StatelessWidget {
           children: [
             if (item.album != null && item.album!.trim().isNotEmpty)
               _InfoChip(item.album!.trim()),
-            if (item.sourceBadge != null) _InfoChip(item.sourceBadge!),
+            if (item.sourceBadge != null)
+              _InfoChip(context.tr(item.sourceBadge!)),
             if (item.codecLabel != null) _InfoChip(item.codecLabel!),
             if (item.bitrateKbps != null && item.bitrateKbps! > 0)
               _InfoChip('${item.bitrateKbps} kbps'),
             if (lossless) const _InfoChip('Lossless', highlighted: true),
             if (player.resolvedSourceId == 'preview')
-              const _InfoChip(
-                'Превью 30 с',
-                key: ValueKey('player-preview-badge'),
+              _InfoChip(
+                context.tr('Превью 30 с'),
+                key: const ValueKey('player-preview-badge'),
                 highlighted: true,
               ),
             if (item.bitrateKbps != null &&
                 item.bitrateKbps! > 0 &&
                 item.bitrateKbps! < 96)
-              const _InfoChip('Низкий битрейт'),
+              _InfoChip(context.tr('Низкий битрейт')),
             if (item.cue != null) _InfoChip('CUE ${item.cue!.trackNumber}'),
           ],
         ),
@@ -1600,7 +1639,7 @@ class _ErrorBanner extends StatelessWidget {
           const SizedBox(width: OmniSpace.sm),
           Expanded(
             child: Text(
-              errorText,
+              context.tr(errorText),
               style: TextStyle(
                 fontSize: 12.5,
                 height: 1.35,
@@ -1617,7 +1656,7 @@ class _ErrorBanner extends StatelessWidget {
               visualDensity: VisualDensity.compact,
             ),
             onPressed: onRetry,
-            child: const Text('Повторить'),
+            child: Text(context.tr('Повторить')),
           ),
         ],
       ),
@@ -1711,7 +1750,7 @@ class _PlayerTabsPill extends StatelessWidget {
                                   ),
                                   const SizedBox(width: OmniSpace.xs),
                                   Text(
-                                    segments[i].label,
+                                    context.tr(segments[i].label),
                                     maxLines: 1,
                                     style: TextStyle(
                                       fontSize: 13,
@@ -1928,15 +1967,15 @@ class _ProgressSectionState extends ConsumerState<_ProgressSection> {
               ),
               _SeekChip(
                 key: const ValueKey('player-seek-back'),
-                label: '−15 с',
-                tooltip: 'Назад на 15 секунд',
+                label: context.tr('−15 с'),
+                tooltip: context.tr('Назад на 15 секунд'),
                 onTap: () => controller.seekBy(const Duration(seconds: -15)),
               ),
               const SizedBox(width: OmniSpace.xs),
               _SeekChip(
                 key: const ValueKey('player-seek-forward'),
-                label: '+30 с',
-                tooltip: 'Вперёд на 30 секунд',
+                label: context.tr('+30 с'),
+                tooltip: context.tr('Вперёд на 30 секунд'),
                 onTap: () => controller.seekBy(const Duration(seconds: 30)),
               ),
               Expanded(
@@ -2071,9 +2110,9 @@ class _TransportRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final repeatLabel = switch (player.repeatMode) {
-      QueueRepeatMode.off => 'Повтор выключен',
-      QueueRepeatMode.all => 'Повтор всех треков',
-      QueueRepeatMode.one => 'Повтор текущего трека',
+      QueueRepeatMode.off => context.tr('Повтор выключен'),
+      QueueRepeatMode.all => context.tr('Повтор всех треков'),
+      QueueRepeatMode.one => context.tr('Повтор текущего трека'),
     };
     return Row(
       mainAxisAlignment: MainAxisAlignment.spaceEvenly,
@@ -2081,8 +2120,8 @@ class _TransportRow extends StatelessWidget {
         _SecondaryTransportButton(
           key: const ValueKey('player-shuffle'),
           tooltip: player.shuffleEnabled
-              ? 'Перемешивание включено'
-              : 'Перемешивание',
+              ? context.tr('Перемешивание включено')
+              : context.tr('Перемешивание'),
           icon: Icons.shuffle_rounded,
           active: player.shuffleEnabled,
           scheme: scheme,
@@ -2090,7 +2129,7 @@ class _TransportRow extends StatelessWidget {
         ),
         IconButton(
           key: const ValueKey('player-prev'),
-          tooltip: 'Предыдущий',
+          tooltip: context.tr('Предыдущий'),
           iconSize: 34,
           color: Colors.white,
           onPressed: controller.previous,
@@ -2099,7 +2138,7 @@ class _TransportRow extends StatelessWidget {
         _PlayPauseButton(player: player, controller: controller, seed: seed),
         IconButton(
           key: const ValueKey('player-next'),
-          tooltip: 'Следующий',
+          tooltip: context.tr('Следующий'),
           iconSize: 34,
           color: Colors.white,
           onPressed: controller.next,
@@ -2313,32 +2352,48 @@ class _InfoPanel extends StatelessWidget {
     final sampleRate = player.audio.detectedSampleRateHz;
     final rows = <(String, String)>[
       (
-        'Исполнитель',
+        context.tr('Исполнитель'),
         item.artists.isEmpty
-            ? 'Неизвестный исполнитель'
-            : item.artists.join(', '),
+            ? context.tr('Неизвестный исполнитель')
+            : item.artists.map((a) => context.tr(a)).join(', '),
       ),
-      ('Альбом', (item.album?.trim().isNotEmpty ?? false) ? item.album! : '—'),
-      ('Длительность', duration == null ? '—' : formatDuration(duration)),
-      ('Источник', item.sourceBadge ?? '—'),
-      ('Тип', _kindLabel(item.kind)),
-      ('Кодек', item.codecLabel ?? player.audio.detectedFormat ?? '—'),
       (
-        'Битрейт',
+        context.tr('Альбом'),
+        (item.album?.trim().isNotEmpty ?? false) ? item.album! : '—',
+      ),
+      (
+        context.tr('Длительность'),
+        duration == null ? '—' : formatDuration(duration),
+      ),
+      (
+        context.tr('Источник'),
+        item.sourceBadge == null ? '—' : context.tr(item.sourceBadge!),
+      ),
+      (context.tr('Тип'), _kindLabel(context, item.kind)),
+      (
+        context.tr('Кодек'),
+        item.codecLabel ?? player.audio.detectedFormat ?? '—',
+      ),
+      (
+        context.tr('Битрейт'),
         item.bitrateKbps != null && item.bitrateKbps! > 0
             ? '${item.bitrateKbps} kbps'
             : '—',
       ),
       if (sampleRate != null && sampleRate > 0)
-        ('Частота', '${(sampleRate / 1000).toStringAsFixed(1)} кГц'),
-      if (item.cue != null) ('CUE', 'Трек ${item.cue!.trackNumber}'),
-      ('Контекст', _contextLabel(item.context)),
+        (
+          context.tr('Частота'),
+          context.trArgs('{0} кГц', [(sampleRate / 1000).toStringAsFixed(1)]),
+        ),
+      if (item.cue != null)
+        ('CUE', context.trArgs('Трек {0}', [item.cue!.trackNumber])),
+      (context.tr('Контекст'), _contextLabel(context, item.context)),
     ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(
-          'Информация о треке',
+          context.tr('Информация о треке'),
           style: TextStyle(
             fontSize: 14,
             fontWeight: FontWeight.w700,
@@ -2436,12 +2491,15 @@ class _LyricsPrompt extends StatelessWidget {
           ),
         const SizedBox(height: OmniSpace.sm),
         Text(
-          player.lyricsError ??
-              (player.lyricsLoading
-                  ? 'Ищем текст…'
-                  : player.lyrics != null
-                  ? 'Текст загружен'
-                  : 'Текст песни ещё не загружен'),
+          player.lyricsError != null
+              ? context.tr(player.lyricsError!)
+              : context.tr(
+                  player.lyricsLoading
+                      ? 'Ищем текст…'
+                      : player.lyrics != null
+                      ? 'Текст загружен'
+                      : 'Текст песни ещё не загружен',
+                ),
           textAlign: TextAlign.center,
           style: TextStyle(
             color: Colors.white.withValues(alpha: 0.70),
@@ -2456,13 +2514,13 @@ class _LyricsPrompt extends StatelessWidget {
                   key: const ValueKey('player-lyrics-show'),
                   onPressed: onShow,
                   icon: const Icon(Icons.lyrics_rounded, size: 18),
-                  label: const Text('Показать текст'),
+                  label: Text(context.tr('Показать текст')),
                 )
               : FilledButton.tonalIcon(
                   key: const ValueKey('player-lyrics-fetch'),
                   onPressed: onFetch,
                   icon: const Icon(Icons.search_rounded, size: 18),
-                  label: const Text('Найти текст'),
+                  label: Text(context.tr('Найти текст')),
                 ),
       ],
     );
@@ -2496,7 +2554,7 @@ class _SleepTimerChips extends StatelessWidget {
               ),
               const SizedBox(width: OmniSpace.xs),
               Text(
-                'Таймер сна',
+                context.tr('Таймер сна'),
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
@@ -2518,19 +2576,19 @@ class _SleepTimerChips extends StatelessWidget {
                 size: 16,
                 color: scheme.primary,
               ),
-              label: const Text('Сон 15 мин'),
+              label: Text(context.tr('Сон 15 мин')),
               onPressed: () =>
                   controller.setSleepTimer(const Duration(minutes: 15)),
             ),
             ActionChip(
               key: const ValueKey('player-sleep-30'),
-              label: const Text('30 мин'),
+              label: Text(context.tr('30 мин')),
               onPressed: () =>
                   controller.setSleepTimer(const Duration(minutes: 30)),
             ),
             ActionChip(
               key: const ValueKey('player-sleep-track'),
-              label: const Text('После трека'),
+              label: Text(context.tr('После трека')),
               onPressed: () => controller.setSleepTimer(
                 Duration.zero,
                 afterCurrentTrack: true,
@@ -2542,8 +2600,17 @@ class _SleepTimerChips extends StatelessWidget {
                 avatar: const Icon(Icons.close_rounded, size: 16),
                 label: Text(
                   player.sleepEndsAtMs != null
-                      ? 'Осталось ${formatDuration(Duration(milliseconds: (player.sleepEndsAtMs! - DateTime.now().millisecondsSinceEpoch).clamp(0, 1 << 40)))}'
-                      : 'После трека',
+                      ? context.trArgs('Осталось {0}', [
+                          formatDuration(
+                            Duration(
+                              milliseconds:
+                                  (player.sleepEndsAtMs! -
+                                          DateTime.now().millisecondsSinceEpoch)
+                                      .clamp(0, 1 << 40),
+                            ),
+                          ),
+                        ])
+                      : context.tr('После трека'),
                 ),
                 onPressed: controller.cancelSleepTimer,
               ),
@@ -2553,8 +2620,8 @@ class _SleepTimerChips extends StatelessWidget {
                 avatar: const Icon(Icons.more_time_rounded, size: 16),
                 label: Text(
                   player.sleepExtends > 0
-                      ? '+5 мин (${player.sleepExtends})'
-                      : '+5 мин',
+                      ? context.trArgs('+5 мин ({0})', [player.sleepExtends])
+                      : context.tr('+5 мин'),
                 ),
                 onPressed: () =>
                     controller.extendSleepTimer(const Duration(minutes: 5)),
@@ -2613,25 +2680,25 @@ bool _isLosslessCodec(String? codecLabel) {
       label == 'DSD';
 }
 
-String _kindLabel(PlaybackKind kind) => switch (kind) {
-  PlaybackKind.local => 'Локальный файл',
+String _kindLabel(BuildContext context, PlaybackKind kind) => switch (kind) {
+  PlaybackKind.local => context.tr('Локальный файл'),
   PlaybackKind.youtube => 'YouTube Music',
-  PlaybackKind.radio => 'Интернет-радио',
-  PlaybackKind.catalog => 'Онлайн-каталог',
+  PlaybackKind.radio => context.tr('Интернет-радио'),
+  PlaybackKind.catalog => context.tr('Онлайн-каталог'),
   PlaybackKind.subsonic => 'OpenSubsonic',
-  PlaybackKind.podcast => 'Подкаст',
+  PlaybackKind.podcast => context.tr('Подкаст'),
 };
 
-String _contextLabel(String context) => switch (context) {
-  'library' => 'Медиатека',
-  'search' => 'Поиск',
-  'playlist' => 'Плейлист',
-  'wave' => 'Моя волна',
-  'smart_playlist' => 'Smart-плейлист',
+String _contextLabel(BuildContext context, String source) => switch (source) {
+  'library' => context.tr('Медиатека'),
+  'search' => context.tr('Поиск'),
+  'playlist' => context.tr('Плейлист'),
+  'wave' => context.tr('Моя волна'),
+  'smart_playlist' => context.tr('Smart-плейлист'),
   'subsonic' => 'OpenSubsonic',
-  'radio' => 'Радио',
-  'podcast' => 'Подкасты',
-  'similar' => 'Похожие треки',
-  'lan' => 'Сеть (LAN)',
-  _ => 'Плеер',
+  'radio' => context.tr('Радио'),
+  'podcast' => context.tr('Подкасты'),
+  'similar' => context.tr('Похожие треки'),
+  'lan' => context.tr('Сеть (LAN)'),
+  _ => context.tr('Плеер'),
 };

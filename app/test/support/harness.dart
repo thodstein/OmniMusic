@@ -1,6 +1,8 @@
 import 'dart:io';
+import 'dart:ui' show Locale;
 
 import 'package:flutter_riverpod/misc.dart' show Override;
+import 'package:flutter_test/flutter_test.dart' show TestWidgetsFlutterBinding;
 import 'package:omnimusic/core/core_bridge.dart';
 import 'package:omnimusic/core/database/app_database.dart';
 import 'package:omnimusic/core/platform_services.dart';
@@ -48,11 +50,24 @@ class Harness {
     await db.closeDatabase();
     await engine.dispose();
     await platform.dispose();
+    if (_testLocalePinned) {
+      TestWidgetsFlutterBinding.instance.platformDispatcher
+          .clearLocalesTestValue();
+      _testLocalePinned = false;
+    }
     if (tempDir.existsSync()) tempDir.deleteSync(recursive: true);
   }
 }
 
+bool _testLocalePinned = false;
+
 Future<Harness> createHarness() async {
+  // Widget tests run with an `en_US` platform locale by default. The app now ships ru/en
+  // localizations, so pin the test platform to Russian to keep assertions on Russian source
+  // strings deterministic; tests that exercise English switch the language setting explicitly.
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
+  binding.platformDispatcher.localesTestValue = const <Locale>[Locale('ru')];
+  _testLocalePinned = true;
   final tempDir = Directory.systemTemp.createTempSync('omnimusic-widget-test-');
   final migrations = <String, String>{};
   for (final entity in Directory('../shared/db_migrations').listSync()) {

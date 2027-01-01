@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../src/rust/api.dart' as rust;
 import 'dsp_controller.dart';
@@ -71,7 +72,7 @@ class _DspPageState extends ConsumerState<DspPage> {
       }
       if (matches) return preset.label;
     }
-    return 'Пользовательский';
+    return context.tr('Пользовательский');
   }
 
   String _signed(double value, {String unit = ''}) {
@@ -118,17 +119,18 @@ class _DspPageState extends ConsumerState<DspPage> {
               if (dsp.error != null) ...[
                 const SizedBox(height: OmniSpace.md),
                 _Banner(
-                  text: dsp.error!,
+                  text: context.tr(dsp.error!),
                   color: scheme.error,
                   icon: Icons.error_outline_rounded,
                 ),
               ],
-              const _SectionLabel('Цепочка обработки'),
+              _SectionLabel(context.tr('Цепочка обработки')),
               _GlassCard(
-                title: 'Цепочка обработки',
-                subtitle:
-                    'Порядок: ReplayGain/LUFS → AutoEQ → 10-полосный EQ → DRC → Vocal Remover → Skip Silence → баланс. '
-                    'Фильтр строится в Rust-ядре и применяется к libmpv.',
+                title: context.tr('Цепочка обработки'),
+                subtitle: context.tr(
+                  'Порядок: ReplayGain/LUFS → AutoEQ → 10-полосный EQ → DRC → Vocal Remover → Skip Silence → баланс. '
+                  'Фильтр строится в Rust-ядре и применяется к libmpv.',
+                ),
                 icon: Icons.graphic_eq_rounded,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -146,15 +148,17 @@ class _DspPageState extends ConsumerState<DspPage> {
                         icon: Icons.multitrack_audio_rounded,
                         size: 42,
                       ),
-                      title: const Text(
-                        'ReplayGain / LUFS-нормализация',
-                        style: TextStyle(
+                      title: Text(
+                        context.tr('ReplayGain / LUFS-нормализация'),
+                        style: const TextStyle(
                           fontSize: 14,
                           fontWeight: FontWeight.w700,
                         ),
                       ),
                       subtitle: Text(
-                        'Цель: ${cfg.targetLufs.toStringAsFixed(1)} LUFS',
+                        context.trArgs('Цель: {0} LUFS', [
+                          cfg.targetLufs.toStringAsFixed(1),
+                        ]),
                         style: TextStyle(
                           fontSize: 11.5,
                           color: scheme.onSurfaceVariant,
@@ -166,7 +170,7 @@ class _DspPageState extends ConsumerState<DspPage> {
                     ),
                     const SizedBox(height: OmniSpace.sm),
                     _SliderRow(
-                      label: 'Цель LUFS',
+                      label: context.tr('Цель LUFS'),
                       valueLabel: '${cfg.targetLufs.toStringAsFixed(1)} LUFS',
                       child: Slider(
                         min: -30,
@@ -182,17 +186,17 @@ class _DspPageState extends ConsumerState<DspPage> {
                   ],
                 ),
               ),
-              const _SectionLabel('Эквалайзер'),
+              _SectionLabel(context.tr('Эквалайзер')),
               _GlassCard(
-                title: '10-полосный эквалайзер / пресеты',
-                subtitle: 'Предустановки применяются мгновенно',
+                title: context.tr('10-полосный эквалайзер / пресеты'),
+                subtitle: context.tr('Предустановки применяются мгновенно'),
                 icon: Icons.tune_rounded,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _PresetHeader(
                       presetName: presetName,
-                      subtitle: '10 полос · 31 Гц — 16 кГц',
+                      subtitle: context.tr('10 полос · 31 Гц — 16 кГц'),
                     ),
                     const SizedBox(height: OmniSpace.md),
                     Wrap(
@@ -296,8 +300,10 @@ class _DspPageState extends ConsumerState<DspPage> {
               ),
               const _SectionLabel('AutoEQ'),
               _GlassCard(
-                title: 'AutoEQ (офлайн-индекс 5000+ моделей)',
-                subtitle: 'Профиль ParametricEQ.txt загружается из AutoEq по требованию и кэшируется в профиле устройства.',
+                title: context.tr('AutoEQ (офлайн-индекс 5000+ моделей)'),
+                subtitle: context.tr(
+                  'Профиль ParametricEQ.txt загружается из AutoEq по требованию и кэшируется в профиле устройства.',
+                ),
                 icon: Icons.headphones_rounded,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -310,8 +316,13 @@ class _DspPageState extends ConsumerState<DspPage> {
                           children: [
                             Expanded(
                               child: Text(
-                                'Активный профиль: ${dsp.autoEqModelName ?? cfg.autoEqModel} '
-                                '(${cfg.autoEqBands.length} полос)',
+                                context.trArgs(
+                                  'Активный профиль: {0} ({1} полос)',
+                                  [
+                                    dsp.autoEqModelName ?? cfg.autoEqModel,
+                                    cfg.autoEqBands.length,
+                                  ],
+                                ),
                                 style: const TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w600,
@@ -320,7 +331,7 @@ class _DspPageState extends ConsumerState<DspPage> {
                             ),
                             TextButton(
                               onPressed: controller.clearAutoEq,
-                              child: const Text('Сбросить'),
+                              child: Text(context.tr('Сбросить')),
                             ),
                           ],
                         ),
@@ -333,10 +344,15 @@ class _DspPageState extends ConsumerState<DspPage> {
                           child: TextField(
                             key: const ValueKey('dsp-autoeq-search-field'),
                             controller: _autoEqController,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               isDense: true,
-                              prefixIcon: Icon(Icons.search_rounded, size: 18),
-                              hintText: 'Наушники: Sony WH-1000XM5, HD 650…',
+                              prefixIcon: const Icon(
+                                Icons.search_rounded,
+                                size: 18,
+                              ),
+                              hintText: context.tr(
+                                'Наушники: Sony WH-1000XM5, HD 650…',
+                              ),
                             ),
                             onSubmitted: (_) => _searchAutoEq(),
                           ),
@@ -346,7 +362,7 @@ class _DspPageState extends ConsumerState<DspPage> {
                           key: const ValueKey('dsp-autoeq-search-button'),
                           onPressed: _searchAutoEq,
                           icon: const Icon(Icons.search_rounded, size: 18),
-                          label: const Text('Найти'),
+                          label: Text(context.tr('Найти')),
                         ),
                       ],
                     ),
@@ -370,25 +386,26 @@ class _DspPageState extends ConsumerState<DspPage> {
                   ],
                 ),
               ),
-              const _SectionLabel('Динамика и тишина'),
+              _SectionLabel(context.tr('Динамика и тишина')),
               _GlassCard(
-                title: 'Динамика, тишина и вокал',
+                title: context.tr('Динамика, тишина и вокал'),
                 icon: Icons.dynamic_feed_rounded,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _ToggleTile(
                       icon: Icons.compress_rounded,
-                      title: 'DRC (компрессор)',
-                      subtitle:
-                          'Порог ${cfg.drcThresholdDb.toStringAsFixed(0)} dB · '
-                          'ratio ${cfg.drcRatio.toStringAsFixed(1)}',
+                      title: context.tr('DRC (компрессор)'),
+                      subtitle: context.trArgs('Порог {0} dB · ratio {1}', [
+                        cfg.drcThresholdDb.toStringAsFixed(0),
+                        cfg.drcRatio.toStringAsFixed(1),
+                      ]),
                       value: cfg.drcEnabled,
                       onChanged: (v) =>
                           controller.update(cfg.copyDsp(drcEnabled: v)),
                     ),
                     _SliderRow(
-                      label: 'Порог компрессора',
+                      label: context.tr('Порог компрессора'),
                       valueLabel: '${cfg.drcThresholdDb.toStringAsFixed(0)} dB',
                       child: Slider(
                         min: -60,
@@ -402,7 +419,7 @@ class _DspPageState extends ConsumerState<DspPage> {
                       ),
                     ),
                     _SliderRow(
-                      label: 'Степень сжатия',
+                      label: context.tr('Степень сжатия'),
                       valueLabel: '${cfg.drcRatio.toStringAsFixed(1)}:1',
                       child: Slider(
                         min: 1,
@@ -418,15 +435,16 @@ class _DspPageState extends ConsumerState<DspPage> {
                     const _CardDivider(),
                     _ToggleTile(
                       icon: Icons.fast_forward_rounded,
-                      title: 'Пропуск тишины',
-                      subtitle:
-                          'Порог ${cfg.silenceThresholdDb.toStringAsFixed(0)} dB',
+                      title: context.tr('Пропуск тишины'),
+                      subtitle: context.trArgs('Порог {0} dB', [
+                        cfg.silenceThresholdDb.toStringAsFixed(0),
+                      ]),
                       value: cfg.skipSilenceEnabled,
                       onChanged: (v) =>
                           controller.update(cfg.copyDsp(skipSilenceEnabled: v)),
                     ),
                     _SliderRow(
-                      label: 'Порог тишины',
+                      label: context.tr('Порог тишины'),
                       valueLabel:
                           '${cfg.silenceThresholdDb.toStringAsFixed(0)} dB',
                       child: Slider(
@@ -444,7 +462,7 @@ class _DspPageState extends ConsumerState<DspPage> {
                     const _CardDivider(),
                     _ToggleTile(
                       icon: Icons.record_voice_over_rounded,
-                      title: 'Vocal Remover (инверсия центра)',
+                      title: context.tr('Vocal Remover (инверсия центра)'),
                       value: cfg.vocalRemoverEnabled,
                       onChanged: (v) => controller.update(
                         cfg.copyDsp(vocalRemoverEnabled: v),
@@ -452,14 +470,14 @@ class _DspPageState extends ConsumerState<DspPage> {
                     ),
                     _ToggleTile(
                       icon: Icons.speaker_rounded,
-                      title: 'Моно-даунмикс',
+                      title: context.tr('Моно-даунмикс'),
                       value: cfg.monoDownmix,
                       onChanged: (v) =>
                           controller.update(cfg.copyDsp(monoDownmix: v)),
                     ),
                     const SizedBox(height: OmniSpace.sm),
                     _SliderRow(
-                      label: 'Баланс',
+                      label: context.tr('Баланс'),
                       valueLabel: cfg.balance.toStringAsFixed(2),
                       child: Slider(
                         min: -1,
@@ -474,15 +492,15 @@ class _DspPageState extends ConsumerState<DspPage> {
                   ],
                 ),
               ),
-              const _SectionLabel('Темп и вывод'),
+              _SectionLabel(context.tr('Темп и вывод')),
               _GlassCard(
-                title: 'Темп, переходы и вывод',
+                title: context.tr('Темп, переходы и вывод'),
                 icon: Icons.speed_rounded,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _SliderRow(
-                      label: 'Скорость',
+                      label: context.tr('Скорость'),
                       valueLabel: '${cfg.speed.toStringAsFixed(2)}×',
                       child: Slider(
                         min: 0.5,
@@ -495,14 +513,18 @@ class _DspPageState extends ConsumerState<DspPage> {
                       ),
                     ),
                     _SliderRow(
-                      label: 'Тон',
-                      valueLabel: '${cfg.pitchSemitones.toStringAsFixed(1)} пт',
+                      label: context.tr('Тон'),
+                      valueLabel: context.trArgs('{0} пт', [
+                        cfg.pitchSemitones.toStringAsFixed(1),
+                      ]),
                       child: Slider(
                         min: -12,
                         max: 12,
                         divisions: 48,
                         value: cfg.pitchSemitones.clamp(-12, 12),
-                        label: '${cfg.pitchSemitones.toStringAsFixed(1)} пт',
+                        label: context.trArgs('{0} пт', [
+                          cfg.pitchSemitones.toStringAsFixed(1),
+                        ]),
                         onChanged: (v) => controller.update(
                           cfg.copyDsp(pitchSemitones: v.toDouble()),
                         ),
@@ -511,10 +533,13 @@ class _DspPageState extends ConsumerState<DspPage> {
                     const SizedBox(height: OmniSpace.sm),
                     TextField(
                       controller: _deviceController,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         isDense: true,
-                        prefixIcon: Icon(Icons.speaker_group_rounded, size: 18),
-                        labelText: 'ID аудиовыхода (опционально)',
+                        prefixIcon: const Icon(
+                          Icons.speaker_group_rounded,
+                          size: 18,
+                        ),
+                        labelText: context.tr('ID аудиовыхода (опционально)'),
                       ),
                       onChanged: (v) => controller.update(
                         cfg.copyDsp(
@@ -531,9 +556,9 @@ class _DspPageState extends ConsumerState<DspPage> {
                           child: TextField(
                             controller: _abStartController,
                             keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               isDense: true,
-                              labelText: 'A-B начало, сек',
+                              labelText: context.tr('A-B начало, сек'),
                             ),
                           ),
                         ),
@@ -542,9 +567,9 @@ class _DspPageState extends ConsumerState<DspPage> {
                           child: TextField(
                             controller: _abEndController,
                             keyboardType: TextInputType.number,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               isDense: true,
-                              labelText: 'A-B конец, сек',
+                              labelText: context.tr('A-B конец, сек'),
                             ),
                           ),
                         ),
@@ -578,36 +603,42 @@ class _DspPageState extends ConsumerState<DspPage> {
                     ),
                     const _CardDivider(),
                     _SliderRow(
-                      label: 'Crossfade: ${cfg.crossfadeMs} мс',
-                      valueLabel: '${cfg.crossfadeMs} мс',
+                      label: context.trArgs('Crossfade: {0} мс', [
+                        cfg.crossfadeMs,
+                      ]),
+                      valueLabel: context.trArgs('{0} мс', [cfg.crossfadeMs]),
                       child: Slider(
                         min: 0,
                         max: 12000,
                         divisions: 24,
                         value: cfg.crossfadeMs.clamp(0, 12000).toDouble(),
-                        label: '${cfg.crossfadeMs} мс',
+                        label: context.trArgs('{0} мс', [cfg.crossfadeMs]),
                         onChanged: (v) => controller.update(
                           cfg.copyDsp(crossfadeMs: v.round()),
                         ),
                       ),
                     ),
                     _SliderRow(
-                      label: 'Micro-fade: ${cfg.microFadeMs} мс',
-                      valueLabel: '${cfg.microFadeMs} мс',
+                      label: context.trArgs('Micro-fade: {0} мс', [
+                        cfg.microFadeMs,
+                      ]),
+                      valueLabel: context.trArgs('{0} мс', [cfg.microFadeMs]),
                       child: Slider(
                         min: 5,
                         max: 30,
                         divisions: 25,
                         value: cfg.microFadeMs.clamp(5, 30).toDouble(),
-                        label: '${cfg.microFadeMs} мс',
+                        label: context.trArgs('{0} мс', [cfg.microFadeMs]),
                         onChanged: (v) => controller.update(
                           cfg.copyDsp(microFadeMs: v.round()),
                         ),
                       ),
                     ),
                     _SliderRow(
-                      label:
-                          'Пространственный звук (ширина): ${((cfg.spatialWidth ?? 0) * 100).round()}%',
+                      label: context.trArgs(
+                        'Пространственный звук (ширина): {0}%',
+                        [((cfg.spatialWidth ?? 0) * 100).round()],
+                      ),
                       valueLabel: '${((cfg.spatialWidth ?? 0) * 100).round()}%',
                       child: Slider(
                         key: const ValueKey('dsp-spatial-width'),
@@ -625,8 +656,9 @@ class _DspPageState extends ConsumerState<DspPage> {
                       ),
                     ),
                     _SliderRow(
-                      label:
-                          'Реверберация: ${((cfg.reverbMix ?? 0) * 100).round()}%',
+                      label: context.trArgs('Реверберация: {0}%', [
+                        ((cfg.reverbMix ?? 0) * 100).round(),
+                      ]),
                       valueLabel: '${((cfg.reverbMix ?? 0) * 100).round()}%',
                       child: Slider(
                         key: const ValueKey('dsp-reverb-mix'),
@@ -669,9 +701,9 @@ class _DspPageState extends ConsumerState<DspPage> {
                   ],
                 ),
               ),
-              const _SectionLabel('Итоговый фильтр'),
+              _SectionLabel(context.tr('Итоговый фильтр')),
               _GlassCard(
-                title: 'Итоговый фильтр libmpv',
+                title: context.tr('Итоговый фильтр libmpv'),
                 icon: Icons.terminal_rounded,
                 child: Container(
                   width: double.infinity,
@@ -685,7 +717,7 @@ class _DspPageState extends ConsumerState<DspPage> {
                   ),
                   child: SelectableText(
                     dsp.filter.isEmpty
-                        ? '(пусто — обработка отключена)'
+                        ? context.tr('(пусто — обработка отключена)')
                         : dsp.filter,
                     style: TextStyle(
                       fontFamily: 'monospace',
@@ -696,10 +728,12 @@ class _DspPageState extends ConsumerState<DspPage> {
                   ),
                 ),
               ),
-              const _SectionLabel('Пресеты'),
+              _SectionLabel(context.tr('Пресеты')),
               _GlassCard(
-                title: 'Пресеты эквалайзера',
-                subtitle: 'Сохранение текущей 10-полосной кривой в таблицу eq_presets.',
+                title: context.tr('Пресеты эквалайзера'),
+                subtitle: context.tr(
+                  'Сохранение текущей 10-полосной кривой в таблицу eq_presets.',
+                ),
                 icon: Icons.bookmark_add_rounded,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -710,10 +744,13 @@ class _DspPageState extends ConsumerState<DspPage> {
                           child: TextField(
                             key: const ValueKey('dsp-preset-name'),
                             controller: _presetNameController,
-                            decoration: const InputDecoration(
+                            decoration: InputDecoration(
                               isDense: true,
-                              prefixIcon: Icon(Icons.edit_rounded, size: 18),
-                              labelText: 'Название пресета',
+                              prefixIcon: const Icon(
+                                Icons.edit_rounded,
+                                size: 18,
+                              ),
+                              labelText: context.tr('Название пресета'),
                             ),
                           ),
                         ),
@@ -723,7 +760,7 @@ class _DspPageState extends ConsumerState<DspPage> {
                           onPressed: () => controller.saveCurrentPreset(
                             _presetNameController.text,
                           ),
-                          child: const Text('Сохранить'),
+                          child: Text(context.tr('Сохранить')),
                         ),
                       ],
                     ),
@@ -731,7 +768,7 @@ class _DspPageState extends ConsumerState<DspPage> {
                       Padding(
                         padding: const EdgeInsets.only(top: OmniSpace.sm),
                         child: Text(
-                          dsp.info!,
+                          context.tr(dsp.info!),
                           key: const ValueKey('dsp-info'),
                           style: TextStyle(
                             fontSize: 11.5,
@@ -874,7 +911,7 @@ class _DspHero extends StatelessWidget {
                     const SizedBox(width: OmniSpace.md),
                     Expanded(
                       child: Text(
-                        'DSP и эквалайзер',
+                        context.tr('DSP и эквалайзер'),
                         style: TextStyle(
                           fontSize: 30,
                           fontWeight: FontWeight.w800,
@@ -888,7 +925,9 @@ class _DspHero extends StatelessWidget {
                 ),
                 const SizedBox(height: OmniSpace.sm),
                 Text(
-                  'Цепочка обработки · 10 полос · AutoEQ · DRC · Crossfade',
+                  context.tr(
+                    'Цепочка обработки · 10 полос · AutoEQ · DRC · Crossfade',
+                  ),
                   style: TextStyle(
                     fontSize: 13,
                     color: foreground.withValues(alpha: 0.78),
@@ -905,7 +944,9 @@ class _DspHero extends StatelessWidget {
                       icon: applied
                           ? Icons.check_circle_rounded
                           : Icons.pending_outlined,
-                      label: applied ? 'Применено' : 'Не применено',
+                      label: applied
+                          ? context.tr('Применено')
+                          : context.tr('Не применено'),
                     ),
                   ],
                 ),
@@ -916,7 +957,9 @@ class _DspHero extends StatelessWidget {
                   icon: applied
                       ? Icons.check_circle_rounded
                       : Icons.tune_rounded,
-                  label: applied ? 'Применено к плееру' : 'Применить к плееру',
+                  label: applied
+                      ? context.tr('Применено к плееру')
+                      : context.tr('Применить к плееру'),
                 ),
               ],
             ),

@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "updated_at": "2027-01-01",
-  "notes": "Hot-reloadable endpoints. Russia-facing traffic stays DIRECT, EU/world traffic goes through the in-app SOCKS5 proxy when VPN is enabled. Mirrors can be changed without rebuilding the app. Added source groups: jiosaavn (direct_rf), monochrome (direct_rf), qobuz (eu_proxy), deezer_media (eu_proxy; media CDN + web gateway hosts for Deezer full, kept out of meta.deezer.mirrors so API mirrors stay API-only).",
+  "notes": "Hot-reloadable endpoints. Russia-facing traffic stays DIRECT, EU/world traffic goes through the in-app SOCKS5 proxy when VPN is enabled. Mirrors can be changed without rebuilding the app. Source groups: jiosaavn/monochrome (direct_rf), qobuz (eu_proxy), deezer_media (eu_proxy; media CDN + web gateway + pipe/auth hosts for Deezer full, kept out of meta.deezer.mirrors so API mirrors stay API-only). Accounts/import groups: spotify, apple_music, apple_charts, tidal, amazon_music.",
   "meta": {
     "deezer": {
       "base_url": "https://api.deezer.com",
@@ -11,7 +11,62 @@
     },
     "deezer_media": {
       "base_url": "https://media.deezer.com",
-      "mirrors": ["https://media.deezer.com", "https://www.deezer.com"],
+      "mirrors": [
+        "https://media.deezer.com",
+        "https://www.deezer.com",
+        "https://pipe.deezer.com",
+        "https://auth.deezer.com"
+      ],
+      "route": "eu_proxy",
+      "timeout_ms": 10000
+    },
+    "spotify": {
+      "base_url": "https://api.spotify.com",
+      "mirrors": [
+        "https://api.spotify.com",
+        "https://open.spotify.com",
+        "https://accounts.spotify.com",
+        "https://api-partner.spotify.com",
+        "https://spclient.wg.spotify.com",
+        "https://clienttoken.spotify.com"
+      ],
+      "route": "eu_proxy",
+      "timeout_ms": 10000
+    },
+    "apple_music": {
+      "base_url": "https://api.music.apple.com",
+      "mirrors": ["https://api.music.apple.com", "https://music.apple.com"],
+      "route": "direct_rf",
+      "timeout_ms": 10000
+    },
+    "apple_charts": {
+      "base_url": "https://rss.applemarketingtools.com",
+      "mirrors": ["https://rss.applemarketingtools.com"],
+      "route": "direct_rf",
+      "timeout_ms": 8000
+    },
+    "tidal": {
+      "base_url": "https://listen.tidal.com",
+      "mirrors": ["https://listen.tidal.com", "https://tidal.com"],
+      "route": "eu_proxy",
+      "timeout_ms": 10000
+    },
+    "amazon_music": {
+      "base_url": "https://music.amazon.com",
+      "mirrors": [
+        "https://music.amazon.com",
+        "https://music.amazon.co.uk",
+        "https://music.amazon.de",
+        "https://music.amazon.fr",
+        "https://music.amazon.it",
+        "https://music.amazon.es",
+        "https://music.amazon.co.jp",
+        "https://music.amazon.in",
+        "https://music.amazon.ca",
+        "https://music.amazon.com.au",
+        "https://music.amazon.com.br",
+        "https://music.amazon.com.mx"
+      ],
       "route": "eu_proxy",
       "timeout_ms": 10000
     },
@@ -216,6 +271,10 @@
         "deezer.com",
         "dzcdn.net",
         "qobuz.com",
+        "spotify.com",
+        "scdn.co",
+        "spotifycdn.com",
+        "tidal.com",
         "itunes.apple.com",
         "mzstatic.com",
         "musicbrainz.org",

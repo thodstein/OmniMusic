@@ -14,6 +14,7 @@ import 'package:path/path.dart' as p;
 import '../../core/app_settings.dart';
 import '../../core/core_bridge.dart';
 import '../../core/database/app_database_repo.dart';
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../core/platform_services.dart';
 import '../../core/providers.dart';
@@ -27,6 +28,7 @@ import '../trackers/tracker_wizard.dart';
 import '../updater/update_controller.dart';
 import '../ux/onboarding_overlay.dart';
 import '../vpn/vpn_controller.dart';
+import 'accounts_settings_section.dart';
 import 'sources_settings_section.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
@@ -168,7 +170,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     await showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Очередь скробблинга (JSON)'),
+        title: Text(context.tr('Очередь скробблинга (JSON)')),
         content: SizedBox(
           width: 520,
           child: SingleChildScrollView(
@@ -181,7 +183,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(),
-            child: const Text('Закрыть'),
+            child: Text(context.tr('Закрыть')),
           ),
         ],
       ),
@@ -193,7 +195,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Импорт очереди скробблинга'),
+        title: Text(context.tr('Импорт очереди скробблинга')),
         content: SizedBox(
           width: 520,
           child: TextField(
@@ -209,7 +211,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Отмена'),
+            child: Text(context.tr('Отмена')),
           ),
           FilledButton(
             key: const ValueKey('settings-queue-import-confirm'),
@@ -219,10 +221,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 if (dialogContext.mounted) Navigator.of(dialogContext).pop();
               } catch (error) {
                 if (!mounted) return;
-                setState(() => _error = 'Импорт очереди: $error');
+                setState(
+                  () => _error = context.trArgs('Импорт очереди: {0}', [error]),
+                );
               }
             },
-            child: const Text('Импортировать'),
+            child: Text(context.tr('Импортировать')),
           ),
         ],
       ),
@@ -253,10 +257,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   Future<String?> _promptBackupPassword({
     required String title,
     required String message,
-    String confirmLabel = 'Продолжить',
+    String? confirmLabel,
     bool requireNonEmpty = false,
   }) async {
     final input = TextEditingController();
+    final actionLabel = confirmLabel ?? context.tr('Продолжить');
     final result = await showDialog<String>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -274,9 +279,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 controller: input,
                 autofocus: true,
                 obscureText: true,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   isDense: true,
-                  labelText: 'Пароль',
+                  labelText: context.tr('Пароль'),
                 ),
                 onSubmitted: (value) {
                   if (requireNonEmpty && value.isEmpty) return;
@@ -290,7 +295,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           TextButton(
             key: const ValueKey('settings-backup-password-cancel'),
             onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('Отмена'),
+            child: Text(context.tr('Отмена')),
           ),
           FilledButton(
             key: const ValueKey('settings-backup-password-confirm'),
@@ -298,7 +303,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               if (requireNonEmpty && input.text.isEmpty) return;
               Navigator.of(dialogContext).pop(input.text);
             },
-            child: Text(confirmLabel),
+            child: Text(actionLabel),
           ),
         ],
       ),
@@ -309,12 +314,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   Future<void> _exportBackup() async {
     final password = await _promptBackupPassword(
-      title: 'Экспорт резервной копии',
-      message:
-          'Укажите пароль, чтобы зашифровать файл (Argon2id + AES-GCM), '
-          'или оставьте поле пустым для копии без шифрования.',
+      title: context.tr('Экспорт резервной копии'),
+      message: context.tr(
+        'Укажите пароль, чтобы зашифровать файл (Argon2id + AES-GCM), '
+        'или оставьте поле пустым для копии без шифрования.',
+      ),
     );
-    if (password == null || !mounted) return;
+    if (password == null) return;
+    if (!mounted) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -324,24 +331,27 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       final json = await _backupController().exportBackupJson(
         password: password.isEmpty ? null : password,
       );
+      if (!mounted) return;
       final uri = await FilePicker.saveFile(
         fileName: 'omnimusic-backup-${_backupStamp(DateTime.now())}.json',
         bytes: Uint8List.fromList(utf8.encode(json)),
         mimeType: 'application/json',
-        dialogTitle: 'Сохранить резервную копию OmniMusic',
+        dialogTitle: context.tr('Сохранить резервную копию OmniMusic'),
       );
       if (!mounted) return;
       if (uri != null) {
         final savedPath = uri.scheme == 'file' ? uri.toFilePath() : uri.path;
         setState(() {
           _info = savedPath.isEmpty
-              ? 'Резервная копия сохранена'
-              : 'Резервная копия сохранена: $savedPath';
+              ? context.tr('Резервная копия сохранена')
+              : context.trArgs('Резервная копия сохранена: {0}', [savedPath]);
         });
       }
     } catch (error) {
       if (!mounted) return;
-      setState(() => _error = 'Экспорт резервной копии: $error');
+      setState(
+        () => _error = context.trArgs('Экспорт резервной копии: {0}', [error]),
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -349,17 +359,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
 
   Future<void> _restoreBackup() async {
     final picked = await FilePicker.pickFile(
-      dialogTitle: 'Выберите файл резервной копии',
+      dialogTitle: context.tr('Выберите файл резервной копии'),
       type: FileType.custom,
       allowedExtensions: const ['json'],
     );
-    if (picked == null || !mounted) return;
+    if (picked == null) return;
+    if (!mounted) return;
     final Uint8List raw;
     try {
       raw = await picked.readAsBytes();
     } catch (error) {
       if (!mounted) return;
-      setState(() => _error = 'Чтение файла копии: $error');
+      setState(
+        () => _error = context.trArgs('Чтение файла копии: {0}', [error]),
+      );
       return;
     }
     final String text;
@@ -368,16 +381,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     } catch (error) {
       debugPrint('OmniMusic: backup utf8 decode failed (${error.runtimeType})');
       if (!mounted) return;
-      setState(() => _error = 'Файл резервной копии повреждён');
+      setState(() => _error = context.tr('Файл резервной копии повреждён'));
       return;
     }
+    if (!mounted) return;
     var password = '';
     if (backupRequiresPassword(text)) {
       final entered = await _promptBackupPassword(
-        title: 'Пароль резервной копии',
-        message:
-            'Файл зашифрован. Введите пароль, который задали при экспорте.',
-        confirmLabel: 'Расшифровать',
+        title: context.tr('Пароль резервной копии'),
+        message: context.tr(
+          'Файл зашифрован. Введите пароль, который задали при экспорте.',
+        ),
+        confirmLabel: context.tr('Расшифровать'),
         requireNonEmpty: true,
       );
       if (entered == null || !mounted) return;
@@ -387,23 +402,25 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Восстановить данные из копии?'),
-        content: const Text(
-          'Текущая медиатека, плейлисты, история и настройки будут заменены '
-          'данными из копии после перезапуска приложения. Текущая база '
-          'сохранится в папке backups на случай отката. Секреты '
-          '(пароли и токены) в копию не входят и останутся как есть.',
+        title: Text(context.tr('Восстановить данные из копии?')),
+        content: Text(
+          context.tr(
+            'Текущая медиатека, плейлисты, история и настройки будут заменены '
+            'данными из копии после перезапуска приложения. Текущая база '
+            'сохранится в папке backups на случай отката. Секреты '
+            '(пароли и токены) в копию не входят и останутся как есть.',
+          ),
         ),
         actions: [
           TextButton(
             key: const ValueKey('settings-backup-restore-cancel'),
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Отмена'),
+            child: Text(context.tr('Отмена')),
           ),
           FilledButton(
             key: const ValueKey('settings-backup-restore-confirm'),
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: const Text('Восстановить'),
+            child: Text(context.tr('Восстановить')),
           ),
         ],
       ),
@@ -422,16 +439,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       );
       if (!mounted) return;
       setState(
-        () => _info = 'Данные восстановлены при следующем запуске. Текущая база сохранена в backups.',
+        () => _info = context.tr(
+          'Данные восстановлены при следующем запуске. Текущая база сохранена в backups.',
+        ),
       );
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Данные восстановлены. Перезапустите приложение.'),
+        SnackBar(
+          content: Text(
+            context.tr('Данные восстановлены. Перезапустите приложение.'),
+          ),
         ),
       );
     } catch (error) {
       if (!mounted) return;
-      final message = 'Восстановление из копии: $error';
+      final message = context.trArgs('Восстановление из копии: {0}', [error]);
       setState(() => _error = message);
       ScaffoldMessenger.of(context)
           .showSnackBar(SnackBar(content: Text(message)));
@@ -458,15 +479,21 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       encoded = encodeThemePreset(preset);
     } on ThemePresetException catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text('Экспорт темы: ${error.message}')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.trArgs('Экспорт темы: {0}', [context.tr(error.message)]),
+          ),
+        ),
+      );
       return;
     }
     await Clipboard.setData(ClipboardData(text: encoded));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('JSON темы скопирован в буфер обмена')),
+      SnackBar(
+        content: Text(context.tr('JSON темы скопирован в буфер обмена')),
+      ),
     );
   }
 
@@ -482,16 +509,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
         .read(appSettingsProvider.notifier)
         .setCustomThemePreset(encodeThemePreset(preset));
     if (!mounted) return;
-    ScaffoldMessenger.of(
-      context,
-    ).showSnackBar(SnackBar(content: Text('Тема «${preset.name}» применена')));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(context.trArgs('Тема «{0}» применена', [preset.name])),
+      ),
+    );
   }
 
   Future<void> _resetThemePreset() async {
     await ref.read(appSettingsProvider.notifier).clearCustomThemePreset();
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Пользовательская тема сброшена')),
+      SnackBar(content: Text(context.tr('Пользовательская тема сброшена'))),
     );
   }
 
@@ -521,7 +550,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       );
       if (!mounted) return;
       setState(() => _check = result);
-    }, 'Проверка обновлений завершена');
+    }, context.tr('Проверка обновлений завершена'));
   }
 
   Future<void> _downloadUpdate() async {
@@ -546,7 +575,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       if (result.verified) {
         await _installDownloaded(result);
       }
-    }, 'Обновление скачано');
+    }, context.tr('Обновление скачано'));
   }
 
   Future<void> _installDownloaded([rust.UpdateDownload? package]) async {
@@ -557,22 +586,28 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     switch (status) {
       case 'permission_required':
         setState(
-          () => _info =
-              'Разрешите установку обновлений для OmniMusic в настройках Android — '
-              'после возврата установка продолжится автоматически.',
+          () => _info = context.tr(
+            'Разрешите установку обновлений для OmniMusic в настройках Android — '
+            'после возврата установка продолжится автоматически.',
+          ),
         );
       case 'started':
         setState(
-          () => _info = 'Открыт системный установщик. Подтвердите обновление.',
+          () => _info = context.tr(
+            'Открыт системный установщик. Подтвердите обновление.',
+          ),
         );
       case 'windows_restarting':
         setState(
-          () => _info = 'Обновление установлено. Приложение закроется и перезапустится с новой версией…',
+          () => _info = context.tr(
+            'Обновление установлено. Приложение закроется и перезапустится с новой версией…',
+          ),
         );
       case 'unsupported':
         setState(
-          () => _error =
-              'Платформа не поддерживает автоматическую установку обновлений',
+          () => _error = context.tr(
+            'Платформа не поддерживает автоматическую установку обновлений',
+          ),
         );
       default:
         if (status.startsWith('error:')) {
@@ -592,7 +627,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       );
       if (!mounted) return;
       setState(() => _health = report);
-    }, 'Проверка сервисов завершена');
+    }, context.tr('Проверка сервисов завершена'));
   }
 
   @override
@@ -627,7 +662,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               if (_error != null) ...[
                 const SizedBox(height: OmniSpace.md),
                 _Banner(
-                  text: _error!,
+                  text: context.tr(_error!),
                   color: scheme.error,
                   icon: Icons.error_outline_rounded,
                 ),
@@ -635,17 +670,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               if (_info != null) ...[
                 const SizedBox(height: OmniSpace.md),
                 _Banner(
-                  text: _info!,
+                  text: context.tr(_info!),
                   color: scheme.primary,
                   icon: Icons.check_circle_outline_rounded,
                 ),
               ],
-              const _SectionLabel('Расширения'),
+              _SectionLabel(context.tr('Расширения')),
               _GlassCard(
-                title: 'Расширения',
-                subtitle:
-                    'Плагины (JS sandbox с проверкой подписи), Cast/DLNA, '
-                    'Discord Rich Presence и MPD-сервер.',
+                title: context.tr('Расширения'),
+                subtitle: context.tr(
+                  'Плагины (JS sandbox с проверкой подписи), Cast/DLNA, '
+                  'Discord Rich Presence и MPD-сервер.',
+                ),
                 icon: Icons.extension_rounded,
                 child: Align(
                   alignment: Alignment.centerLeft,
@@ -653,16 +689,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     key: const ValueKey('settings-extensions'),
                     onPressed: () => context.push('/extensions'),
                     icon: const Icon(Icons.extension_rounded, size: 18),
-                    label: const Text('Открыть расширения'),
+                    label: Text(context.tr('Открыть расширения')),
                   ),
                 ),
               ),
-              const _SectionLabel('Обновления'),
+              _SectionLabel(context.tr('Обновления')),
               _GlassCard(
-                title: 'Обновление приложения',
-                subtitle:
-                    'Версия ядра: ${bridge.coreVersion()} · ${Platform.operatingSystem}. '
-                    'Обновления загружаются из GitHub Releases с проверкой SHA-256.',
+                title: context.tr('Обновление приложения'),
+                subtitle: context.trArgs(
+                  'Версия ядра: {0} · {1}. Обновления загружаются из GitHub Releases с проверкой SHA-256.',
+                  [bridge.coreVersion(), Platform.operatingSystem],
+                ),
                 icon: Icons.system_update_rounded,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -680,10 +717,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     TextField(
                       key: const ValueKey('settings-update-manifest'),
                       controller: _manifest,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         isDense: true,
-                        labelText: 'Прямой URL latest.json (опционально)',
-                        prefixIcon: Icon(Icons.link_rounded, size: 18),
+                        labelText: context.tr(
+                          'Прямой URL latest.json (опционально)',
+                        ),
+                        prefixIcon: const Icon(Icons.link_rounded, size: 18),
                       ),
                     ),
                     const SizedBox(height: OmniSpace.md),
@@ -695,7 +734,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           key: const ValueKey('settings-update-check'),
                           onPressed: _busy ? null : _checkUpdate,
                           icon: Icons.system_update_rounded,
-                          label: 'Проверить обновление',
+                          label: context.tr('Проверить обновление'),
                         ),
                         OutlinedButton.icon(
                           key: const ValueKey('settings-update-download'),
@@ -708,7 +747,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               ? null
                               : _downloadUpdate,
                           icon: const Icon(Icons.download_rounded, size: 18),
-                          label: const Text('Скачать обновление'),
+                          label: Text(context.tr('Скачать обновление')),
                         ),
                       ],
                     ),
@@ -726,8 +765,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           children: [
                             Text(
                               check.updateAvailable
-                                  ? 'Доступна версия ${check.latest?.version} (${check.latest?.tag})'
-                                  : 'Обновлений нет · ${check.detail}',
+                                  ? context.trArgs(
+                                      'Доступна версия {0} ({1})',
+                                      [
+                                        check.latest?.version,
+                                        check.latest?.tag,
+                                      ],
+                                    )
+                                  : context.trArgs('Обновлений нет · {0}', [
+                                      check.detail,
+                                    ]),
                               style: const TextStyle(
                                 fontSize: 12.5,
                                 fontWeight: FontWeight.w600,
@@ -748,8 +795,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     if (_download != null) ...[
                       const SizedBox(height: OmniSpace.sm),
                       Text(
-                        'Файл: ${_download!.path} · ${_download!.bytes} байт · '
-                        'SHA-256 ${_download!.verified ? 'подтверждён' : 'НЕ СОВПАЛ'}: ${_download!.sha256}',
+                        context.trArgs(
+                          'Файл: {0} · {1} байт · SHA-256 {2}: {3}',
+                          [
+                            _download!.path,
+                            _download!.bytes,
+                            _download!.verified
+                                ? context.tr('подтверждён')
+                                : context.tr('НЕ СОВПАЛ'),
+                            _download!.sha256,
+                          ],
+                        ),
                         style: TextStyle(
                           fontSize: 11.5,
                           color: scheme.onSurfaceVariant,
@@ -765,16 +821,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           Icons.install_mobile_rounded,
                           size: 18,
                         ),
-                        label: const Text('Установить обновление'),
+                        label: Text(context.tr('Установить обновление')),
                       ),
                     ],
                   ],
                 ),
               ),
-              const _SectionLabel('Здоровье сервисов'),
+              _SectionLabel(context.tr('Здоровье сервисов')),
               _GlassCard(
-                title: 'Здоровье сервисов',
-                subtitle: 'Параллельная проверка Deezer, iTunes, LRCLIB, Radio Browser DNS SRV, InnerTube/YTM и состояния VPN.',
+                title: context.tr('Здоровье сервисов'),
+                subtitle: context.tr(
+                  'Параллельная проверка Deezer, iTunes, LRCLIB, Radio Browser DNS SRV, InnerTube/YTM и состояния VPN.',
+                ),
                 icon: Icons.health_and_safety_rounded,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -783,7 +841,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       key: const ValueKey('settings-health-check'),
                       onPressed: _busy ? null : _healthCheck,
                       icon: Icons.health_and_safety_rounded,
-                      label: 'Проверить все сервисы',
+                      label: context.tr('Проверить все сервисы'),
                     ),
                     if (_health != null) ...[
                       const SizedBox(height: OmniSpace.md),
@@ -806,10 +864,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ],
                 ),
               ),
-              const _SectionLabel('Эндпоинты'),
+              _SectionLabel(context.tr('Эндпоинты')),
               _GlassCard(
-                title: 'Эндпоинты (hot reload)',
-                subtitle: 'config/endpoints_override.json в Rust-ядре, обновление с URL и перезагрузка из файла без перезапуска.',
+                title: context.tr('Эндпоинты (hot reload)'),
+                subtitle: context.tr(
+                  'config/endpoints_override.json в Rust-ядре, обновление с URL и перезагрузка из файла без перезапуска.',
+                ),
                 icon: Icons.hub_rounded,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -817,20 +877,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     TextField(
                       key: const ValueKey('settings-endpoints-url'),
                       controller: _endpointsUrl,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         isDense: true,
-                        labelText: 'URL обновления (пусто = встроенный)',
-                        prefixIcon: Icon(Icons.cloud_outlined, size: 18),
+                        labelText: context.tr(
+                          'URL обновления (пусто = встроенный)',
+                        ),
+                        prefixIcon: const Icon(Icons.cloud_outlined, size: 18),
                       ),
                     ),
                     const SizedBox(height: OmniSpace.sm),
                     TextField(
                       key: const ValueKey('settings-endpoints-path'),
                       controller: _endpointsPath,
-                      decoration: const InputDecoration(
+                      decoration: InputDecoration(
                         isDense: true,
-                        labelText: 'Локальный путь override',
-                        prefixIcon: Icon(Icons.folder_outlined, size: 18),
+                        labelText: context.tr('Локальный путь override'),
+                        prefixIcon: const Icon(Icons.folder_outlined, size: 18),
                       ),
                     ),
                     const SizedBox(height: OmniSpace.md),
@@ -855,9 +917,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                       );
                                   if (!mounted) return;
                                   setState(() => _endpointsUpdate = update);
-                                }, 'Эндпоинты обновлены'),
+                                }, context.tr('Эндпоинты обновлены')),
                           icon: const Icon(Icons.cloud_sync_rounded, size: 18),
-                          label: const Text('Обновить с URL'),
+                          label: Text(context.tr('Обновить с URL')),
                         ),
                         OutlinedButton.icon(
                           key: const ValueKey('settings-endpoints-reload'),
@@ -869,17 +931,24 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                   );
                                   if (!mounted) return;
                                   setState(() => _endpointsUpdate = update);
-                                }, 'Файл эндпоинтов перезагружен'),
+                                }, context.tr('Файл эндпоинтов перезагружен')),
                           icon: const Icon(Icons.refresh_rounded, size: 18),
-                          label: const Text('Перезагрузить файл'),
+                          label: Text(context.tr('Перезагрузить файл')),
                         ),
                       ],
                     ),
                     if (_endpointsUpdate != null) ...[
                       const SizedBox(height: OmniSpace.sm),
                       Text(
-                        'Сохранено: ${_endpointsUpdate!.savedPath} · schema v${_endpointsUpdate!.schemaVersion} · '
-                        '${_endpointsUpdate!.bytes} байт · ${_endpointsUpdate!.updatedAt}',
+                        context.trArgs(
+                          'Сохранено: {0} · schema v{1} · {2} байт · {3}',
+                          [
+                            _endpointsUpdate!.savedPath,
+                            _endpointsUpdate!.schemaVersion,
+                            _endpointsUpdate!.bytes,
+                            _endpointsUpdate!.updatedAt,
+                          ],
+                        ),
                         style: TextStyle(
                           fontSize: 11.5,
                           color: scheme.onSurfaceVariant,
@@ -897,9 +966,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         tilePadding: EdgeInsets.zero,
                         shape: const Border(),
                         collapsedShape: const Border(),
-                        title: const Text(
-                          'Текущая конфигурация эндпоинтов (JSON)',
-                          style: TextStyle(
+                        title: Text(
+                          context.tr('Текущая конфигурация эндпоинтов (JSON)'),
+                          style: const TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
                           ),
@@ -921,7 +990,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ],
                 ),
               ),
-              const _SectionLabel('Оформление'),
+              _SectionLabel(context.tr('Оформление')),
               Consumer(
                 builder: (context, ref, _) {
                   final settings = ref.watch(appSettingsProvider);
@@ -930,24 +999,37 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     settings.customThemePreset,
                   );
                   return _GlassCard(
-                    title: 'Оформление',
-                    subtitle:
-                        'Тема AMOLED/Dark/Light/System и акцентный цвет Material 3. '
-                        'AMOLED использует #000000 фон и #0B0F17 поверхности.',
+                    title: context.tr('Оформление'),
+                    subtitle: context.tr(
+                      'Тема AMOLED/Dark/Light/System и акцентный цвет Material 3. '
+                      'AMOLED использует #000000 фон и #0B0F17 поверхности.',
+                    ),
                     icon: Icons.palette_rounded,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const _FieldLabel('Тема'),
+                        _FieldLabel(context.tr('Тема')),
                         Wrap(
                           spacing: OmniSpace.sm,
                           runSpacing: OmniSpace.xs,
                           children: [
-                            for (final entry in const [
+                            for (final entry in [
                               ('amoled', 'AMOLED', Icons.contrast_rounded),
-                              ('dark', 'Тёмная', Icons.dark_mode_rounded),
-                              ('light', 'Светлая', Icons.light_mode_rounded),
-                              ('system', 'Системная', Icons.settings_rounded),
+                              (
+                                'dark',
+                                context.tr('Тёмная'),
+                                Icons.dark_mode_rounded,
+                              ),
+                              (
+                                'light',
+                                context.tr('Светлая'),
+                                Icons.light_mode_rounded,
+                              ),
+                              (
+                                'system',
+                                context.tr('Системная'),
+                                Icons.settings_rounded,
+                              ),
                             ])
                               ChoiceChip(
                                 key: ValueKey('settings-theme-${entry.$1}'),
@@ -961,17 +1043,71 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           ],
                         ),
                         const SizedBox(height: OmniSpace.md),
-                        const _FieldLabel('Акцентный цвет'),
+                        _FieldLabel(context.tr('Язык интерфейса')),
                         Wrap(
                           spacing: OmniSpace.sm,
                           runSpacing: OmniSpace.xs,
                           children: [
-                            for (final entry in const [
-                              ('violet', 'Фиолетовый', Color(0xFF7C5CFF)),
-                              ('cyan', 'Голубой', Color(0xFF22C7E8)),
-                              ('amber', 'Янтарный', Color(0xFFFFB020)),
-                              ('rose', 'Розовый', Color(0xFFFF5C8A)),
-                              ('emerald', 'Изумрудный', Color(0xFF10B981)),
+                            for (final entry in [
+                              (
+                                'system',
+                                context.tr('Системный'),
+                                Icons.language_rounded,
+                              ),
+                              (
+                                'ru',
+                                context.tr('Русский'),
+                                Icons.translate_rounded,
+                              ),
+                              (
+                                'en',
+                                context.tr('English'),
+                                Icons.translate_rounded,
+                              ),
+                            ])
+                              ChoiceChip(
+                                key: ValueKey('settings-language-${entry.$1}'),
+                                showCheckmark: false,
+                                avatar: Icon(entry.$3, size: 16),
+                                label: Text(entry.$2),
+                                selected: settings.language == entry.$1,
+                                onSelected: (_) =>
+                                    controller.setLanguage(entry.$1),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: OmniSpace.md),
+                        _FieldLabel(context.tr('Акцентный цвет')),
+                        Wrap(
+                          spacing: OmniSpace.sm,
+                          runSpacing: OmniSpace.xs,
+                          children: [
+                            for (final entry in [
+                              (
+                                'violet',
+                                context.tr('Фиолетовый'),
+                                Color(0xFF7C5CFF),
+                              ),
+                              (
+                                'cyan',
+                                context.tr('Голубой'),
+                                Color(0xFF22C7E8),
+                              ),
+                              (
+                                'amber',
+                                context.tr('Янтарный'),
+                                Color(0xFFFFB020),
+                              ),
+                              (
+                                'rose',
+                                context.tr('Розовый'),
+                                Color(0xFFFF5C8A),
+                              ),
+                              (
+                                'emerald',
+                                context.tr('Изумрудный'),
+                                Color(0xFF10B981),
+                              ),
                             ])
                               ChoiceChip(
                                 key: ValueKey('settings-accent-${entry.$1}'),
@@ -1001,7 +1137,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           ],
                         ),
                         const SizedBox(height: OmniSpace.md),
-                        const _FieldLabel('Интерфейс'),
+                        _FieldLabel(context.tr('Интерфейс')),
                         Wrap(
                           spacing: OmniSpace.sm,
                           runSpacing: OmniSpace.xs,
@@ -1012,7 +1148,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 Icons.auto_awesome_rounded,
                                 size: 16,
                               ),
-                              label: const Text('Палитра из обложки'),
+                              label: Text(context.tr('Палитра из обложки')),
                               selected: settings.paletteFromArtwork,
                               onSelected: (value) =>
                                   controller.setPaletteFromArtwork(value),
@@ -1023,7 +1159,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 Icons.view_compact_rounded,
                                 size: 16,
                               ),
-                              label: const Text('Компактная плотность'),
+                              label: Text(context.tr('Компактная плотность')),
                               selected: settings.compactDensity,
                               onSelected: (value) =>
                                   controller.setCompactDensity(value),
@@ -1034,7 +1170,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 Icons.animation_rounded,
                                 size: 16,
                               ),
-                              label: const Text('Анимации'),
+                              label: Text(context.tr('Анимации')),
                               selected: settings.animationsEnabled,
                               onSelected: (value) =>
                                   controller.setAnimationsEnabled(value),
@@ -1045,7 +1181,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 Icons.auto_awesome_rounded,
                                 size: 16,
                               ),
-                              label: const Text('Canvas-арт фон'),
+                              label: Text(context.tr('Canvas-арт фон')),
                               selected: settings.canvasArt,
                               onSelected: (value) =>
                                   controller.setCanvasArt(value),
@@ -1056,7 +1192,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 Icons.grid_view_rounded,
                                 size: 16,
                               ),
-                              label: const Text('Плотный desktop-режим'),
+                              label: Text(context.tr('Плотный desktop-режим')),
                               selected: settings.compactDesktop,
                               onSelected: (value) =>
                                   controller.setCompactDesktop(value),
@@ -1064,14 +1200,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           ],
                         ),
                         const SizedBox(height: OmniSpace.md),
-                        const _FieldLabel('Фон плеера'),
+                        _FieldLabel(context.tr('Фон плеера')),
                         Wrap(
                           spacing: OmniSpace.sm,
                           runSpacing: OmniSpace.xs,
                           children: [
-                            for (final style in const [
-                              ('gradient', 'Фон плеера: градиент'),
-                              ('plain', 'Фон плеера: простой'),
+                            for (final style in [
+                              ('gradient', context.tr('Фон плеера: градиент')),
+                              ('plain', context.tr('Фон плеера: простой')),
                             ])
                               ChoiceChip(
                                 key: ValueKey('settings-player-bg-${style.$1}'),
@@ -1084,11 +1220,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           ],
                         ),
                         const SizedBox(height: OmniSpace.md),
-                        const _FieldLabel('Пресеты темы'),
+                        _FieldLabel(context.tr('Пресеты темы')),
                         Text(
                           activeThemePreset != null
-                              ? 'Активный пресет: ${activeThemePreset.name}'
-                              : 'Пользовательский пресет не выбран — используется встроенная тема',
+                              ? context.trArgs('Активный пресет: {0}', [
+                                  activeThemePreset.name,
+                                ])
+                              : context.tr(
+                                  'Пользовательский пресет не выбран — используется встроенная тема',
+                                ),
                           key: const ValueKey('settings-theme-preset-status'),
                           style: TextStyle(
                             fontSize: 12.5,
@@ -1107,7 +1247,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 Icons.ios_share_rounded,
                                 size: 18,
                               ),
-                              label: const Text('Экспорт темы'),
+                              label: Text(context.tr('Экспорт темы')),
                             ),
                             OutlinedButton.icon(
                               key: const ValueKey('settings-theme-import'),
@@ -1116,7 +1256,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 Icons.download_rounded,
                                 size: 18,
                               ),
-                              label: const Text('Импорт темы'),
+                              label: Text(context.tr('Импорт темы')),
                             ),
                             OutlinedButton.icon(
                               key: const ValueKey('settings-theme-reset'),
@@ -1124,19 +1264,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                   ? null
                                   : _resetThemePreset,
                               icon: const Icon(Icons.restore_rounded, size: 18),
-                              label: const Text('Сбросить тему'),
+                              label: Text(context.tr('Сбросить тему')),
                             ),
                           ],
                         ),
                         const SizedBox(height: OmniSpace.md),
-                        const _FieldLabel('Обучение'),
+                        _FieldLabel(context.tr('Обучение')),
                         Align(
                           alignment: Alignment.centerLeft,
                           child: OutlinedButton.icon(
                             key: const ValueKey('settings-onboarding-restart'),
                             onPressed: _restartOnboarding,
                             icon: const Icon(Icons.school_outlined, size: 18),
-                            label: const Text('Пройти обучение ещё раз'),
+                            label: Text(context.tr('Пройти обучение ещё раз')),
                           ),
                         ),
                       ],
@@ -1144,7 +1284,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   );
                 },
               ),
-              const _SectionLabel('Режимы и интеграции'),
+              _SectionLabel(context.tr('Режимы и интеграции')),
               Consumer(
                 builder: (context, ref, _) {
                   final settings = ref.watch(appSettingsProvider);
@@ -1152,11 +1292,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     appSettingsProvider.notifier,
                   );
                   return _GlassCard(
-                    title: 'Режимы и системные интеграции',
-                    subtitle:
-                        'Eco/Travel снижают фоновые обновления, Ducking/Smart Pause управляют реакцией на звонки и уведомления, '
-                        'Pocket Lock и кнопки громкости работают на Android. '
-                        'Трей, глобальные медиа-клавиши и click-through HUD доступны в Windows-приложении.',
+                    title: context.tr('Режимы и системные интеграции'),
+                    subtitle: context.tr(
+                      'Eco/Travel снижают фоновые обновления, Ducking/Smart Pause управляют реакцией на звонки и уведомления, '
+                      'Pocket Lock и кнопки громкости работают на Android. '
+                      'Трей, глобальные медиа-клавиши и click-through HUD доступны в Windows-приложении.',
+                    ),
                     icon: Icons.tune_rounded,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1165,7 +1306,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           key: const ValueKey('settings-eco-mode'),
                           icon: Icons.eco_rounded,
                           title: 'Eco Mode',
-                          subtitle: 'Реже обновления, меньше фоновых запросов',
+                          subtitle: context.tr(
+                            'Реже обновления, меньше фоновых запросов',
+                          ),
                           value: settings.ecoMode,
                           onChanged: settingsController.setEcoMode,
                         ),
@@ -1173,7 +1316,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           key: const ValueKey('settings-travel-mode'),
                           icon: Icons.explore_rounded,
                           title: 'Travel Mode',
-                          subtitle: 'Экономия трафика и батареи в поездке',
+                          subtitle: context.tr(
+                            'Экономия трафика и батареи в поездке',
+                          ),
                           value: settings.travelMode,
                           onChanged: settingsController.setTravelMode,
                         ),
@@ -1181,7 +1326,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           key: const ValueKey('settings-ducking'),
                           icon: Icons.volume_down_rounded,
                           title: 'Audio Ducking',
-                          subtitle: 'Приглушать музыку при уведомлениях',
+                          subtitle: context.tr(
+                            'Приглушать музыку при уведомлениях',
+                          ),
                           value: settings.duckingEnabled,
                           onChanged: settingsController.setDucking,
                         ),
@@ -1189,7 +1336,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           key: const ValueKey('settings-smart-pause'),
                           icon: Icons.pause_circle_outline_rounded,
                           title: 'Smart Pause',
-                          subtitle: 'Пауза при звонке/другом приложении и resume после',
+                          subtitle: context.tr(
+                            'Пауза при звонке/другом приложении и resume после',
+                          ),
                           value: settings.smartPauseEnabled,
                           onChanged: settingsController.setSmartPause,
                         ),
@@ -1197,7 +1346,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           key: const ValueKey('settings-pocket-lock'),
                           icon: Icons.screen_lock_portrait_rounded,
                           title: 'Pocket Lock',
-                          subtitle: 'Блокировка нажатий датчиком приближения',
+                          subtitle: context.tr(
+                            'Блокировка нажатий датчиком приближения',
+                          ),
                           value: settings.pocketLockEnabled,
                           onChanged: settingsController.setPocketLock,
                         ),
@@ -1205,25 +1356,32 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           key: const ValueKey('settings-car-mode'),
                           icon: Icons.directions_car_filled_rounded,
                           title: 'Car Mode',
-                          subtitle: 'Крупные кнопки и упрощённый экран',
+                          subtitle: context.tr(
+                            'Крупные кнопки и упрощённый экран',
+                          ),
                           value: settings.carMode,
                           onChanged: settingsController.setCarMode,
                         ),
                         _SettingsSwitch(
                           key: const ValueKey('settings-volume-keys'),
                           icon: Icons.volume_up_rounded,
-                          title: 'Кнопки громкости как медиа-клавиши',
-                          subtitle: 'При выключенном экране: громкость+ = следующий, − = предыдущий',
+                          title: context.tr(
+                            'Кнопки громкости как медиа-клавиши',
+                          ),
+                          subtitle: context.tr(
+                            'При выключенном экране: громкость+ = следующий, − = предыдущий',
+                          ),
                           value: settings.volumeKeysMedia,
                           onChanged: settingsController.setVolumeKeysMedia,
                         ),
                         _SettingsSwitch(
                           key: const ValueKey('settings-close-to-tray'),
                           icon: Icons.minimize_rounded,
-                          title: 'Сворачивать в трей при закрытии',
-                          subtitle:
-                              'Windows: крестик скрывает окно в системный трей; '
-                              'выход — через меню трея',
+                          title: context.tr('Сворачивать в трей при закрытии'),
+                          subtitle: context.tr(
+                            'Windows: крестик скрывает окно в системный трей; '
+                            'выход — через меню трея',
+                          ),
                           value: settings.closeToTray,
                           onChanged: (enabled) {
                             unawaited(
@@ -1239,10 +1397,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         _SettingsSwitch(
                           key: const ValueKey('settings-global-media-keys'),
                           icon: Icons.headphones_rounded,
-                          title: 'Глобальные медиа-клавиши (в фоне)',
-                          subtitle:
-                              'Windows: Play/Pause, следующий, предыдущий и стоп '
-                              'работают, даже когда окно свёрнуто',
+                          title: context.tr(
+                            'Глобальные медиа-клавиши (в фоне)',
+                          ),
+                          subtitle: context.tr(
+                            'Windows: Play/Pause, следующий, предыдущий и стоп '
+                            'работают, даже когда окно свёрнуто',
+                          ),
                           value: settings.globalMediaKeys,
                           onChanged: (enabled) {
                             unawaited(
@@ -1258,10 +1419,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         _SettingsSwitch(
                           key: const ValueKey('settings-hud-click-through'),
                           icon: Icons.touch_app_rounded,
-                          title: 'HUD: пропускать клики (click-through)',
-                          subtitle:
-                              'Windows: клики проходят сквозь Mini-HUD '
-                              'к окнам под ним',
+                          title: context.tr(
+                            'HUD: пропускать клики (click-through)',
+                          ),
+                          subtitle: context.tr(
+                            'Windows: клики проходят сквозь Mini-HUD '
+                            'к окнам под ним',
+                          ),
                           value: settings.hudClickThrough,
                           onChanged: (enabled) {
                             unawaited(
@@ -1279,7 +1443,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           children: [
                             Expanded(
                               child: Text(
-                                'Затухание Sleep Timer, сек: ',
+                                context.tr('Затухание Sleep Timer, сек: '),
                                 style: TextStyle(
                                   fontSize: 12.5,
                                   color: scheme.onSurfaceVariant,
@@ -1325,18 +1489,18 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                             isExpanded: true,
                             underline: const SizedBox.shrink(),
                             value: settings.visualizerMode,
-                            items: const [
+                            items: [
                               DropdownMenuItem(
                                 value: 'off',
-                                child: Text('Визуализатор: выкл'),
+                                child: Text(context.tr('Визуализатор: выкл')),
                               ),
                               DropdownMenuItem(
                                 value: 'economy',
-                                child: Text('Визуализатор: эконом'),
+                                child: Text(context.tr('Визуализатор: эконом')),
                               ),
                               DropdownMenuItem(
                                 value: 'full',
-                                child: Text('Визуализатор: полный'),
+                                child: Text(context.tr('Визуализатор: полный')),
                               ),
                             ],
                             onChanged: (value) {
@@ -1349,8 +1513,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         const SizedBox(height: OmniSpace.md),
                         Text(
                           bridge.ffmpegAvailable()
-                              ? 'ffmpeg: найден (${bridge.ffmpegPath() ?? 'PATH'})'
-                              : 'ffmpeg: не найден — FLAC→Opus и анализ не-WAV файлов недоступны. Установите ffmpeg и добавьте его в PATH.',
+                              ? context.trArgs('ffmpeg: найден ({0})', [
+                                  bridge.ffmpegPath() ?? 'PATH',
+                                ])
+                              : context.tr(
+                                  'ffmpeg: не найден — FLAC→Opus и анализ не-WAV файлов недоступны. Установите ffmpeg и добавьте его в PATH.',
+                                ),
                           key: const ValueKey('settings-ffmpeg-status'),
                           style: TextStyle(
                             fontSize: 11.5,
@@ -1365,13 +1533,15 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 key: const ValueKey('settings-acoustid-key'),
                                 controller: _acoustidKey,
                                 obscureText: true,
-                                decoration: const InputDecoration(
+                                decoration: InputDecoration(
                                   isDense: true,
-                                  prefixIcon: Icon(
+                                  prefixIcon: const Icon(
                                     Icons.fingerprint_rounded,
                                     size: 18,
                                   ),
-                                  labelText: 'AcoustID application key (публичный ключ встроен)',
+                                  labelText: context.tr(
+                                    'AcoustID application key (публичный ключ встроен)',
+                                  ),
                                 ),
                               ),
                             ),
@@ -1398,15 +1568,20 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                     settings.copyWith(acoustidKey: key),
                                   );
                                 },
-                                'AcoustID key сохранён в защищённом хранилище',
+                                context.tr(
+                                  'AcoustID key сохранён в защищённом хранилище',
+                                ),
                               ),
-                              child: const Text('Сохранить'),
+                              child: Text(context.tr('Сохранить')),
                             ),
                           ],
                         ),
                         const SizedBox(height: OmniSpace.sm),
                         Text(
-                          'Платформа: ${Platform.operatingSystem} · Car Mode включается вручную (или системным Car UI Mode).',
+                          context.trArgs(
+                            'Платформа: {0} · Car Mode включается вручную (или системным Car UI Mode).',
+                            [Platform.operatingSystem],
+                          ),
                           style: TextStyle(
                             fontSize: 11,
                             color: scheme.onSurfaceVariant,
@@ -1424,8 +1599,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                 Icons.picture_in_picture_alt_rounded,
                                 size: 18,
                               ),
-                              label: const Text(
-                                'Открыть Mini-HUD (Ctrl+H в главном окне)',
+                              label: Text(
+                                context.tr(
+                                  'Открыть Mini-HUD (Ctrl+H в главном окне)',
+                                ),
                               ),
                             ),
                           ),
@@ -1434,12 +1611,13 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   );
                 },
               ),
-              const _SectionLabel('Данные и резервная копия'),
+              _SectionLabel(context.tr('Данные и резервная копия')),
               _GlassCard(
-                title: 'Данные и резервная копия',
-                subtitle:
-                    'Полная копия базы: медиатека, плейлисты, история, настройки и кэш текстов '
-                    'в одном JSON-файле. Секреты из защищённого хранилища в копию не попадают.',
+                title: context.tr('Данные и резервная копия'),
+                subtitle: context.tr(
+                  'Полная копия базы: медиатека, плейлисты, история, настройки и кэш текстов '
+                  'в одном JSON-файле. Секреты из защищённого хранилища в копию не попадают.',
+                ),
                 icon: Icons.backup_rounded,
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -1452,21 +1630,23 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           key: const ValueKey('settings-backup-export'),
                           onPressed: _busy ? null : _exportBackup,
                           icon: Icons.backup_rounded,
-                          label: 'Экспортировать резервную копию',
+                          label: context.tr('Экспортировать резервную копию'),
                         ),
                         OutlinedButton.icon(
                           key: const ValueKey('settings-backup-restore'),
                           onPressed: _busy ? null : _restoreBackup,
                           icon: const Icon(Icons.restore_rounded, size: 18),
-                          label: const Text('Восстановить из копии'),
+                          label: Text(context.tr('Восстановить из копии')),
                         ),
                       ],
                     ),
                     const SizedBox(height: OmniSpace.md),
                     Text(
-                      'Пароль шифрует файл (Argon2id + AES-GCM). Восстановление '
-                      'применяется после перезапуска, текущая база сначала '
-                      'сохраняется в папку backups.',
+                      context.tr(
+                        'Пароль шифрует файл (Argon2id + AES-GCM). Восстановление '
+                        'применяется после перезапуска, текущая база сначала '
+                        'сохраняется в папку backups.',
+                      ),
                       style: TextStyle(
                         fontSize: 11.5,
                         height: 1.4,
@@ -1476,7 +1656,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   ],
                 ),
               ),
-              const _SectionLabel('Скробблинг'),
+              _SectionLabel(context.tr('Скробблинг')),
               Consumer(
                 builder: (context, ref, _) {
                   final settings = ref.watch(appSettingsProvider);
@@ -1485,11 +1665,12 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                     trackerControllerProvider.notifier,
                   );
                   return _GlassCard(
-                    title: 'Скробблинг: Last.fm и ListenBrainz',
-                    subtitle:
-                        'История отправляется после 50% трека (или 4 минут для неизвестной длины), '
-                        'ошибки сети попадают в офлайн-очередь. API-ключи, session key и токены '
-                        'хранятся только в защищённом хранилище.',
+                    title: context.tr('Скробблинг: Last.fm и ListenBrainz'),
+                    subtitle: context.tr(
+                      'История отправляется после 50% трека (или 4 минут для неизвестной длины), '
+                      'ошибки сети попадают в офлайн-очередь. API-ключи, session key и токены '
+                      'хранятся только в защищённом хранилище.',
+                    ),
                     icon: Icons.scatter_plot_rounded,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1497,7 +1678,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                         _SettingsSwitch(
                           key: const ValueKey('settings-scrobble-enabled'),
                           icon: Icons.podcasts_rounded,
-                          title: 'Скробблинг включён',
+                          title: context.tr('Скробблинг включён'),
                           value: settings.scrobbleEnabled,
                           onChanged: controller.setScrobbleEnabled,
                         ),
@@ -1506,12 +1687,14 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           key: const ValueKey('settings-tracker-wizard'),
                           onPressed: tracker.busy ? null : _openTrackerWizard,
                           icon: Icons.auto_fix_high_rounded,
-                          label: 'Мастер подключения',
+                          label: context.tr('Мастер подключения'),
                         ),
                         const SizedBox(height: OmniSpace.xs),
                         Text(
-                          'Пошаговое подключение Last.fm (вход через браузер), '
-                          'ListenBrainz (токен) и AcoustID (user key).',
+                          context.tr(
+                            'Пошаговое подключение Last.fm (вход через браузер), '
+                            'ListenBrainz (токен) и AcoustID (user key).',
+                          ),
                           key: const ValueKey('settings-tracker-wizard-note'),
                           style: TextStyle(
                             fontSize: 11.5,
@@ -1524,7 +1707,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               bottom: OmniSpace.sm,
                             ),
                             child: _Banner(
-                              text: tracker.error!,
+                              text: context.tr(tracker.error!),
                               color: scheme.error,
                               icon: Icons.error_outline_rounded,
                             ),
@@ -1535,22 +1718,23 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               bottom: OmniSpace.sm,
                             ),
                             child: _Banner(
-                              text: tracker.info!,
+                              text: context.tr(tracker.info!),
                               color: scheme.primary,
                               icon: Icons.check_circle_outline_rounded,
                             ),
                           ),
                         _TrackerStatusPill(
                           icon: Icons.music_note_rounded,
-                          label:
-                              'Last.fm${tracker.lastfmConfigured ? ' · подключён: ${tracker.lastfmUsername}' : ' · не настроен'}',
+                          label: tracker.lastfmConfigured
+                              ? 'Last.fm${context.trArgs(' · подключён: {0}', [tracker.lastfmUsername])}'
+                              : 'Last.fm${context.tr(' · не настроен')}',
                           connected: tracker.lastfmConfigured,
                         ),
                         const SizedBox(height: OmniSpace.xs),
                         _SettingsSwitch(
                           key: const ValueKey('settings-lastfm-enabled'),
                           icon: Icons.cloud_upload_outlined,
-                          title: 'Отправлять в Last.fm',
+                          title: context.tr('Отправлять в Last.fm'),
                           value: settings.lastfmEnabled,
                           onChanged: controller.setLastfmEnabled,
                         ),
@@ -1574,20 +1758,22 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           ),
                         ),
                         const SizedBox(height: OmniSpace.xs),
-                        const Text(
-                          'Публичный API key/secret приложения уже встроены — '
-                          'достаточно ввести логин и пароль. Поля можно изменить '
-                          'для переопределения.',
-                          key: ValueKey('settings-lastfm-public-note'),
-                          style: TextStyle(fontSize: 11),
+                        Text(
+                          context.tr(
+                            'Публичный API key/secret приложения уже встроены — '
+                            'достаточно ввести логин и пароль. Поля можно изменить '
+                            'для переопределения.',
+                          ),
+                          key: const ValueKey('settings-lastfm-public-note'),
+                          style: const TextStyle(fontSize: 11),
                         ),
                         const SizedBox(height: OmniSpace.sm),
                         TextField(
                           key: const ValueKey('settings-lastfm-user'),
                           controller: _lastfmUser,
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             isDense: true,
-                            labelText: 'Last.fm логин',
+                            labelText: context.tr('Last.fm логин'),
                           ),
                         ),
                         const SizedBox(height: OmniSpace.sm),
@@ -1595,9 +1781,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           key: const ValueKey('settings-lastfm-password'),
                           controller: _lastfmPassword,
                           obscureText: true,
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             isDense: true,
-                            labelText: 'Last.fm пароль (только для получения session key)',
+                            labelText: context.tr(
+                              'Last.fm пароль (только для получения session key)',
+                            ),
                           ),
                         ),
                         const SizedBox(height: OmniSpace.md),
@@ -1615,29 +1803,30 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                       username: _lastfmUser.text,
                                       password: _lastfmPassword.text,
                                     ),
-                              child: const Text('Войти в Last.fm'),
+                              child: Text(context.tr('Войти в Last.fm')),
                             ),
                             OutlinedButton(
                               key: const ValueKey('settings-lastfm-disconnect'),
                               onPressed: tracker.lastfmConfigured
                                   ? controller.disconnectLastfm
                                   : null,
-                              child: const Text('Отключить'),
+                              child: Text(context.tr('Отключить')),
                             ),
                           ],
                         ),
                         const _CardDivider(),
                         _TrackerStatusPill(
                           icon: Icons.timeline_rounded,
-                          label:
-                              'ListenBrainz${tracker.listenbrainzConfigured ? ' · подключён: ${tracker.listenbrainzUsername}' : ' · не настроен'}',
+                          label: tracker.listenbrainzConfigured
+                              ? 'ListenBrainz${context.trArgs(' · подключён: {0}', [tracker.listenbrainzUsername])}'
+                              : 'ListenBrainz${context.tr(' · не настроен')}',
                           connected: tracker.listenbrainzConfigured,
                         ),
                         const SizedBox(height: OmniSpace.xs),
                         _SettingsSwitch(
                           key: const ValueKey('settings-listenbrainz-enabled'),
                           icon: Icons.cloud_upload_outlined,
-                          title: 'Отправлять в ListenBrainz',
+                          title: context.tr('Отправлять в ListenBrainz'),
                           value: settings.listenbrainzEnabled,
                           onChanged: controller.setListenbrainzEnabled,
                         ),
@@ -1665,7 +1854,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                                   : () => controller.configureListenbrainz(
                                       _listenbrainzToken.text,
                                     ),
-                              child: const Text('Подключить ListenBrainz'),
+                              child: Text(
+                                context.tr('Подключить ListenBrainz'),
+                              ),
                             ),
                             OutlinedButton(
                               key: const ValueKey(
@@ -1674,7 +1865,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               onPressed: tracker.listenbrainzConfigured
                                   ? controller.disconnectListenbrainz
                                   : null,
-                              child: const Text('Отключить'),
+                              child: Text(context.tr('Отключить')),
                             ),
                           ],
                         ),
@@ -1683,9 +1874,11 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           key: const ValueKey('settings-scrobble-rules'),
                           controller: _trackerRules,
                           maxLines: 2,
-                          decoration: const InputDecoration(
+                          decoration: InputDecoration(
                             isDense: true,
-                            labelText: 'Правила метаданных (JSON regex)',
+                            labelText: context.tr(
+                              'Правила метаданных (JSON regex)',
+                            ),
                             hintText: '[{"field":"title","pattern":"\\\\s*\\\\(Remastered\\\\)","replacement":""}]',
                           ),
                         ),
@@ -1701,17 +1894,17 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               onPressed: () => ref
                                   .read(appSettingsProvider.notifier)
                                   .setScrobbleRules(_trackerRules.text),
-                              child: const Text('Сохранить правила'),
+                              child: Text(context.tr('Сохранить правила')),
                             ),
                             OutlinedButton(
                               key: const ValueKey('settings-tracker-export'),
                               onPressed: () => _showQueueExport(controller),
-                              child: const Text('Экспорт очереди'),
+                              child: Text(context.tr('Экспорт очереди')),
                             ),
                             OutlinedButton(
                               key: const ValueKey('settings-tracker-import'),
                               onPressed: () => _showQueueImport(controller),
-                              child: const Text('Импорт очереди'),
+                              child: Text(context.tr('Импорт очереди')),
                             ),
                           ],
                         ),
@@ -1720,7 +1913,10 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                           children: [
                             Expanded(
                               child: Text(
-                                'Офлайн-очередь скробблинга: ${tracker.pendingCount}',
+                                context.trArgs(
+                                  'Офлайн-очередь скробблинга: {0}',
+                                  [tracker.pendingCount],
+                                ),
                                 style: const TextStyle(fontSize: 12.5),
                               ),
                             ),
@@ -1729,7 +1925,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                               onPressed: tracker.busy
                                   ? null
                                   : controller.flushQueue,
-                              child: const Text('Отправить очередь'),
+                              child: Text(context.tr('Отправить очередь')),
                             ),
                           ],
                         ),
@@ -1738,17 +1934,71 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   );
                 },
               ),
-              const _SectionLabel('Источники'),
+              _SectionLabel(context.tr('Оформление интерфейса')),
+              Consumer(
+                builder: (context, ref, _) {
+                  final settings = ref.watch(appSettingsProvider);
+                  final controller = ref.read(appSettingsProvider.notifier);
+                  return _GlassCard(
+                    title: context.tr('Оформление плеера и полок'),
+                    subtitle: context.tr(
+                      'Плавающий мини-плеер и ленточные акценты полок. Изменения применяются сразу и сохраняются между запусками.',
+                    ),
+                    icon: Icons.picture_in_picture_alt_rounded,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _SettingsSwitch(
+                          key: const ValueKey('settings-floating-mini'),
+                          icon: Icons.picture_in_picture_alt_rounded,
+                          title: context.tr('Плавающий мини-плеер'),
+                          subtitle: context.tr(
+                            'Перетаскиваемая капсула поверх экрана с памятью позиции в рамках сессии',
+                          ),
+                          value: settings.floatingMiniPlayer,
+                          onChanged: controller.setFloatingMiniPlayer,
+                        ),
+                        _SettingsSwitch(
+                          key: const ValueKey('settings-ribbon-shelves'),
+                          icon: Icons.view_carousel_rounded,
+                          title: context.tr('Ленточные полки'),
+                          subtitle: context.tr(
+                            'Мягкий градиентный акцент-лента у заголовков и карточек полок',
+                          ),
+                          value: settings.ribbonShelves,
+                          onChanged: controller.setRibbonShelves,
+                        ),
+                        _SettingsSwitch(
+                          key: const ValueKey('settings-auto-lyrics-offset'),
+                          icon: Icons.lyrics_rounded,
+                          title: context.tr('Автосдвиг лирики (пропуск интро)'),
+                          subtitle: context.tr(
+                            'Сдвигает синхронизированный текст после пропуска интро',
+                          ),
+                          value: settings.autoLyricsOffset,
+                          onChanged: controller.setAutoLyricsOffset,
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+              _SectionLabel(context.tr('Источники')),
               const SourcesSettingsSection(),
-              const _SectionLabel('Безопасность'),
+              _SectionLabel(context.tr('Аккаунты')),
+              const AccountsSettingsSection(),
+              _SectionLabel(context.tr('Безопасность')),
               _GlassCard(
-                title: 'Учётные данные',
-                subtitle:
-                    'Пароли синхронизации, OpenSubsonic и подписки VPN хранятся только в flutter_secure_storage '
-                    '(Android Keystore / Windows Credential Manager) и никогда не пишутся в SQLite и логи.',
+                title: context.tr('Учётные данные'),
+                subtitle: context.tr(
+                  'Пароли синхронизации, OpenSubsonic и подписки VPN хранятся только в flutter_secure_storage '
+                  '(Android Keystore / Windows Credential Manager) и никогда не пишутся в SQLite и логи.',
+                ),
                 icon: Icons.lock_rounded,
                 child: Text(
-                  'Секреты вводятся на экранах «Синхронизация», «Поиск → OpenSubsonic» и «VPN и узлы».',
+                  context.tr(
+                    'Секреты вводятся на экранах «Синхронизация», «Поиск → OpenSubsonic» и «VPN и узлы».',
+                  ),
                   style: TextStyle(
                     fontSize: 12,
                     height: 1.4,
@@ -1797,7 +2047,7 @@ class _ThemeImportDialogState extends State<_ThemeImportDialog> {
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Импорт темы'),
+      title: Text(context.tr('Импорт темы')),
       content: SizedBox(
         width: 460,
         child: SingleChildScrollView(
@@ -1805,9 +2055,11 @@ class _ThemeImportDialogState extends State<_ThemeImportDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Вставьте JSON темы OmniMusic, экспортированный на этом или другом устройстве.',
-                style: TextStyle(fontSize: 12.5),
+              Text(
+                context.tr(
+                  'Вставьте JSON темы OmniMusic, экспортированный на этом или другом устройстве.',
+                ),
+                style: const TextStyle(fontSize: 12.5),
               ),
               const SizedBox(height: 10),
               TextField(
@@ -1825,7 +2077,7 @@ class _ThemeImportDialogState extends State<_ThemeImportDialog> {
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(
-                    _error!,
+                    context.tr(_error!),
                     key: const ValueKey('settings-theme-import-error'),
                     style: TextStyle(
                       fontSize: 12,
@@ -1841,12 +2093,12 @@ class _ThemeImportDialogState extends State<_ThemeImportDialog> {
         TextButton(
           key: const ValueKey('settings-theme-import-cancel'),
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Отмена'),
+          child: Text(context.tr('Отмена')),
         ),
         FilledButton(
           key: const ValueKey('settings-theme-import-apply'),
           onPressed: _apply,
-          child: const Text('Применить'),
+          child: Text(context.tr('Применить')),
         ),
       ],
     );
@@ -1958,7 +2210,7 @@ class _SettingsHero extends StatelessWidget {
                     const SizedBox(width: OmniSpace.md),
                     Expanded(
                       child: Text(
-                        'Настройки',
+                        context.tr('Настройки'),
                         style: TextStyle(
                           fontSize: 30,
                           fontWeight: FontWeight.w800,
@@ -1972,7 +2224,9 @@ class _SettingsHero extends StatelessWidget {
                 ),
                 const SizedBox(height: OmniSpace.sm),
                 Text(
-                  'Оформление, звук, источники, синхронизация и безопасность',
+                  context.tr(
+                    'Оформление, звук, источники, синхронизация и безопасность',
+                  ),
                   style: TextStyle(
                     fontSize: 13,
                     color: foreground.withValues(alpha: 0.78),
@@ -1985,15 +2239,15 @@ class _SettingsHero extends StatelessWidget {
                   children: [
                     _HeroPill(
                       icon: Icons.memory_rounded,
-                      label: 'Ядро $version',
+                      label: context.trArgs('Ядро {0}', [version]),
                     ),
                     _HeroPill(
                       icon: Icons.computer_rounded,
                       label: platformLabel,
                     ),
-                    const _HeroPill(
+                    _HeroPill(
                       icon: Icons.shield_outlined,
-                      label: 'Секреты в защищённом хранилище',
+                      label: context.tr('Секреты в защищённом хранилище'),
                     ),
                   ],
                 ),
@@ -2341,7 +2595,7 @@ class _HealthRow extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  '${item.service} · ${item.latencyMs == null ? '—' : '${item.latencyMs} мс'}',
+                  '${item.service} · ${item.latencyMs == null ? '—' : context.trArgs('{0} мс', [item.latencyMs])}',
                   style: const TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,

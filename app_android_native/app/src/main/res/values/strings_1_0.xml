@@ -1,0 +1,167 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- WebView login (Deezer / Qobuz / Spotify / YouTube) -->
+    <string name="web_login_title_deezer">Вход в Deezer</string>
+    <string name="web_login_title_qobuz">Вход в Qobuz</string>
+    <string name="web_login_title_spotify">Вход в Spotify</string>
+    <string name="web_login_title_youtube">Вход в YouTube Music</string>
+    <string name="web_login_back">Назад</string>
+    <string name="web_login_loading">Загрузка страницы…</string>
+    <string name="web_login_waiting">Ожидание входа… Войдите и оставайтесь на странице</string>
+    <string name="web_login_found">Учётные данные получены, проверяем…</string>
+    <string name="web_login_hint_deezer">Войдите в аккаунт Deezer — ARL сохранится автоматически</string>
+    <string name="web_login_hint_qobuz">Войдите в аккаунт Qobuz — токен сохранится автоматически</string>
+    <string name="web_login_hint_spotify">Войдите в аккаунт Spotify — cookie sp_dc сохранится автоматически</string>
+    <string name="web_login_hint_youtube">Войдите в аккаунт Google — cookie YouTube Music сохранится автоматически</string>
+    <string name="web_login_open_deezer">Войти через WebView</string>
+    <string name="web_login_open_qobuz">Войти через WebView</string>
+    <string name="web_login_open_spotify">Войти через WebView</string>
+    <string name="web_login_open_youtube">Войти через WebView</string>
+    <string name="web_login_no_credentials">Учётные данные не найдены — попробуйте войти ещё раз</string>
+    <string name="web_login_blocked">Переход на сторонний сайт заблокирован</string>
+    <string name="web_login_manual_toggle">Ручной ввод</string>
+    <string name="web_login_error_fmt">Ошибка: %1$s</string>
+
+    <!-- Streaming accounts (shared) -->
+    <string name="accounts_hint">Секреты хранятся только в Android Keystore (SecureSecretStore)</string>
+    <string name="accounts_status_configured">Настроен (профиль не загружен)</string>
+    <string name="accounts_status_off">Не подключён</string>
+    <string name="accounts_status_connected">Подключён: %1$s</string>
+    <string name="accounts_refresh_status">Обновить статус</string>
+    <string name="accounts_busy">Выполняется…</string>
+    <string name="accounts_logged_in">Вход выполнен</string>
+    <string name="accounts_logged_out">Выход выполнен</string>
+    <string name="accounts_profile_updated">Профиль обновлён</string>
+
+    <!-- Spotify -->
+    <string name="spotify_section_title">Spotify</string>
+    <string name="spotify_sp_dc_label">sp_dc cookie</string>
+    <string name="spotify_sp_key_label">sp_key cookie (необязательно)</string>
+    <string name="spotify_login_action">Войти в Spotify</string>
+    <string name="spotify_logout_action">Выйти из Spotify</string>
+    <string name="spotify_import_saved">Импортировать лайки</string>
+    <string name="spotify_imported_count">Треков импортировано: %1$d</string>
+    <string name="spotify_playlists_load">Загрузить плейлисты</string>
+    <string name="spotify_playlists_empty">Плейлистов нет</string>
+    <string name="spotify_playlist_import">Импортировать в локальную библиотеку</string>
+    <string name="spotify_playlist_imported">Плейлист «%1$s»: добавлено %2$d из %3$d</string>
+    <string name="spotify_recommendations">Рекомендации</string>
+    <string name="spotify_recommendations_no_seed">Нет Spotify ID среди избранных — импортируйте лайки Spotify</string>
+    <string name="spotify_recommendations_done">Рекомендаций: %1$d</string>
+    <string name="spotify_set_saved">Лайк Spotify</string>
+    <string name="spotify_unset_saved">Убрать лайк Spotify</string>
+    <string name="spotify_canvas_toggle">Canvas-арт (видеофон Spotify)</string>
+    <string name="spotify_canvas_hint">Показывать зацикленное видео Canvas в карточке «Сейчас играет»</string>
+    <!-- YouTube Music account -->
+    <string name="youtube_section_title">YouTube Music</string>
+    <string name="youtube_cookie_label">Cookie (SAPISID или __Secure-3PAPISID)</string>
+    <string name="youtube_login_action">Войти в YouTube</string>
+    <string name="youtube_logout_action">Выйти из YouTube</string>
+    <string name="youtube_import_liked">Импортировать лайки</string>
+    <string name="youtube_playlists_load">Загрузить плейлисты</string>
+    <string name="youtube_playlists_empty">Плейлистов нет</string>
+    <string name="youtube_playlist_import">Импортировать в локальную библиотеку</string>
+    <string name="youtube_import_history">Импортировать историю</string>
+    <string name="youtube_history_done">История: треков %1$d</string>
+    <string name="youtube_set_liked">Лайк YouTube</string>
+    <string name="youtube_unset_liked">Убрать лайк YouTube</string>
+    <string name="youtube_liked_imported">Лайкнутых импортировано: %1$d</string>
+    <string name="youtube_rss_title">YouTube RSS канала</string>
+    <string name="youtube_rss_input_label">@handle, URL канала или UC…</string>
+    <string name="youtube_rss_fetch">Загрузить последние видео</string>
+    <string name="youtube_rss_empty">В канале нет видео</string>
+    <string name="youtube_rss_done">Видео: %1$d</string>
+    <string name="youtube_rss_need_input">Укажите @handle, ссылку или UC-идентификатор канала</string>
+    <string name="youtube_rss_save_playlist">Сохранить как плейлист</string>
+    <string name="youtube_rss_playlist_name">YouTube RSS: %1$s</string>
+
+    <!-- External service playlist import -->
+    <string name="service_import_title">Импорт плейлиста сервиса</string>
+    <string name="service_import_input_label">Ссылка Spotify / Apple Music / Deezer / Tidal / Amazon Music</string>
+    <string name="service_import_detect">Определить сервис</string>
+    <string name="service_import_detected">Сервис: %1$s · тип: %2$s</string>
+    <string name="service_import_unsupported">Ссылка не поддерживается</string>
+    <string name="service_import_action">Импортировать плейлист</string>
+    <string name="service_import_done">Импортировано: %1$s, треков %2$d из %3$d</string>
+    <string name="service_import_empty">В списке нет треков</string>
+    <string name="service_import_name_label">Название локального плейлиста (необязательно)</string>
+    <string name="service_import_need_input">Вставьте ссылку на плейлист или трек</string>
+
+    <!-- Charts provider / country -->
+    <string name="charts_title">Чарты</string>
+    <string name="charts_provider_label">Провайдер</string>
+    <string name="charts_provider_deezer">Deezer</string>
+    <string name="charts_provider_apple">Apple Music</string>
+    <string name="charts_country_label">Страна (ISO-2 для Apple Music)</string>
+    <string name="charts_refresh">Обновить чарты</string>
+    <string name="charts_empty">Чарты пусты</string>
+    <string name="charts_unavailable">Чарты недоступны</string>
+
+    <!-- Deezer Flow tuners and library -->
+    <string name="deezer_section_title">Deezer: Flow и библиотека</string>
+    <string name="deezer_flow_button">Flow Deezer</string>
+    <string name="deezer_flow_tuners_load">Загрузить тюнеры Flow</string>
+    <string name="deezer_flow_tuners_empty">Тюнеры недоступны</string>
+    <string name="deezer_flow_tuners_loaded">Тюнеров: %1$d</string>
+    <string name="deezer_flow_tuner_none">Без тюнера</string>
+    <string name="deezer_flow_with_tuner">Flow с выбранным тюнером</string>
+    <string name="deezer_flow_loaded">Треков Flow: %1$d</string>
+    <string name="deezer_flow_need_login">Войдите в Deezer, чтобы использовать Flow</string>
+    <string name="deezer_lib_favorites_import">Импортировать избранное Deezer</string>
+    <string name="deezer_lib_imported_count">Треков импортировано: %1$d</string>
+    <string name="deezer_lib_playlists_load">Загрузить плейлисты Deezer</string>
+    <string name="deezer_lib_playlists_empty">Плейлистов нет</string>
+    <string name="deezer_lib_playlist_import">Импортировать в локальную библиотеку</string>
+    <string name="deezer_lib_playlist_tracks_load">Загрузить треки плейлиста</string>
+    <string name="deezer_lib_playlist_tracks_loaded">Треков плейлиста: %1$d</string>
+    <string name="deezer_lib_select_all">Выбрать все</string>
+    <string name="deezer_lib_clear_selection">Снять выбор</string>
+    <string name="deezer_lib_create_label">Название нового плейлиста Deezer</string>
+    <string name="deezer_lib_create">Создать плейлист Deezer</string>
+    <string name="deezer_lib_created">Плейлист Deezer создан: %1$s</string>
+    <string name="deezer_lib_add_selected">Добавить выбранные в плейлист Deezer</string>
+    <string name="deezer_lib_remove_selected">Удалить выбранные из плейлиста Deezer</string>
+    <string name="deezer_lib_added_count">Добавлено треков: %1$d</string>
+    <string name="deezer_lib_removed_count">Удалено треков: %1$d</string>
+    <string name="deezer_lib_need_login">Войдите в Deezer в разделе источников</string>
+    <string name="deezer_lib_no_tracks">Треков нет</string>
+    <string name="deezer_lib_set_favorite">Лайк Deezer</string>
+    <string name="deezer_lib_unset_favorite">Убрать лайк Deezer</string>
+    <string name="deezer_lib_favorite_set">Лайк Deezer обновлён</string>
+    <string name="deezer_lib_log_listen">Журнал прослушиваний Deezer (deezer.log.listen)</string>
+    <string name="deezer_lib_log_listen_hint">Отправлять прослушивания в Deezer для треков с Deezer ID</string>
+    <string name="deezer_lib_playlist_target">Плейлист Deezer для добавления/удаления</string>
+    <string name="deezer_lib_select_hint">Отметьте треки для операций с плейлистом</string>
+
+    <!-- Microphone recognition -->
+    <string name="mic_title">Распознавание по микрофону</string>
+    <string name="mic_hint">Запишите до 10 секунд музыки — AcoustID определит трек</string>
+    <string name="mic_start">Записать</string>
+    <string name="mic_stop">Стоп</string>
+    <string name="mic_recording">Запись… осталось %1$d с</string>
+    <string name="mic_processing">Распознавание…</string>
+    <string name="mic_permission_denied">Разрешение RECORD_AUDIO не выдано</string>
+    <string name="mic_no_match">Совпадений не найдено</string>
+    <string name="mic_match_found">Найдено: %1$s</string>
+    <string name="mic_match_score">Совпадение: %1$d%%</string>
+    <string name="mic_play_found">Найти и включить</string>
+    <string name="mic_searching">Поиск в каталоге…</string>
+    <string name="mic_search_empty">Трек не найден в каталоге</string>
+    <string name="mic_too_short">Запись слишком короткая</string>
+    <string name="mic_error_fmt">Ошибка микрофона: %1$s</string>
+
+    <!-- Local playlist names for account imports -->
+    <string name="deezer_favorites_playlist_name">Deezer: Избранное</string>
+    <string name="deezer_playlist_import_name_fmt">Deezer: %1$s</string>
+    <string name="spotify_liked_playlist_name">Spotify: Лайки</string>
+    <string name="spotify_playlist_import_name_fmt">Spotify: %1$s</string>
+    <string name="youtube_liked_playlist_name">YouTube: Лайки</string>
+    <string name="youtube_history_playlist_name">YouTube: История</string>
+    <string name="youtube_playlist_import_name_fmt">YouTube: %1$s</string>
+
+    <string name="playlist_saved_count">Плейлист «%1$s»: треков %2$d</string>
+
+    <!-- Shared track actions -->
+    <string name="common_play">Играть</string>
+    <string name="common_queue">В очередь</string>
+</resources>

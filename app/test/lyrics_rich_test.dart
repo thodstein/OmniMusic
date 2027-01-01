@@ -677,6 +677,12 @@ void main() {
       expect(probe.richLyrics, isNotNull);
       expect(probe.richLyrics!.highlightLineIndex(1200), 1);
       expect(find.text('0.0 с'), findsOneWidget);
+      // No SponsorBlock ranges on a local track: the auto offset badge stays hidden and the
+      // manual offset controls behave exactly as before.
+      expect(
+        find.byKey(const ValueKey('player-lyrics-auto-offset')),
+        findsNothing,
+      );
       Text textAt(int index) => tester.widget<Text>(
         find.byKey(ValueKey('player-lyrics-text-$index')),
       );

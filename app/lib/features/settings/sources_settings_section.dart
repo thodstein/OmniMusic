@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import 'sources_controller.dart';
+import 'web_login_page.dart';
 
 const _cascadeLabels = <String, String>{
   'relays': 'Lossless-релеи',
@@ -85,6 +87,37 @@ class _SourcesSettingsSectionState
     await ref.read(sourcesControllerProvider.notifier).logoutDeezer();
   }
 
+  /// Opens the Deezer WebView login (manual ARL fallback on desktop) and reuses the
+  /// controller validation/persistence path.
+  Future<void> _openDeezerWebLogin() async {
+    final controller = ref.read(sourcesControllerProvider.notifier);
+    final result = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => WebLoginPage(
+          title: context.tr('Вход в Deezer'),
+          description: context.tr(
+            'Войдите в аккаунт Deezer — после входа cookie arl сохранится '
+            'автоматически. На компьютере введите ARL вручную.',
+          ),
+          startUrl: 'https://www.deezer.com/login',
+          browserUrl: 'https://www.deezer.com/login',
+          extractor: extractDeezerArl,
+          manualFields: [
+            WebLoginManualField(
+              key: 'arl',
+              label: 'ARL cookie Deezer',
+              hint: context.tr('cookie arl с deezer.com'),
+            ),
+          ],
+          onSubmit: (values) =>
+              controller.loginDeezerFromForm(values['arl'] ?? ''),
+        ),
+      ),
+    );
+    if (!mounted || result != true) return;
+    _deezerArl.clear();
+  }
+
   Future<void> _submitQobuz() async {
     final controller = ref.read(sourcesControllerProvider.notifier);
     await controller.loginQobuz(_qobuzEmail.text, _qobuzPassword.text);
@@ -109,6 +142,36 @@ class _SourcesSettingsSectionState
     await ref.read(sourcesControllerProvider.notifier).logoutQobuz();
   }
 
+  /// Opens the Qobuz WebView login: polls `user_auth_token` in page storage and validates
+  /// every candidate through the Rust core (manual token fallback on desktop).
+  Future<void> _openQobuzWebLogin() async {
+    final controller = ref.read(sourcesControllerProvider.notifier);
+    final result = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => WebLoginPage(
+          title: context.tr('Вход в Qobuz'),
+          description: context.tr(
+            'Войдите в аккаунт Qobuz — приложение само найдёт user_auth_token '
+            'в браузере. На компьютере вставьте токен вручную.',
+          ),
+          startUrl: 'https://play.qobuz.com/login',
+          browserUrl: 'https://play.qobuz.com/login',
+          extractor: extractQobuzToken,
+          manualFields: [
+            WebLoginManualField(
+              key: 'token',
+              label: context.tr('Токен Qobuz (user_auth_token)'),
+            ),
+          ],
+          onSubmit: (values) =>
+              controller.loginQobuzTokenFromForm(values['token'] ?? ''),
+        ),
+      ),
+    );
+    if (!mounted || result != true) return;
+    _qobuzToken.clear();
+  }
+
   Future<void> _saveMonochrome() async {
     await ref
         .read(sourcesControllerProvider.notifier)
@@ -118,36 +181,41 @@ class _SourcesSettingsSectionState
         );
   }
 
-  static String _deezerStatusText(SourcesState state) {
+  static String _deezerStatusText(BuildContext context, SourcesState state) {
     final error = state.deezerError;
-    if (error != null && error.isNotEmpty) return error;
+    if (error != null && error.isNotEmpty) return context.tr(error);
     if (!state.deezerLoggedIn) {
-      return 'Не подключён — полные треки Deezer недоступны';
+      return context.tr('Не подключён — полные треки Deezer недоступны');
     }
     final parts = <String>[
       if ((state.deezerName ?? '').isNotEmpty) state.deezerName!,
       if ((state.deezerOffer ?? '').isNotEmpty) state.deezerOffer!,
       state.deezerPremium ? 'FLAC' : 'MP3 128',
     ];
-    return 'Вход выполнен: ${parts.join(' · ')}';
+    return context.trArgs('Вход выполнен: {0}', [parts.join(' · ')]);
   }
 
-  static String _qobuzStatusText(SourcesState state) {
-    if (!state.qobuzConfigured) return 'Не подключён';
+  static String _qobuzStatusText(BuildContext context, SourcesState state) {
+    if (!state.qobuzConfigured) return context.tr('Не подключён');
     final email = state.qobuzEmail;
-    if (email != null && email.isNotEmpty) return 'Подключён: $email';
-    return 'Подключён';
+    if (email != null && email.isNotEmpty) {
+      return context.trArgs('Подключён: {0}', [email]);
+    }
+    return context.tr('Подключён');
   }
 
-  static String _monochromeStatusText(SourcesState state) {
+  static String _monochromeStatusText(
+    BuildContext context,
+    SourcesState state,
+  ) {
     final count = state.monochromeServers.length;
     final session = state.monochromeSessionConfigured;
     if (session && count > 0) {
-      return 'Сессия задана · $count relay-серверов';
+      return context.trArgs('Сессия задана · {0} relay-серверов', [count]);
     }
-    if (session) return 'Сессия задана';
-    if (count > 0) return '$count relay-серверов';
-    return 'По умолчанию нужна сессия или свой relay';
+    if (session) return context.tr('Сессия задана');
+    if (count > 0) return context.trArgs('{0} relay-серверов', [count]);
+    return context.tr('По умолчанию нужна сессия или свой relay');
   }
 
   @override
@@ -166,17 +234,18 @@ class _SourcesSettingsSectionState
     ];
 
     return _SourcesCard(
-      title: 'Источники полных треков',
-      subtitle:
-          'Deezer (ARL), Qobuz, Monochrome и JioSaavn без ключа. Полные MP3/FLAC '
-          'по подписке; секреты хранятся только в защищённом хранилище устройства.',
+      title: context.tr('Источники полных треков'),
+      subtitle: context.tr(
+        'Deezer (ARL), Qobuz, Monochrome и JioSaavn без ключа. Полные MP3/FLAC '
+        'по подписке; секреты хранятся только в защищённом хранилище устройства.',
+      ),
       icon: Icons.library_music_rounded,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              const Expanded(child: _SubHeading('Порядок каскада')),
+              Expanded(child: _SubHeading(context.tr('Порядок каскада'))),
               if (busy) ...[
                 const SizedBox(
                   width: 16,
@@ -189,7 +258,7 @@ class _SourcesSettingsSectionState
                 key: const ValueKey('sources-refresh'),
                 onPressed: busy ? null : controller.load,
                 icon: const Icon(Icons.refresh_rounded, size: 18),
-                label: const Text('Обновить статус'),
+                label: Text(context.tr('Обновить статус')),
               ),
             ],
           ),
@@ -203,14 +272,16 @@ class _SourcesSettingsSectionState
               for (final id in cascadeOrder)
                 _CascadeChip(
                   key: ValueKey('sources-cascade-$id'),
-                  label: _cascadeLabels[id] ?? id,
+                  label: context.tr(_cascadeLabels[id] ?? id),
                   isFallback: id == 'preview',
                 ),
             ],
           ),
           const SizedBox(height: OmniSpace.xs),
           Text(
-            'Последний уровень — 30-сек превью; новые источники выше дают полные треки.',
+            context.tr(
+              'Последний уровень — 30-сек превью; новые источники выше дают полные треки.',
+            ),
             style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
           ),
           const SizedBox(height: OmniSpace.sm),
@@ -221,30 +292,32 @@ class _SourcesSettingsSectionState
             children: [
               _StatusPill(
                 label: state.jiosaavnEnabled
-                    ? 'JioSaavn: полные треки без ключа'
-                    : 'JioSaavn: выключен',
+                    ? context.tr('JioSaavn: полные треки без ключа')
+                    : context.tr('JioSaavn: выключен'),
                 active: state.jiosaavnEnabled,
               ),
               _StatusPill(
-                label: 'Lossless-релеи: ${state.relaysCount}',
+                label: context.trArgs('Lossless-релеи: {0}', [
+                  state.relaysCount,
+                ]),
                 active: state.relaysCount > 0,
               ),
               _StatusPill(
                 label: state.soundcloudEnabled
-                    ? 'SoundCloud: включён'
-                    : 'SoundCloud: выключен',
+                    ? context.tr('SoundCloud: включён')
+                    : context.tr('SoundCloud: выключен'),
                 active: state.soundcloudEnabled,
               ),
               _StatusPill(
                 label: state.bandcampEnabled
-                    ? 'Bandcamp: включён'
-                    : 'Bandcamp: выключен',
+                    ? context.tr('Bandcamp: включён')
+                    : context.tr('Bandcamp: выключен'),
                 active: state.bandcampEnabled,
               ),
               _StatusPill(
                 label: state.previewEnabled
-                    ? 'Превью 30 с: включено'
-                    : 'Превью 30 с: выключено',
+                    ? context.tr('Превью 30 с: включено')
+                    : context.tr('Превью 30 с: выключено'),
                 active: state.previewEnabled,
               ),
             ],
@@ -253,7 +326,7 @@ class _SourcesSettingsSectionState
             const SizedBox(height: OmniSpace.md),
             _SourcesBanner(
               key: const ValueKey('sources-error'),
-              text: state.error!,
+              text: context.tr(state.error!),
               color: scheme.error,
               icon: Icons.error_outline_rounded,
             ),
@@ -262,7 +335,7 @@ class _SourcesSettingsSectionState
             const SizedBox(height: OmniSpace.md),
             _SourcesBanner(
               key: const ValueKey('sources-info'),
-              text: state.info!,
+              text: context.tr(state.info!),
               color: scheme.primary,
               icon: Icons.check_circle_outline_rounded,
             ),
@@ -273,16 +346,18 @@ class _SourcesSettingsSectionState
             key: const ValueKey('sources-deezer-arl'),
             controller: _deezerArl,
             obscureText: true,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
               labelText: 'ARL cookie Deezer',
-              hintText: 'cookie arl с deezer.com; полные MP3/FLAC по подписке',
-              prefixIcon: Icon(Icons.cookie_outlined, size: 18),
+              hintText: context.tr(
+                'cookie arl с deezer.com; полные MP3/FLAC по подписке',
+              ),
+              prefixIcon: const Icon(Icons.cookie_outlined, size: 18),
             ),
           ),
           const SizedBox(height: OmniSpace.sm),
           Text(
-            _deezerStatusText(state),
+            _deezerStatusText(context, state),
             key: const ValueKey('sources-deezer-status'),
             style: TextStyle(
               fontSize: 12,
@@ -301,13 +376,19 @@ class _SourcesSettingsSectionState
                 key: const ValueKey('sources-deezer-login'),
                 onPressed: busy ? null : _submitDeezer,
                 icon: const Icon(Icons.login_rounded, size: 18),
-                label: const Text('Войти в Deezer'),
+                label: Text(context.tr('Войти в Deezer')),
+              ),
+              OutlinedButton.icon(
+                key: const ValueKey('sources-deezer-web-login'),
+                onPressed: busy ? null : _openDeezerWebLogin,
+                icon: const Icon(Icons.public_rounded, size: 18),
+                label: Text(context.tr('Войти через WebView')),
               ),
               OutlinedButton.icon(
                 key: const ValueKey('sources-deezer-logout'),
                 onPressed: busy || !state.deezerLoggedIn ? null : _logoutDeezer,
                 icon: const Icon(Icons.logout_rounded, size: 18),
-                label: const Text('Выйти'),
+                label: Text(context.tr('Выйти')),
               ),
             ],
           ),
@@ -328,10 +409,10 @@ class _SourcesSettingsSectionState
             key: const ValueKey('sources-qobuz-password'),
             controller: _qobuzPassword,
             obscureText: true,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
-              labelText: 'Пароль Qobuz',
-              prefixIcon: Icon(Icons.lock_outline_rounded, size: 18),
+              labelText: context.tr('Пароль Qobuz'),
+              prefixIcon: const Icon(Icons.lock_outline_rounded, size: 18),
             ),
           ),
           const SizedBox(height: OmniSpace.xs),
@@ -339,15 +420,15 @@ class _SourcesSettingsSectionState
             key: const ValueKey('sources-qobuz-token'),
             controller: _qobuzToken,
             obscureText: true,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
-              labelText: 'Токен Qobuz (user_auth_token)',
-              prefixIcon: Icon(Icons.key_rounded, size: 18),
+              labelText: context.tr('Токен Qobuz (user_auth_token)'),
+              prefixIcon: const Icon(Icons.key_rounded, size: 18),
             ),
           ),
           const SizedBox(height: OmniSpace.sm),
           Text(
-            _qobuzStatusText(state),
+            _qobuzStatusText(context, state),
             key: const ValueKey('sources-qobuz-status'),
             style: TextStyle(
               fontSize: 12,
@@ -364,19 +445,25 @@ class _SourcesSettingsSectionState
                 key: const ValueKey('sources-qobuz-login'),
                 onPressed: busy ? null : _submitQobuz,
                 icon: const Icon(Icons.login_rounded, size: 18),
-                label: const Text('Войти в Qobuz'),
+                label: Text(context.tr('Войти в Qobuz')),
               ),
               OutlinedButton.icon(
                 key: const ValueKey('sources-qobuz-token-login'),
                 onPressed: busy ? null : _submitQobuzToken,
                 icon: const Icon(Icons.key_rounded, size: 18),
-                label: const Text('Войти по токену'),
+                label: Text(context.tr('Войти по токену')),
+              ),
+              OutlinedButton.icon(
+                key: const ValueKey('sources-qobuz-web-login'),
+                onPressed: busy ? null : _openQobuzWebLogin,
+                icon: const Icon(Icons.public_rounded, size: 18),
+                label: Text(context.tr('Войти через WebView')),
               ),
               OutlinedButton.icon(
                 key: const ValueKey('sources-qobuz-logout'),
                 onPressed: busy || !state.qobuzConfigured ? null : _logoutQobuz,
                 icon: const Icon(Icons.logout_rounded, size: 18),
-                label: const Text('Выйти'),
+                label: Text(context.tr('Выйти')),
               ),
             ],
           ),
@@ -386,11 +473,13 @@ class _SourcesSettingsSectionState
             key: const ValueKey('sources-monochrome-session'),
             controller: _monoSession,
             obscureText: true,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
-              labelText: 'Сессия Monochrome',
-              hintText: 'токен сессии из браузера (формат 10цифр.xxx.yyy)',
-              prefixIcon: Icon(Icons.vpn_key_outlined, size: 18),
+              labelText: context.tr('Сессия Monochrome'),
+              hintText: context.tr(
+                'токен сессии из браузера (формат 10цифр.xxx.yyy)',
+              ),
+              prefixIcon: const Icon(Icons.vpn_key_outlined, size: 18),
             ),
           ),
           const SizedBox(height: OmniSpace.xs),
@@ -399,15 +488,17 @@ class _SourcesSettingsSectionState
             controller: _monoServers,
             minLines: 2,
             maxLines: 4,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
-              labelText: 'Relay-серверы Monochrome (по одному URL в строке)',
-              prefixIcon: Icon(Icons.dns_outlined, size: 18),
+              labelText: context.tr(
+                'Relay-серверы Monochrome (по одному URL в строке)',
+              ),
+              prefixIcon: const Icon(Icons.dns_outlined, size: 18),
             ),
           ),
           const SizedBox(height: OmniSpace.sm),
           Text(
-            _monochromeStatusText(state),
+            _monochromeStatusText(context, state),
             key: const ValueKey('sources-monochrome-status'),
             style: TextStyle(
               fontSize: 12,
@@ -422,7 +513,7 @@ class _SourcesSettingsSectionState
               key: const ValueKey('sources-monochrome-save'),
               onPressed: busy ? null : _saveMonochrome,
               icon: const Icon(Icons.save_rounded, size: 18),
-              label: const Text('Сохранить Monochrome'),
+              label: Text(context.tr('Сохранить Monochrome')),
             ),
           ),
         ],

@@ -1,0 +1,16 @@
+{
+  "data": [
+    {
+      "id": "pl.test",
+      "attributes": {
+        "name": "Test Playlist",
+        "curatorName": "Apple Music",
+        "description": { "standard": "Curated test playlist" },
+        "trackCount": 2,
+        "artwork": {
+          "url": "https://is1-ssl.mzstatic.com/image/thumb/playlist/{w}x{h}bb.jpg"
+        }
+      }
+    }
+  ]
+}

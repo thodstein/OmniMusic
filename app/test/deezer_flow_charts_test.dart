@@ -92,8 +92,13 @@ class _FlowChartsBridge extends FakeCoreBridge {
   bool deezerLoggedIn = false;
   List<rust.CanonicalTrack> flowTracks = const [];
   List<rust.CanonicalTrack> chartTracks = const [];
+  String tunersJson = '[]';
+  Object? tunersError;
+  final List<Map<String, Object?>> tunerCalls = [];
   final List<Map<String, Object?>> flowCalls = [];
   final List<Map<String, Object?>> chartsCalls = [];
+  final List<Map<String, Object?>> legacyFlowCalls = [];
+  final List<Map<String, Object?>> legacyChartsCalls = [];
   int statusCalls = 0;
 
   @override
@@ -148,12 +153,39 @@ class _FlowChartsBridge extends FakeCoreBridge {
   }
 
   @override
+  Future<String> deezerFlowTunersJson({
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async {
+    tunerCalls.add({'mode': mode, 'socksPort': socksPort});
+    final error = tunersError;
+    if (error != null) throw error;
+    return tunersJson;
+  }
+
+  @override
   Future<List<rust.CanonicalTrack>> deezerFlowTracks({
     required int limit,
     required rust.VpnMode mode,
     int? socksPort,
   }) async {
-    flowCalls.add({'limit': limit, 'mode': mode, 'socksPort': socksPort});
+    legacyFlowCalls.add({'limit': limit, 'mode': mode, 'socksPort': socksPort});
+    return flowTracks;
+  }
+
+  @override
+  Future<List<rust.CanonicalTrack>> deezerFlowTracksWithTuner({
+    required int limit,
+    String? tuner,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async {
+    flowCalls.add({
+      'limit': limit,
+      'tuner': tuner,
+      'mode': mode,
+      'socksPort': socksPort,
+    });
     return flowTracks;
   }
 
@@ -162,7 +194,23 @@ class _FlowChartsBridge extends FakeCoreBridge {
     required rust.VpnMode mode,
     int? socksPort,
   }) async {
-    chartsCalls.add({'mode': mode, 'socksPort': socksPort});
+    legacyChartsCalls.add({'mode': mode, 'socksPort': socksPort});
+    return chartTracks;
+  }
+
+  @override
+  Future<List<rust.CanonicalTrack>> catalogChartsProvider({
+    required String provider,
+    String? country,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async {
+    chartsCalls.add({
+      'provider': provider,
+      'country': country,
+      'mode': mode,
+      'socksPort': socksPort,
+    });
     return chartTracks;
   }
 }
@@ -218,9 +266,12 @@ void main() {
       expect(state.info, 'Flow Deezer: 2 треков');
       expect(bridge.flowCalls.single, {
         'limit': 25,
+        'tuner': null,
         'mode': rust.VpnMode.directOnly,
         'socksPort': null,
       });
+      // The default Flow goes through `deezerFlowTracksWithTuner`, not the legacy call.
+      expect(bridge.legacyFlowCalls, isEmpty);
       final player = container.read(playerControllerProvider);
       expect(player.queue.map((item) => item.id).toList(), [
         'flow-1',
@@ -296,9 +347,12 @@ void main() {
 
     expect(bridge.chartsCalls, hasLength(1));
     expect(bridge.chartsCalls.single, {
+      'provider': 'deezer',
+      'country': null,
       'mode': rust.VpnMode.directOnly,
       'socksPort': null,
     });
+    expect(bridge.legacyChartsCalls, isEmpty);
     await tester.ensureVisible(find.byKey(const ValueKey('home-charts-shelf')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('home-charts-shelf')), findsOneWidget);

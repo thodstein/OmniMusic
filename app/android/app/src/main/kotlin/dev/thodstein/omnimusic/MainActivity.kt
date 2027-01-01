@@ -38,6 +38,7 @@ import java.io.File
  */
 class MainActivity : AudioServiceActivity() {
     private val channelName = "dev.thodstein.omnimusic/native"
+    private val cookieChannelName = "dev.thodstein.omnimusic/cookies"
     private var deepLinkSink: EventChannel.EventSink? = null
     private var proximitySink: EventChannel.EventSink? = null
     private var shakeSink: EventChannel.EventSink? = null
@@ -94,6 +95,15 @@ class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        // Cookie bridge for the account WebView logins (Deezer/Spotify/YouTube Music): the
+        // Flutter layer polls the cookie header after the user signs in. Values never leave
+        // the device and are never logged.
+        MethodChannel(messenger, cookieChannelName).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "getCookies" -> result.success(readWebViewCookies(call.argument<String>("url")))
+                else -> result.notImplemented()
+            }
+        }
         MethodChannel(messenger, channelName).setMethodCallHandler { call, result ->
             when (call.method) {
                 // Native glue for the prebuilt sing-box sidecar: the Flutter layer passes this path
@@ -341,6 +351,23 @@ class MainActivity : AudioServiceActivity() {
                 }
             },
         )
+    }
+
+    /**
+     * Returns the WebView cookie header for [url] (or `null`) so the Flutter login pages can
+     * capture service cookies. Flushes pending Set-Cookie writes first; never throws and
+     * never logs cookie values.
+     */
+    private fun readWebViewCookies(url: String?): String? {
+        if (url.isNullOrBlank()) return null
+        return try {
+            val manager = CookieManager.getInstance()
+            val cookies = manager.getCookie(url)
+            manager.flush()
+            cookies
+        } catch (_: Exception) {
+            null
+        }
     }
 
     override fun onNewIntent(intent: Intent) {

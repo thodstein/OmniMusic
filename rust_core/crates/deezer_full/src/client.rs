@@ -15,6 +15,8 @@ use reqwest::header::{HeaderMap, SET_COOKIE};
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use crate::pipe::{DeezerGraphQLEndpoints, PipeRequest, PipeSession};
+
 /// Error returned for a missing, empty, expired or anonymous ARL session.
 pub const ARL_INVALID_MESSAGE: &str =
     "Deezer: ARL недействителен или истёк — войдите в deezer.com и скопируйте cookie arl";
@@ -238,7 +240,7 @@ fn gw_error(envelope: &Value) -> Result<Option<String>, String> {
     Ok(Some(detail))
 }
 
-fn json_id_string(value: Option<&Value>) -> String {
+pub(crate) fn json_id_string(value: Option<&Value>) -> String {
     match value {
         Some(Value::String(text)) => text.trim().to_string(),
         Some(Value::Number(number)) => {
@@ -275,7 +277,7 @@ fn json_f64_lenient(value: Option<&Value>) -> f64 {
     }
 }
 
-fn json_u64_lenient(value: Option<&Value>) -> u64 {
+pub(crate) fn json_u64_lenient(value: Option<&Value>) -> u64 {
     match value {
         Some(Value::Number(number)) => number
             .as_u64()
@@ -340,7 +342,7 @@ pub fn track_id_of(uri: &str) -> String {
     segment.to_string()
 }
 
-fn is_positive_library_id(id: &str) -> bool {
+pub(crate) fn is_positive_library_id(id: &str) -> bool {
     match id.parse::<u64>() {
         Ok(n) => n > 0 && n.to_string() == id,
         Err(_) => false,
@@ -474,7 +476,7 @@ pub async fn deezer_login(
 }
 
 /// Performs one authenticated gw-light POST and returns the `results` value.
-async fn gw_post(
+pub(crate) async fn gw_post(
     network: &NetworkClient,
     session: &DeezerSession,
     endpoints: &DeezerEndpoints,
@@ -958,7 +960,7 @@ fn gw_track_artists(item: &Value) -> Vec<String> {
     artists
 }
 
-fn gw_track_to_canonical(item: &Value) -> Option<CanonicalTrack> {
+pub(crate) fn gw_track_to_canonical(item: &Value) -> Option<CanonicalTrack> {
     let id = json_id_string(item.get("SNG_ID"));
     if !is_positive_library_id(&id) {
         return None;
@@ -1000,24 +1002,77 @@ fn gw_track_to_canonical(item: &Value) -> Option<CanonicalTrack> {
     Some(track)
 }
 
-/// Fetches the user's Deezer Flow radio tracks with the configured endpoints.
-pub async fn flow_tracks_with_endpoints(
+/// A Flow tuner (mix) advertised by Deezer for the current listener.
+#[derive(Debug, Clone, Serialize)]
+pub struct DeezerFlowTuner {
+    pub id: String,
+    pub title: String,
+}
+
+const TUNER_QUERY: &str =
+    r#"query Tuner { me { id flowTuner { discoveryTuner __typename } __typename } }"#;
+
+const FLOW_TUNER_HEADER_QUERY: &str = r#"query FlowTunerHeader($flowConfigId: String!) {
+  flowConfig(flowConfigId: $flowConfigId) {
+    id title
+    visuals { dynamicPageIcon { id urls(uiAssetRequest: {height: 100, width: 100}) __typename } __typename }
+    __typename
+  }
+}"#;
+
+/// Validates and normalizes a Flow tuner/config id like OpenDeezer's `flowID`:
+/// at most 128 ASCII characters `[A-Za-z0-9_-]`, lowercased. Returns an empty
+/// string for an invalid id.
+fn flow_id(value: &str) -> String {
+    if value.is_empty() || value.len() > 128 {
+        return String::new();
+    }
+    if !value
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    {
+        return String::new();
+    }
+    value.to_ascii_lowercase()
+}
+
+async fn fetch_radio_results(
     network: &NetworkClient,
     session: &DeezerSession,
+    tuner: Option<&str>,
+    endpoints: &DeezerEndpoints,
+) -> Result<Value, String> {
+    let body = match tuner {
+        Some(tuner) => json!({"user_id": session.user_id, "tuner": tuner}),
+        None => json!({"user_id": session.user_id}),
+    };
+    gw_post(network, session, endpoints, "radio.getUserRadio", &body).await
+}
+
+/// Fetches Flow radio tracks with an optional validated tuner id using the
+/// configured gateway endpoints.
+pub async fn flow_tracks_with_tuner_and_endpoints(
+    network: &NetworkClient,
+    session: &DeezerSession,
+    tuner: Option<&str>,
     limit: usize,
     endpoints: &DeezerEndpoints,
 ) -> Result<Vec<CanonicalTrack>, String> {
+    let normalized_tuner = match tuner {
+        Some(raw) => {
+            let id = flow_id(raw);
+            if id.is_empty() {
+                return Err("Deezer: некорректный id Flow-тюнера".to_string());
+            }
+            Some(id)
+        }
+        None => None,
+    };
     if limit == 0 {
         return Ok(Vec::new());
     }
-    let results = gw_post(
-        network,
-        session,
-        endpoints,
-        "radio.getUserRadio",
-        &json!({"user_id": session.user_id}),
-    )
-    .await?;
+    let results =
+        fetch_radio_results(network, session, normalized_tuner.as_deref(), endpoints).await?;
     let items: Vec<&Value> = match &results {
         Value::Array(array) => array.iter().collect(),
         Value::Object(object) => object
@@ -1046,6 +1101,34 @@ pub async fn flow_tracks_with_endpoints(
     Ok(out)
 }
 
+/// Fetches the user's Deezer Flow radio tracks with the configured endpoints.
+pub async fn flow_tracks_with_endpoints(
+    network: &NetworkClient,
+    session: &DeezerSession,
+    limit: usize,
+    endpoints: &DeezerEndpoints,
+) -> Result<Vec<CanonicalTrack>, String> {
+    flow_tracks_with_tuner_and_endpoints(network, session, None, limit, endpoints).await
+}
+
+/// Fetches Flow radio tracks, optionally scoped to a tuner id returned by
+/// [`deezer_flow_tuners`]. Invalid tuner ids are rejected before any request.
+pub async fn deezer_flow_tracks_with_tuner(
+    network: &NetworkClient,
+    session: &DeezerSession,
+    tuner: Option<&str>,
+    limit: usize,
+) -> Result<Vec<CanonicalTrack>, String> {
+    flow_tracks_with_tuner_and_endpoints(
+        network,
+        session,
+        tuner,
+        limit,
+        &DeezerEndpoints::default(),
+    )
+    .await
+}
+
 /// Fetches the user's Deezer Flow radio tracks using the production endpoints.
 /// Invalid ids are skipped, duplicates are removed and the result is capped to
 /// `limit`. An empty service response yields an empty vector.
@@ -1054,7 +1137,110 @@ pub async fn deezer_flow_tracks(
     session: &DeezerSession,
     limit: usize,
 ) -> Result<Vec<CanonicalTrack>, String> {
-    flow_tracks_with_endpoints(network, session, limit, &DeezerEndpoints::default()).await
+    deezer_flow_tracks_with_tuner(network, session, None, limit).await
+}
+
+/// Resolves Flow tuners with the configured gateway and GraphQL endpoints.
+/// The radio-reported tuner and the listener's discovery tuner are both looked
+/// up via `FlowTunerHeader`; invalid or mismatched configs are skipped.
+pub async fn deezer_flow_tuners_with_endpoints(
+    network: &NetworkClient,
+    session: &DeezerSession,
+    gw_endpoints: &DeezerEndpoints,
+    graphql_endpoints: &DeezerGraphQLEndpoints,
+) -> Result<Vec<DeezerFlowTuner>, String> {
+    let mut pipe = PipeSession::new(
+        network,
+        session,
+        &gw_endpoints.user_agent,
+        graphql_endpoints,
+    )?;
+    let results = fetch_radio_results(network, session, None, gw_endpoints).await?;
+    let reported = results
+        .get("tuner")
+        .and_then(Value::as_str)
+        .map(flow_id)
+        .unwrap_or_default();
+    let mut issue: Option<String> = None;
+    let mut ids: Vec<String> = Vec::new();
+    if !reported.is_empty() {
+        ids.push(reported.clone());
+    }
+    let tuner_op = PipeRequest::new("Tuner", TUNER_QUERY, json!({}));
+    match pipe.execute(&tuner_op).await {
+        Ok(data) => {
+            let me = data.get("me");
+            let me_id = json_id_string(me.and_then(|value| value.get("id")));
+            if me_id == session.user_id {
+                let discovery_raw = me
+                    .and_then(|value| value.get("flowTuner"))
+                    .and_then(|value| value.get("discoveryTuner"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let discovery = flow_id(discovery_raw);
+                if !discovery.is_empty() && !ids.contains(&discovery) {
+                    ids.push(discovery);
+                }
+            }
+        }
+        Err(err) => issue = Some(err),
+    }
+    let mut out: Vec<DeezerFlowTuner> = Vec::new();
+    for id in ids {
+        if id.is_empty() {
+            continue;
+        }
+        let op = PipeRequest::new(
+            "FlowTunerHeader",
+            FLOW_TUNER_HEADER_QUERY,
+            json!({"flowConfigId": id}),
+        );
+        match pipe.execute(&op).await {
+            Ok(data) => {
+                let Some(config) = data.get("flowConfig") else {
+                    continue;
+                };
+                let config_id = config
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("");
+                let title = config
+                    .get("title")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .unwrap_or("");
+                if config_id != id || title.is_empty() || title.chars().any(char::is_control) {
+                    continue;
+                }
+                out.push(DeezerFlowTuner {
+                    id: id.clone(),
+                    title: title.to_string(),
+                });
+            }
+            Err(err) => issue = Some(err),
+        }
+    }
+    if out.is_empty() {
+        if let Some(err) = issue {
+            return Err(err);
+        }
+    }
+    Ok(out)
+}
+
+/// Resolves Flow tuners for the current listener using production endpoints.
+pub async fn deezer_flow_tuners(
+    network: &NetworkClient,
+    session: &DeezerSession,
+) -> Result<Vec<DeezerFlowTuner>, String> {
+    deezer_flow_tuners_with_endpoints(
+        network,
+        session,
+        &DeezerEndpoints::default(),
+        &DeezerGraphQLEndpoints::default(),
+    )
+    .await
 }
 
 #[cfg(test)]

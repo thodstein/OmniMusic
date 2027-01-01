@@ -1,5 +1,7 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/app_settings.dart';
 import '../core/omni_tokens.dart';
 
 /// Consistent section heading used by Home, Library and Search surfaces.
@@ -14,6 +16,7 @@ class OmniSectionHeader extends StatelessWidget {
     this.subtitle,
     this.actionLabel,
     this.onAction,
+    this.ribbon = false,
     this.padding = const EdgeInsets.fromLTRB(
       OmniSpace.xxl,
       OmniSpace.xl,
@@ -26,74 +29,128 @@ class OmniSectionHeader extends StatelessWidget {
   final String? subtitle;
   final String? actionLabel;
   final VoidCallback? onAction;
+
+  /// Adds the soft gradient ribbon accent behind the title block.
+  final bool ribbon;
   final EdgeInsetsGeometry padding;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Padding(
-      padding: padding,
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.end,
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 19,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: -0.2,
-                    color: scheme.onSurface,
-                  ),
-                ),
-                if (subtitle != null && subtitle!.isNotEmpty) ...[
-                  const SizedBox(height: OmniSpace.xxs),
-                  Text(
-                    subtitle!,
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: scheme.onSurfaceVariant,
-                    ),
-                  ),
+    final hasSubtitle = subtitle != null && subtitle!.isNotEmpty;
+    final content = Row(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        if (ribbon) ...[
+          Container(
+            key: ValueKey('shelf-ribbon-$title'),
+            width: 5,
+            height: hasSubtitle ? 38 : 22,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(OmniRadii.pill),
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [
+                  scheme.primary,
+                  scheme.secondary.withValues(alpha: 0.72),
                 ],
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: scheme.primary.withValues(alpha: 0.35),
+                  blurRadius: 10,
+                  spreadRadius: -2,
+                ),
               ],
             ),
           ),
-          if (actionLabel != null && onAction != null)
-            TextButton(
-              onPressed: onAction,
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: OmniSpace.sm,
-                  vertical: OmniSpace.xxs,
+          const SizedBox(width: OmniSpace.sm + 2),
+        ],
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.2,
+                  color: scheme.onSurface,
                 ),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                foregroundColor: scheme.primary,
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    actionLabel!,
-                    style: const TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
+              if (hasSubtitle) ...[
+                const SizedBox(height: OmniSpace.xxs),
+                Text(
+                  subtitle!,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (actionLabel != null && onAction != null)
+          TextButton(
+            onPressed: onAction,
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(
+                horizontal: OmniSpace.sm,
+                vertical: OmniSpace.xxs,
+              ),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              foregroundColor: scheme.primary,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  actionLabel!,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(width: OmniSpace.xxs),
+                const Icon(Icons.chevron_right_rounded, size: 18),
+              ],
+            ),
+          ),
+      ],
+    );
+    final body = ribbon
+        ? Stack(
+            children: [
+              Positioned.fill(
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(OmniRadii.lg),
+                      gradient: LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        colors: [
+                          scheme.primary.withValues(alpha: 0.10),
+                          scheme.secondary.withValues(alpha: 0.03),
+                          Colors.transparent,
+                        ],
+                        stops: const [0.0, 0.55, 1.0],
+                      ),
                     ),
                   ),
-                  const SizedBox(width: OmniSpace.xxs),
-                  const Icon(Icons.chevron_right_rounded, size: 18),
-                ],
+                ),
               ),
-            ),
-        ],
-      ),
-    );
+              content,
+            ],
+          )
+        : content;
+    return Padding(padding: padding, child: body);
   }
 }
 
@@ -110,6 +167,7 @@ class OmniSectionShelf extends StatelessWidget {
     required this.itemBuilder,
     this.horizontalPadding = OmniSpace.xxl,
     this.spacing = OmniSpace.md,
+    this.ribbon,
   });
 
   final String title;
@@ -122,8 +180,19 @@ class OmniSectionShelf extends StatelessWidget {
   final double horizontalPadding;
   final double spacing;
 
-  @override
-  Widget build(BuildContext context) {
+  /// Ribbon accent override; `null` follows the persisted `ribbonShelves` setting.
+  final bool? ribbon;
+
+  static bool _hasProviderScope(BuildContext context) {
+    try {
+      ProviderScope.containerOf(context, listen: false);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Widget _buildShelf(BuildContext context, bool ribbonEnabled) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -132,6 +201,7 @@ class OmniSectionShelf extends StatelessWidget {
           subtitle: subtitle,
           actionLabel: actionLabel,
           onAction: onAction,
+          ribbon: ribbonEnabled,
           padding: EdgeInsets.fromLTRB(
             horizontalPadding,
             OmniSpace.xl,
@@ -152,6 +222,17 @@ class OmniSectionShelf extends StatelessWidget {
       ],
     );
   }
+
+  @override
+  Widget build(BuildContext context) {
+    final explicit = ribbon;
+    if (explicit != null) return _buildShelf(context, explicit);
+    if (!_hasProviderScope(context)) return _buildShelf(context, true);
+    return Consumer(
+      builder: (context, ref, _) =>
+          _buildShelf(context, ref.watch(appSettingsProvider).ribbonShelves),
+    );
+  }
 }
 
 /// Sliver wrapper around [OmniSectionShelf].
@@ -167,6 +248,7 @@ class OmniSliverShelf extends StatelessWidget {
     required this.itemBuilder,
     this.horizontalPadding = OmniSpace.xxl,
     this.spacing = OmniSpace.md,
+    this.ribbon,
   });
 
   final String title;
@@ -178,6 +260,9 @@ class OmniSliverShelf extends StatelessWidget {
   final IndexedWidgetBuilder itemBuilder;
   final double horizontalPadding;
   final double spacing;
+
+  /// Ribbon accent override; `null` follows the persisted `ribbonShelves` setting.
+  final bool? ribbon;
 
   @override
   Widget build(BuildContext context) {
@@ -192,6 +277,7 @@ class OmniSliverShelf extends StatelessWidget {
         itemBuilder: itemBuilder,
         horizontalPadding: horizontalPadding,
         spacing: spacing,
+        ribbon: ribbon,
       ),
     );
   }

@@ -19,6 +19,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,6 +45,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -278,6 +280,12 @@ private fun NativeApp() {
         NativeSourcesCodec.loadStoredSources(context, core, mode, socksPort)
     }
 
+    // ---- Saved streaming accounts (Spotify sp_dc/sp_key, YouTube cookie) -------------------
+    LaunchedEffect(Unit) {
+        // Applies the stored account secrets to the Rust registry without any network I/O.
+        NativeAccountsStore.restore(context, core)
+    }
+
     fun toggleVpn() {
         if (vpnBusy) return
         scope.launch {
@@ -368,6 +376,17 @@ private fun NativeApp() {
                 override fun onPlayerError(error: PlaybackException) {
                     val detail = error.message?.takeIf { it.isNotBlank() } ?: error.errorCodeName
                     showMessage(context.getString(R.string.playback_error, detail))
+                }
+
+                override fun onMediaItemTransition(
+                    mediaItem: MediaItem?,
+                    reason: Int,
+                ) {
+                    if (mediaItem != null) {
+                        // Reports the listen to Deezer when the toggle is on and the item has a
+                        // Deezer id in its source hints (no-op otherwise).
+                        scope.launch { maybeLogDeezerListen(core, context, mediaItem) }
+                    }
                 }
             }
         active.addListener(listener)
@@ -1073,25 +1092,52 @@ private fun WaveTab(
     onGenerateWave: () -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val context = LocalContext.current
     var flowTracks by remember { mutableStateOf<List<NativeTrack>>(emptyList()) }
     var flowLoading by remember { mutableStateOf(false) }
     var flowError by remember { mutableStateOf<String?>(null) }
+    var flowTuners by remember { mutableStateOf<List<DeezerFlowTuner>>(emptyList()) }
+    var flowTunerId by rememberSaveable { mutableStateOf("") }
+    var flowTunerLoading by remember { mutableStateOf(false) }
     var chartsTracks by remember { mutableStateOf<List<NativeTrack>>(emptyList()) }
     var chartsLoading by remember { mutableStateOf(false) }
     var chartsError by remember { mutableStateOf<String?>(null) }
+    var chartsProvider by remember { mutableStateOf(NativeFeatureSettings.chartsProvider(context)) }
+    var chartsCountry by rememberSaveable { mutableStateOf(NativeFeatureSettings.chartsCountry(context).orEmpty()) }
+
+    suspend fun loadFlowTuners() {
+        if (flowTunerLoading) return
+        flowTunerLoading = true
+        flowError = null
+        core.deezerFlowTunersJson().fold(
+            onSuccess = { raw ->
+                val parsed = parseDeezerFlowTuners(raw)
+                flowTuners = parsed
+                if (parsed.isEmpty()) {
+                    flowError = context.getString(R.string.deezer_flow_tuners_empty)
+                } else if (parsed.none { it.id == flowTunerId }) {
+                    flowTunerId = ""
+                }
+            },
+            onFailure = {
+                flowError = it.message ?: context.getString(R.string.deezer_flow_tuners_empty)
+            },
+        )
+        flowTunerLoading = false
+    }
 
     suspend fun loadFlow() {
         if (flowLoading) return
         flowLoading = true
         flowError = null
-        core.deezerFlowTracksJson(25u).fold(
+        core.deezerFlowTracksWithTunerJson(25u, flowTunerId.takeIf { it.isNotEmpty() }).fold(
             onSuccess = { raw ->
                 flowTracks = parseNativeTracksJson(raw)
-                if (flowTracks.isEmpty()) flowError = "Deezer Flow пуст"
+                if (flowTracks.isEmpty()) flowError = context.getString(R.string.deezer_lib_no_tracks)
             },
             onFailure = {
                 flowTracks = emptyList()
-                flowError = it.message ?: "Deezer Flow недоступен"
+                flowError = it.message ?: context.getString(R.string.deezer_flow_need_login)
             },
         )
         flowLoading = false
@@ -1101,16 +1147,20 @@ private fun WaveTab(
         if (chartsLoading) return
         chartsLoading = true
         chartsError = null
-        core.catalogChartsJson().fold(
-            onSuccess = { raw ->
-                chartsTracks = parseNativeTracksJson(raw)
-                if (chartsTracks.isEmpty()) chartsError = "Чарты Deezer пусты"
-            },
-            onFailure = {
-                chartsTracks = emptyList()
-                chartsError = it.message ?: "Чарты Deezer недоступны"
-            },
-        )
+        core
+            .catalogChartsProviderJson(
+                provider = chartsProvider,
+                country = chartsCountry.trim().takeIf { it.isNotEmpty() },
+            ).fold(
+                onSuccess = { raw ->
+                    chartsTracks = parseNativeTracksJson(raw)
+                    if (chartsTracks.isEmpty()) chartsError = context.getString(R.string.charts_empty)
+                },
+                onFailure = {
+                    chartsTracks = emptyList()
+                    chartsError = it.message ?: context.getString(R.string.charts_unavailable)
+                },
+            )
         chartsLoading = false
     }
 
@@ -1233,24 +1283,62 @@ private fun WaveTab(
         item(key = "deezer-flow-header") {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    text = "Flow Deezer",
+                    text = context.getString(R.string.deezer_section_title),
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(top = 8.dp),
                 )
-                Button(
-                    onClick = { scope.launch { loadFlow() } },
-                    enabled = !flowLoading,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    if (flowLoading) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp,
-                            color = MaterialTheme.colorScheme.onPrimary,
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { scope.launch { loadFlow() } },
+                        enabled = !flowLoading,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        if (flowLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = MaterialTheme.colorScheme.onPrimary,
+                            )
+                            Spacer(Modifier.width(8.dp))
+                        }
+                        Text(
+                            stringResource(
+                                if (flowLoading) R.string.accounts_busy else R.string.deezer_flow_button,
+                            ),
+                            maxLines = 1,
                         )
-                        Spacer(Modifier.width(8.dp))
                     }
-                    Text(if (flowLoading) "Загрузка Flow…" else "Flow Deezer")
+                    OutlinedButton(
+                        onClick = { scope.launch { loadFlowTuners() } },
+                        enabled = !flowTunerLoading,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Text(stringResource(R.string.deezer_flow_tuners_load), maxLines = 1)
+                    }
+                }
+                if (flowTuners.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        FilterChip(
+                            selected = flowTunerId.isEmpty(),
+                            onClick = { flowTunerId = "" },
+                            label = { Text(stringResource(R.string.deezer_flow_tuner_none), maxLines = 1) },
+                        )
+                        flowTuners.forEach { tuner ->
+                            FilterChip(
+                                selected = flowTunerId == tuner.id,
+                                onClick = { flowTunerId = tuner.id },
+                                label = { Text(tuner.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            )
+                        }
+                    }
+                    Text(
+                        text = context.getString(R.string.deezer_flow_tuners_loaded, flowTuners.size),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 flowError?.let { ErrorText(it) }
             }
@@ -1277,10 +1365,56 @@ private fun WaveTab(
         item(key = "deezer-charts-header") {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = "Чарты Deezer",
+                    text = stringResource(R.string.charts_title),
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(top = 8.dp),
                 )
+                Text(
+                    text = stringResource(R.string.charts_provider_label),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    FilterChip(
+                        selected = chartsProvider == CHARTS_PROVIDER_DEEZER,
+                        onClick = {
+                            chartsProvider = CHARTS_PROVIDER_DEEZER
+                            NativeFeatureSettings.setChartsSelection(context, chartsProvider, chartsCountry)
+                            scope.launch { loadCharts() }
+                        },
+                        label = { Text(stringResource(R.string.charts_provider_deezer), maxLines = 1) },
+                    )
+                    FilterChip(
+                        selected = chartsProvider == CHARTS_PROVIDER_APPLE,
+                        onClick = {
+                            chartsProvider = CHARTS_PROVIDER_APPLE
+                            NativeFeatureSettings.setChartsSelection(context, chartsProvider, chartsCountry)
+                            scope.launch { loadCharts() }
+                        },
+                        label = { Text(stringResource(R.string.charts_provider_apple), maxLines = 1) },
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedTextField(
+                        value = chartsCountry,
+                        onValueChange = { value ->
+                            chartsCountry = value.filter { it.isLetter() }.take(2).uppercase()
+                        },
+                        label = { Text(stringResource(R.string.charts_country_label)) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            NativeFeatureSettings.setChartsSelection(context, chartsProvider, chartsCountry)
+                            scope.launch { loadCharts() }
+                        },
+                        enabled = !chartsLoading,
+                    ) { Text(stringResource(R.string.charts_refresh), maxLines = 1) }
+                }
                 if (chartsLoading) {
                     CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                 }
@@ -1782,6 +1916,27 @@ private fun ToolsTab(
         }
         item(key = "tools-sources") {
             SourcesSettingsSection(core = core, onMessage = onMessage)
+        }
+        item(key = "tools-deezer-flow") {
+            DeezerFlowSection(core = core, controller = controller, onMessage = onMessage)
+        }
+        item(key = "tools-deezer-library") {
+            DeezerLibrarySection(core = core, controller = controller, onMessage = onMessage)
+        }
+        item(key = "tools-spotify") {
+            SpotifySection(core = core, controller = controller, onMessage = onMessage)
+        }
+        item(key = "tools-youtube-account") {
+            YoutubeAccountSection(core = core, controller = controller, onMessage = onMessage)
+        }
+        item(key = "tools-service-import") {
+            ServicePlaylistImportSection(core = core, controller = controller, onMessage = onMessage)
+        }
+        item(key = "tools-youtube-rss") {
+            YoutubeRssSection(core = core, controller = controller, onMessage = onMessage)
+        }
+        item(key = "tools-mic") {
+            MicRecognitionSection(core = core, controller = controller, onMessage = onMessage)
         }
         item(key = "tools-podcasts") {
             PodcastsSection(core = core, controller = controller, onMessage = onMessage)

@@ -9,6 +9,7 @@ name = "core_api"
 crate-type = ["cdylib", "staticlib", "rlib"]
 
 [dependencies]
+accounts = { path = "../accounts" }
 async-trait.workspace = true
 cast = { path = "../cast" }
 chords_provider = { path = "../chords_provider" }

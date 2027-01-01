@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../core/providers.dart';
 import 'extensions_controller.dart';
@@ -84,8 +85,11 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
       path = await picker();
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Выбор папки плагина: $error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(context.trArgs('Выбор папки плагина: {0}', [error])),
+        ),
+      );
       return;
     }
     if (path == null || path.trim().isEmpty || !mounted) return;
@@ -98,7 +102,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
     try {
       final picked = await FilePicker.pickFile(
         type: FileType.audio,
-        dialogTitle: 'Выберите аудиофайл для трансляции',
+        dialogTitle: context.tr('Выберите аудиофайл для трансляции'),
       );
       if (picked == null || !mounted) return;
       final pickedPath = picked.path;
@@ -111,15 +115,16 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
       });
     } catch (error) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-          .showSnackBar(SnackBar(content: Text('Выбор файла: $error')));
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(context.trArgs('Выбор файла: {0}', [error]))),
+      );
     }
   }
 
   Future<bool?> _confirm({
     required String title,
     required String message,
-    String confirmLabel = 'Подтвердить',
+    String? confirmLabel,
   }) {
     return showDialog<bool>(
       context: context,
@@ -130,12 +135,12 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
           TextButton(
             key: const ValueKey('extensions-confirm-cancel'),
             onPressed: () => Navigator.of(dialogContext).pop(false),
-            child: const Text('Отмена'),
+            child: Text(dialogContext.tr('Отмена')),
           ),
           FilledButton(
             key: const ValueKey('extensions-confirm-ok'),
             onPressed: () => Navigator.of(dialogContext).pop(true),
-            child: Text(confirmLabel),
+            child: Text(confirmLabel ?? dialogContext.tr('Подтвердить')),
           ),
         ],
       ),
@@ -144,11 +149,13 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
 
   Future<void> _removePlugin(PluginInfo plugin) async {
     final confirmed = await _confirm(
-      title: 'Удалить плагин?',
-      message:
-          'Плагин «${plugin.name}» (${plugin.id}) будет удалён с устройства. '
-          'Его настройки и файлы в папке plugins будут стёрты.',
-      confirmLabel: 'Удалить',
+      title: context.tr('Удалить плагин?'),
+      message: context.trArgs(
+        'Плагин «{0}» ({1}) будет удалён с устройства. '
+        'Его настройки и файлы в папке plugins будут стёрты.',
+        [plugin.name, plugin.id],
+      ),
+      confirmLabel: context.tr('Удалить'),
     );
     if (confirmed != true || !mounted) return;
     await ref
@@ -169,11 +176,13 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
 
   Future<void> _removeTrustedKey(String id) async {
     final confirmed = await _confirm(
-      title: 'Удалить доверенный ключ?',
-      message:
-          'Плагины с подписью ключа «$id» больше не смогут быть установлены или '
-          'выполнены: подпись будет считаться неизвестной.',
-      confirmLabel: 'Удалить',
+      title: context.tr('Удалить доверенный ключ?'),
+      message: context.trArgs(
+        'Плагины с подписью ключа «{0}» больше не смогут быть установлены или '
+        'выполнены: подпись будет считаться неизвестной.',
+        [id],
+      ),
+      confirmLabel: context.tr('Удалить'),
     );
     if (confirmed != true || !mounted) return;
     await ref.read(extensionsControllerProvider.notifier).removeTrustedKey(id);
@@ -189,7 +198,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
         surfaceTintColor: Colors.transparent,
         elevation: 0,
         scrolledUnderElevation: 0,
-        title: const Text('Расширения'),
+        title: Text(context.tr('Расширения')),
       ),
       body: LayoutBuilder(
         builder: (context, constraints) {
@@ -205,13 +214,13 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
             ),
             children: [
               _IntroBanner(),
-              const _SectionTitle('Плагины'),
+              _SectionTitle(context.tr('Плагины')),
               _buildPluginsCard(ext.plugins),
               const _SectionTitle('Cast / DLNA'),
               _buildCastCard(ext.cast),
               const _SectionTitle('Discord Rich Presence'),
               _buildDiscordCard(discord),
-              const _SectionTitle('MPD сервер'),
+              _SectionTitle(context.tr('MPD сервер')),
               _buildMpdCard(ext.mpd),
             ],
           );
@@ -226,11 +235,12 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
     final scheme = Theme.of(context).colorScheme;
     final notifier = ref.read(extensionsControllerProvider.notifier);
     return _ExtensionCard(
-      title: 'Плагины (sandboxed JS)',
-      subtitle:
-          'Плагины устанавливаются из папки или подписанного репозитория. '
-          'Перед установкой и каждым вызовом проверяется подпись ed25519 по '
-          'списку доверенных ключей — неподписанные плагины отклоняются.',
+      title: context.tr('Плагины (sandboxed JS)'),
+      subtitle: context.tr(
+        'Плагины устанавливаются из папки или подписанного репозитория. '
+        'Перед установкой и каждым вызовом проверяется подпись ed25519 по '
+        'списку доверенных ключей — неподписанные плагины отклоняются.',
+      ),
       icon: Icons.extension_rounded,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -262,13 +272,13 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                     ? null
                     : () => unawaited(notifier.refreshPlugins()),
                 icon: const Icon(Icons.refresh_rounded, size: 18),
-                label: const Text('Обновить список'),
+                label: Text(context.tr('Обновить список')),
               ),
               OutlinedButton.icon(
                 key: const ValueKey('extensions-plugins-install-dir'),
                 onPressed: plugins.busy ? null : _pickPluginDirectory,
                 icon: const Icon(Icons.folder_open_rounded, size: 18),
-                label: const Text('Установить из папки'),
+                label: Text(context.tr('Установить из папки')),
               ),
               if (plugins.loading)
                 const Padding(
@@ -285,10 +295,10 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
           TextField(
             key: const ValueKey('extensions-plugins-repo-url'),
             controller: _repoIndex,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
-              labelText: 'URL индекса репозитория (https://…)',
-              prefixIcon: Icon(Icons.link_rounded, size: 18),
+              labelText: context.tr('URL индекса репозитория (https://…)'),
+              prefixIcon: const Icon(Icons.link_rounded, size: 18),
             ),
           ),
           const SizedBox(height: OmniSpace.sm),
@@ -299,10 +309,12 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                 child: TextField(
                   key: const ValueKey('extensions-plugins-repo-id'),
                   controller: _repoPluginId,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     isDense: true,
-                    labelText: 'ID плагина (slug, например lyrics-lrc)',
-                    prefixIcon: Icon(Icons.extension_outlined, size: 18),
+                    labelText: context.tr(
+                      'ID плагина (slug, например lyrics-lrc)',
+                    ),
+                    prefixIcon: const Icon(Icons.extension_outlined, size: 18),
                   ),
                 ),
               ),
@@ -318,13 +330,13 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                         ),
                       ),
                 icon: const Icon(Icons.cloud_download_rounded, size: 18),
-                label: const Text('Установить'),
+                label: Text(context.tr('Установить')),
               ),
             ],
           ),
           const SizedBox(height: OmniSpace.lg),
           Text(
-            'Установленные плагины',
+            context.tr('Установленные плагины'),
             style: TextStyle(
               fontSize: 12.5,
               fontWeight: FontWeight.w700,
@@ -337,15 +349,17 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
               padding: const EdgeInsets.symmetric(vertical: OmniSpace.lg),
               child: Center(
                 child: Semantics(
-                  label: 'Загрузка списка плагинов',
+                  label: context.tr('Загрузка списка плагинов'),
                   child: const CircularProgressIndicator(strokeWidth: 2),
                 ),
               ),
             )
           else if (plugins.items.isEmpty)
             Text(
-              'Плагины не установлены. Добавьте доверенный ключ издателя и '
-              'установите подписанный плагин из папки или репозитория.',
+              context.tr(
+                'Плагины не установлены. Добавьте доверенный ключ издателя и '
+                'установите подписанный плагин из папки или репозитория.',
+              ),
               key: const ValueKey('extensions-plugins-empty'),
               style: TextStyle(
                 fontSize: 12,
@@ -360,7 +374,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
             children: [
               Expanded(
                 child: Text(
-                  'Доверенные ключи издателей',
+                  context.tr('Доверенные ключи издателей'),
                   style: TextStyle(
                     fontSize: 12.5,
                     fontWeight: FontWeight.w700,
@@ -372,14 +386,16 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                 key: const ValueKey('extensions-trusted-key-add'),
                 onPressed: plugins.busy ? null : _addTrustedKey,
                 icon: const Icon(Icons.key_rounded, size: 18),
-                label: const Text('Добавить ключ'),
+                label: Text(context.tr('Добавить ключ')),
               ),
             ],
           ),
           const SizedBox(height: OmniSpace.xs),
           Text(
-            'Неподписанные плагины отклоняются. Ключ — 32 байта ed25519 в hex '
-            '(64 символа); ID ключа — латиница, цифры, «.», «_», «-».',
+            context.tr(
+              'Неподписанные плагины отклоняются. Ключ — 32 байта ed25519 в hex '
+              '(64 символа); ID ключа — латиница, цифры, «.», «_», «-».',
+            ),
             key: const ValueKey('extensions-trusted-keys-note'),
             style: TextStyle(
               fontSize: 11.5,
@@ -390,8 +406,10 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
           const SizedBox(height: OmniSpace.sm),
           if (plugins.trustedKeys.isEmpty)
             Text(
-              'Доверенные ключи не заданы — установка подписанных плагинов '
-              'невозможна, пока ключ издателя не добавлен.',
+              context.tr(
+                'Доверенные ключи не заданы — установка подписанных плагинов '
+                'невозможна, пока ключ издателя не добавлен.',
+              ),
               key: const ValueKey('extensions-trusted-keys-empty'),
               style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
             )
@@ -454,8 +472,9 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                 ),
               ),
               Semantics(
-                label:
-                    'Плагин ${plugin.name} ${plugin.enabled ? 'включён' : 'выключен'}',
+                label: plugin.enabled
+                    ? context.trArgs('Плагин {0} включён', [plugin.name])
+                    : context.trArgs('Плагин {0} выключен', [plugin.name]),
                 child: Switch(
                   key: ValueKey('extensions-plugin-toggle-${plugin.id}'),
                   value: plugin.enabled,
@@ -468,7 +487,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
               ),
               IconButton(
                 key: ValueKey('extensions-plugin-remove-${plugin.id}'),
-                tooltip: 'Удалить плагин ${plugin.name}',
+                tooltip: context.trArgs('Удалить плагин {0}', [plugin.name]),
                 onPressed: busy ? null : () => _removePlugin(plugin),
                 icon: Icon(
                   Icons.delete_outline_rounded,
@@ -482,7 +501,9 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
             Padding(
               padding: const EdgeInsets.only(top: OmniSpace.xs),
               child: Text(
-                'Возможности: ${plugin.capabilities.join(', ')}',
+                context.trArgs('Возможности: {0}', [
+                  plugin.capabilities.join(', '),
+                ]),
                 style: TextStyle(
                   fontSize: 11.5,
                   color: scheme.onSurfaceVariant,
@@ -492,8 +513,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
           Padding(
             padding: const EdgeInsets.only(top: OmniSpace.xxs),
             child: Text(
-              'Подпись: ${plugin.signedBy.isEmpty ? '—' : plugin.signedBy}'
-              '${plugin.path.isEmpty ? '' : ' · ${plugin.path}'}',
+              '${context.trArgs('Подпись: {0}', [plugin.signedBy.isEmpty ? '—' : plugin.signedBy])}${plugin.path.isEmpty ? '' : ' · ${plugin.path}'}',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
@@ -549,7 +569,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
           ),
           IconButton(
             key: ValueKey('extensions-trusted-key-remove-${key.id}'),
-            tooltip: 'Удалить ключ ${key.id}',
+            tooltip: context.trArgs('Удалить ключ {0}', [key.id]),
             onPressed: busy ? null : () => unawaited(_removeTrustedKey(key.id)),
             icon: Icon(
               Icons.close_rounded,
@@ -570,10 +590,11 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
     final hasDevice = cast.selected != null;
     return _ExtensionCard(
       title: 'Cast / DLNA',
-      subtitle:
-          'Поиск DLNA MediaRenderer в локальной сети (SSDP), выбор устройства, '
-          'локальный медиасервер для раздачи файлов и потоков и управление '
-          'AVTransport (set_uri, play, pause, seek, громкость).',
+      subtitle: context.tr(
+        'Поиск DLNA MediaRenderer в локальной сети (SSDP), выбор устройства, '
+        'локальный медиасервер для раздачи файлов и потоков и управление '
+        'AVTransport (set_uri, play, pause, seek, громкость).',
+      ),
       icon: Icons.cast_connected_rounded,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -606,7 +627,9 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                     : () => unawaited(notifier.discoverCastDevices()),
                 icon: const Icon(Icons.wifi_find_rounded, size: 18),
                 label: Text(
-                  cast.discovering ? 'Поиск устройств…' : 'Найти устройства',
+                  cast.discovering
+                      ? context.tr('Поиск устройств…')
+                      : context.tr('Найти устройства'),
                 ),
               ),
               if (cast.discovering)
@@ -620,8 +643,10 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
           const SizedBox(height: OmniSpace.md),
           if (cast.devices.isEmpty)
             Text(
-              'Устройства не найдены. Убедитесь, что телевизор или колонка '
-              'включены и находятся в той же сети.',
+              context.tr(
+                'Устройства не найдены. Убедитесь, что телевизор или колонка '
+                'включены и находятся в той же сети.',
+              ),
               key: const ValueKey('extensions-cast-empty'),
               style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
             )
@@ -639,7 +664,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                   Text(
                     cast.description?.friendlyName.isNotEmpty == true
                         ? cast.description!.friendlyName
-                        : 'Устройство выбрано',
+                        : context.tr('Устройство выбрано'),
                     style: const TextStyle(
                       fontSize: 13,
                       fontWeight: FontWeight.w700,
@@ -674,7 +699,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
           ],
           if (cast.selected != null) ...[
             const SizedBox(height: OmniSpace.lg),
-            _SubHeading('DIAL-приложения'),
+            _SubHeading(context.tr('DIAL-приложения')),
             const SizedBox(height: OmniSpace.xs),
             Row(
               crossAxisAlignment: CrossAxisAlignment.end,
@@ -683,10 +708,13 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                   child: TextField(
                     key: const ValueKey('extensions-dial-payload'),
                     controller: _castDialPayload,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       isDense: true,
-                      labelText: 'Payload запуска (необязательно)',
-                      prefixIcon: Icon(Icons.data_object_rounded, size: 18),
+                      labelText: context.tr('Payload запуска (необязательно)'),
+                      prefixIcon: const Icon(
+                        Icons.data_object_rounded,
+                        size: 18,
+                      ),
                     ),
                   ),
                 ),
@@ -697,7 +725,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                       ? null
                       : () => unawaited(notifier.refreshDialApps()),
                   icon: const Icon(Icons.apps_rounded, size: 18),
-                  label: const Text('Загрузить приложения'),
+                  label: Text(context.tr('Загрузить приложения')),
                 ),
               ],
             ),
@@ -725,7 +753,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
             ],
           ],
           const SizedBox(height: OmniSpace.lg),
-          _SubHeading('Локальный медиасервер'),
+          _SubHeading(context.tr('Локальный медиасервер')),
           const SizedBox(height: OmniSpace.xs),
           Wrap(
             spacing: OmniSpace.sm,
@@ -738,7 +766,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                     ? null
                     : () => unawaited(notifier.startCastMediaServer()),
                 icon: const Icon(Icons.play_circle_outline_rounded, size: 18),
-                label: const Text('Запустить медиасервер'),
+                label: Text(context.tr('Запустить медиасервер')),
               ),
               OutlinedButton.icon(
                 key: const ValueKey('extensions-cast-server-stop'),
@@ -746,7 +774,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                     ? null
                     : () => unawaited(notifier.stopCastMediaServer()),
                 icon: const Icon(Icons.stop_circle_outlined, size: 18),
-                label: const Text('Остановить медиасервер'),
+                label: Text(context.tr('Остановить медиасервер')),
               ),
             ],
           ),
@@ -766,10 +794,10 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
           TextField(
             key: const ValueKey('extensions-cast-file-name'),
             controller: _castFileName,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
-              labelText: 'Имя файла для трансляции',
-              prefixIcon: Icon(Icons.audiotrack_rounded, size: 18),
+              labelText: context.tr('Имя файла для трансляции'),
+              prefixIcon: const Icon(Icons.audiotrack_rounded, size: 18),
             ),
           ),
           const SizedBox(height: OmniSpace.sm),
@@ -780,16 +808,16 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                 child: TextField(
                   key: const ValueKey('extensions-cast-file-path'),
                   controller: _castFilePath,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     isDense: true,
-                    labelText: 'Локальный путь к аудиофайлу',
-                    prefixIcon: Icon(Icons.folder_rounded, size: 18),
+                    labelText: context.tr('Локальный путь к аудиофайлу'),
+                    prefixIcon: const Icon(Icons.folder_rounded, size: 18),
                   ),
                 ),
               ),
               IconButton(
                 key: const ValueKey('extensions-cast-file-pick'),
-                tooltip: 'Выбрать аудиофайл',
+                tooltip: context.tr('Выбрать аудиофайл'),
                 onPressed: _pickCastFile,
                 icon: const Icon(Icons.file_open_rounded),
               ),
@@ -804,7 +832,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                           path: _castFilePath.text,
                         ),
                       ),
-                child: const Text('Добавить файл'),
+                child: Text(context.tr('Добавить файл')),
               ),
             ],
           ),
@@ -812,10 +840,10 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
           TextField(
             key: const ValueKey('extensions-cast-proxy-name'),
             controller: _castProxyName,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
-              labelText: 'Имя потока (например radio)',
-              prefixIcon: Icon(Icons.radio_rounded, size: 18),
+              labelText: context.tr('Имя потока (например radio)'),
+              prefixIcon: const Icon(Icons.radio_rounded, size: 18),
             ),
           ),
           const SizedBox(height: OmniSpace.sm),
@@ -826,10 +854,10 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                 child: TextField(
                   key: const ValueKey('extensions-cast-proxy-url'),
                   controller: _castProxyUrl,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     isDense: true,
-                    labelText: 'URL потока (http/https)',
-                    prefixIcon: Icon(Icons.link_rounded, size: 18),
+                    labelText: context.tr('URL потока (http/https)'),
+                    prefixIcon: const Icon(Icons.link_rounded, size: 18),
                   ),
                 ),
               ),
@@ -844,7 +872,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                           url: _castProxyUrl.text,
                         ),
                       ),
-                child: const Text('Добавить поток'),
+                child: Text(context.tr('Добавить поток')),
               ),
             ],
           ),
@@ -856,7 +884,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'URL для передачи на устройство'
+                    '${context.tr('URL для передачи на устройство')}'
                     '${cast.mediaName == null ? '' : ': ${cast.mediaName}'}',
                     style: const TextStyle(
                       fontSize: 11.5,
@@ -888,11 +916,11 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                     ? null
                     : () => unawaited(notifier.playOnCastDevice()),
                 icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                label: const Text('Транслировать на устройство'),
+                label: Text(context.tr('Транслировать на устройство')),
               ),
               IconButton.outlined(
                 key: const ValueKey('extensions-cast-pause'),
-                tooltip: 'Пауза на устройстве',
+                tooltip: context.tr('Пауза на устройстве'),
                 onPressed: hasDevice && !cast.busy
                     ? () => unawaited(notifier.castPause())
                     : null,
@@ -900,7 +928,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
               ),
               IconButton.outlined(
                 key: const ValueKey('extensions-cast-stop'),
-                tooltip: 'Стоп на устройстве',
+                tooltip: context.tr('Стоп на устройстве'),
                 onPressed: hasDevice && !cast.busy
                     ? () => unawaited(notifier.castStopPlayback())
                     : null,
@@ -908,7 +936,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
               ),
               IconButton.outlined(
                 key: const ValueKey('extensions-cast-transport'),
-                tooltip: 'Запросить состояние рендерера',
+                tooltip: context.tr('Запросить состояние рендерера'),
                 onPressed: hasDevice && !cast.busy
                     ? () => unawaited(notifier.refreshCastTransport())
                     : null,
@@ -916,7 +944,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
               ),
               IconButton.outlined(
                 key: const ValueKey('extensions-cast-volume-get'),
-                tooltip: 'Узнать громкость устройства',
+                tooltip: context.tr('Узнать громкость устройства'),
                 onPressed: hasDevice && !cast.busy
                     ? () => unawaited(notifier.castGetVolume())
                     : null,
@@ -933,9 +961,9 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                   key: const ValueKey('extensions-cast-seek-seconds'),
                   controller: _castSeekSeconds,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     isDense: true,
-                    labelText: 'Секунды',
+                    labelText: context.tr('Секунды'),
                   ),
                 ),
               ),
@@ -949,7 +977,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                         ),
                       )
                     : null,
-                child: const Text('Перемотка'),
+                child: Text(context.tr('Перемотка')),
               ),
               const SizedBox(width: OmniSpace.lg),
               SizedBox(
@@ -958,9 +986,9 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                   key: const ValueKey('extensions-cast-volume-set'),
                   controller: _castVolume,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     isDense: true,
-                    labelText: 'Громкость',
+                    labelText: context.tr('Громкость'),
                   ),
                 ),
               ),
@@ -976,7 +1004,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                         ),
                       )
                     : null,
-                child: const Text('Задать'),
+                child: Text(context.tr('Задать')),
               ),
             ],
           ),
@@ -989,8 +1017,14 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Состояние: ${cast.transport!.state.isEmpty ? '—' : cast.transport!.state}'
-                    ' · ${cast.transport!.status.isEmpty ? '—' : cast.transport!.status}',
+                    context.trArgs('Состояние: {0} · {1}', [
+                      cast.transport!.state.isEmpty
+                          ? '—'
+                          : cast.transport!.state,
+                      cast.transport!.status.isEmpty
+                          ? '—'
+                          : cast.transport!.status,
+                    ]),
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
@@ -998,7 +1032,9 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                   ),
                   if (cast.transport!.mediaDuration != null)
                     Text(
-                      'Длительность: ${cast.transport!.mediaDuration}',
+                      context.trArgs('Длительность: {0}', [
+                        cast.transport!.mediaDuration,
+                      ]),
                       style: TextStyle(
                         fontSize: 11.5,
                         color: scheme.onSurfaceVariant,
@@ -1019,7 +1055,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
           if (cast.volume != null) ...[
             const SizedBox(height: OmniSpace.sm),
             Text(
-              'Громкость устройства: ${cast.volume}',
+              context.trArgs('Громкость устройства: {0}', [cast.volume]),
               key: const ValueKey('extensions-cast-volume-value'),
               style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
             ),
@@ -1087,10 +1123,11 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
     final notifier = ref.read(discordConfigProvider.notifier);
     return _ExtensionCard(
       title: 'Discord Rich Presence',
-      subtitle:
-          'Необязательная интеграция: статус «слушает» с названием трека и '
-          'позицией. Application ID хранится в защищённом хранилище, запросы '
-          'к Discord IPC отправляются только при включённом переключателе.',
+      subtitle: context.tr(
+        'Необязательная интеграция: статус «слушает» с названием трека и '
+        'позицией. Application ID хранится в защищённом хранилище, запросы '
+        'к Discord IPC отправляются только при включённом переключателе.',
+      ),
       icon: Icons.discord_rounded,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1108,14 +1145,16 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
           SwitchListTile(
             key: const ValueKey('extensions-discord-enabled'),
             contentPadding: EdgeInsets.zero,
-            title: const Text(
-              'Включить Discord Rich Presence',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+            title: Text(
+              context.tr('Включить Discord Rich Presence'),
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
             ),
             subtitle: Text(
               discord.enabled
-                  ? 'Presence включён: обновления транслируются в Discord'
-                  : 'Presence выключен',
+                  ? context.tr(
+                      'Presence включён: обновления транслируются в Discord',
+                    )
+                  : context.tr('Presence выключен'),
               style: TextStyle(fontSize: 11.5, color: scheme.onSurfaceVariant),
             ),
             value: discord.enabled,
@@ -1136,10 +1175,12 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                   key: const ValueKey('extensions-discord-client-id'),
                   controller: _discordClientId,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     isDense: true,
-                    labelText: 'Application ID (из Discord Developer Portal)',
-                    prefixIcon: Icon(Icons.badge_rounded, size: 18),
+                    labelText: context.tr(
+                      'Application ID (из Discord Developer Portal)',
+                    ),
+                    prefixIcon: const Icon(Icons.badge_rounded, size: 18),
                   ),
                   onSubmitted: (value) =>
                       unawaited(notifier.setClientId(value)),
@@ -1153,7 +1194,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                     : () => unawaited(
                         notifier.setClientId(_discordClientId.text),
                       ),
-                child: const Text('Сохранить ID'),
+                child: Text(context.tr('Сохранить ID')),
               ),
             ],
           ),
@@ -1173,8 +1214,10 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
               Expanded(
                 child: Text(
                   discord.available
-                      ? 'Discord IPC доступен'
-                      : 'Discord IPC недоступен — запустите Discord на этом ПК',
+                      ? context.tr('Discord IPC доступен')
+                      : context.tr(
+                          'Discord IPC недоступен — запустите Discord на этом ПК',
+                        ),
                   key: const ValueKey('extensions-discord-availability'),
                   style: TextStyle(
                     fontSize: 11.5,
@@ -1184,7 +1227,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
               ),
               IconButton(
                 key: const ValueKey('extensions-discord-refresh'),
-                tooltip: 'Проверить доступность Discord',
+                tooltip: context.tr('Проверить доступность Discord'),
                 onPressed: () => unawaited(notifier.refreshAvailability()),
                 icon: const Icon(Icons.refresh_rounded, size: 18),
               ),
@@ -1201,14 +1244,17 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
     final scheme = Theme.of(context).colorScheme;
     final notifier = ref.read(extensionsControllerProvider.notifier);
     final statusText = mpd.running
-        ? 'Запущен на 127.0.0.1:${mpd.boundPort ?? mpd.configuredPort}'
-        : 'Остановлен (порт ${mpd.configuredPort})';
+        ? context.trArgs('Запущен на 127.0.0.1:{0}', [
+            mpd.boundPort ?? mpd.configuredPort,
+          ])
+        : context.trArgs('Остановлен (порт {0})', [mpd.configuredPort]);
     return _ExtensionCard(
-      title: 'MPD сервер',
-      subtitle:
-          'Локальный MPD-сервер (только 127.0.0.1) для управления плеером из '
-          'ncmpcpp, MPDroid и других MPD-клиентов. Состояние очереди и плеера '
-          'обновляется каждые 400 мс, команды клиентов применяются к плееру.',
+      title: context.tr('MPD сервер'),
+      subtitle: context.tr(
+        'Локальный MPD-сервер (только 127.0.0.1) для управления плеером из '
+        'ncmpcpp, MPDroid и других MPD-клиентов. Состояние очереди и плеера '
+        'обновляется каждые 400 мс, команды клиентов применяются к плееру.',
+      ),
       icon: Icons.dns_rounded,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1232,9 +1278,9 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
           SwitchListTile(
             key: const ValueKey('extensions-mpd-enabled'),
             contentPadding: EdgeInsets.zero,
-            title: const Text(
-              'MPD сервер включён',
-              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+            title: Text(
+              context.tr('MPD сервер включён'),
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
             ),
             subtitle: Text(
               statusText,
@@ -1263,10 +1309,13 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                   key: const ValueKey('extensions-mpd-port'),
                   controller: _mpdPort,
                   keyboardType: TextInputType.number,
-                  decoration: const InputDecoration(
+                  decoration: InputDecoration(
                     isDense: true,
-                    labelText: 'Порт (1024–65535)',
-                    prefixIcon: Icon(Icons.settings_ethernet_rounded, size: 18),
+                    labelText: context.tr('Порт (1024–65535)'),
+                    prefixIcon: const Icon(
+                      Icons.settings_ethernet_rounded,
+                      size: 18,
+                    ),
                   ),
                   onSubmitted: (value) => unawaited(
                     notifier.setMpdPort(int.tryParse(value.trim()) ?? 0),
@@ -1279,7 +1328,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                 onPressed: () => unawaited(
                   notifier.setMpdPort(int.tryParse(_mpdPort.text.trim()) ?? 0),
                 ),
-                child: const Text('Применить порт'),
+                child: Text(context.tr('Применить порт')),
               ),
             ],
           ),
@@ -1294,7 +1343,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                     ? null
                     : () => unawaited(notifier.setMpdEnabled(true)),
                 icon: const Icon(Icons.play_arrow_rounded, size: 18),
-                label: const Text('Запустить'),
+                label: Text(context.tr('Запустить')),
               ),
               OutlinedButton.icon(
                 key: const ValueKey('extensions-mpd-stop'),
@@ -1302,7 +1351,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                     ? () => unawaited(notifier.stopMpd())
                     : null,
                 icon: const Icon(Icons.stop_rounded, size: 18),
-                label: const Text('Остановить'),
+                label: Text(context.tr('Остановить')),
               ),
             ],
           ),
@@ -1335,8 +1384,9 @@ class _TrustedKeyDialogState extends State<_TrustedKeyDialog> {
     final id = _id.text.trim();
     if (!isValidTrustedKeyId(id)) {
       setState(
-        () => _error =
-            'ID ключа: латинские буквы, цифры, «.», «_», «-» (1–64 символа)',
+        () => _error = context.tr(
+          'ID ключа: латинские буквы, цифры, «.», «_», «-» (1–64 символа)',
+        ),
       );
       return;
     }
@@ -1352,7 +1402,7 @@ class _TrustedKeyDialogState extends State<_TrustedKeyDialog> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return AlertDialog(
-      title: const Text('Добавить доверенный ключ'),
+      title: Text(context.tr('Добавить доверенный ключ')),
       content: SizedBox(
         width: 460,
         child: SingleChildScrollView(
@@ -1360,19 +1410,21 @@ class _TrustedKeyDialogState extends State<_TrustedKeyDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Плагины, подписанные этим ключом ed25519, будут приниматься. '
-                'Неподписанные плагины отклоняются.',
-                style: TextStyle(fontSize: 12.5),
+              Text(
+                context.tr(
+                  'Плагины, подписанные этим ключом ed25519, будут приниматься. '
+                  'Неподписанные плагины отклоняются.',
+                ),
+                style: const TextStyle(fontSize: 12.5),
               ),
               const SizedBox(height: 12),
               TextField(
                 key: const ValueKey('extensions-trusted-key-id-field'),
                 controller: _id,
                 autofocus: true,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   isDense: true,
-                  labelText: 'ID ключа издателя',
+                  labelText: context.tr('ID ключа издателя'),
                   hintText: 'publisher-id',
                 ),
               ),
@@ -1382,16 +1434,18 @@ class _TrustedKeyDialogState extends State<_TrustedKeyDialog> {
                 controller: _hex,
                 maxLines: 2,
                 style: const TextStyle(fontSize: 12, fontFamily: 'monospace'),
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   isDense: true,
-                  labelText: 'Публичный ключ ed25519 (64 hex-символа)',
+                  labelText: context.tr(
+                    'Публичный ключ ed25519 (64 hex-символа)',
+                  ),
                 ),
               ),
               if (_error != null)
                 Padding(
                   padding: const EdgeInsets.only(top: 8),
                   child: Text(
-                    _error!,
+                    context.tr(_error!),
                     key: const ValueKey('extensions-trusted-key-error'),
                     style: TextStyle(fontSize: 12, color: scheme.error),
                   ),
@@ -1404,12 +1458,12 @@ class _TrustedKeyDialogState extends State<_TrustedKeyDialog> {
         TextButton(
           key: const ValueKey('extensions-trusted-key-cancel'),
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Отмена'),
+          child: Text(context.tr('Отмена')),
         ),
         FilledButton(
           key: const ValueKey('extensions-trusted-key-confirm'),
           onPressed: _submit,
-          child: const Text('Добавить'),
+          child: Text(context.tr('Добавить')),
         ),
       ],
     );
@@ -1455,14 +1509,16 @@ class _IntroBanner extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text(
-            'Расширения OmniMusic',
-            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
+          Text(
+            context.tr('Расширения OmniMusic'),
+            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800),
           ),
           const SizedBox(height: OmniSpace.xs),
           Text(
-            'Плагины источников, трансляция Cast / DLNA, Discord Rich Presence '
-            'и MPD-сервер. Все интеграции работают локально и по явному включению.',
+            context.tr(
+              'Плагины источников, трансляция Cast / DLNA, Discord Rich Presence '
+              'и MPD-сервер. Все интеграции работают локально и по явному включению.',
+            ),
             style: TextStyle(
               fontSize: 12.5,
               height: 1.4,
@@ -1676,7 +1732,12 @@ class _Banner extends StatelessWidget {
         children: [
           Icon(icon, size: 18, color: color),
           const SizedBox(width: OmniSpace.sm),
-          Expanded(child: Text(text, style: const TextStyle(fontSize: 12.2))),
+          Expanded(
+            child: Text(
+              context.tr(text),
+              style: const TextStyle(fontSize: 12.2),
+            ),
+          ),
         ],
       ),
     );

@@ -90,6 +90,7 @@ pub fn run(root: &Path, _args: CheckAllArgs) -> Result<()> {
         let summary = db_migration_test::run_checks(root, false)?;
         fail_on_issues(&summary.issues, "database migration checks failed")
     });
+    step!("l10n:catalogs", || { crate::commands::l10n::check(root) });
     step!("validate:health-assets", || {
         health_smoke::run(
             root,

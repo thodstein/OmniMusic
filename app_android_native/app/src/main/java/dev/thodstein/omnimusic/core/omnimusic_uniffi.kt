@@ -733,6 +733,10 @@ internal object IntegrityCheckingUniffiLib {
     }
 
     internal fun ensureInitialized() = Unit
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_accounts_configure(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_accounts_status_json(
+    ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_acoustid_lookup_json(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_analyze_track_file_json(
@@ -751,6 +755,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_catalog_charts_json(
     ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_catalog_charts_provider_json(
+    ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_chords_fetch_amdm_json(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_chords_parse_json(
@@ -763,11 +769,33 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_deep_link_parse_json(
     ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_add_to_playlist(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_create_playlist(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_fetch_favorites_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_fetch_playlist_tracks_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_fetch_playlists_json(
+    ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_flow_tracks_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_flow_tracks_with_tuner_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_flow_tuners_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_log_listen(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_login(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_logout(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_remove_from_playlist(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_set_favorite(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_detect_service_link_json(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_download_catalog_track(
     ): Int
@@ -780,6 +808,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_import_match_json(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_import_parse_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_import_service_playlist_json(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_client_get_state_json(
     ): Int
@@ -824,6 +854,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lyrics_parse_lrc_json(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lyrics_search(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_mic_fingerprint_pcm_json(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_opensubsonic_album_json(
     ): Int
@@ -893,6 +925,26 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_spectrum_frame(
     ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_spotify_canvas_url(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_spotify_login(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_spotify_logout(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_spotify_lyrics_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_spotify_playlist_tracks_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_spotify_playlists_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_spotify_profile(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_spotify_recommendations_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_spotify_saved_tracks_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_spotify_set_saved(
+    ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_storage_compress_flac(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_storage_prune_lru(
@@ -961,6 +1013,24 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_wave_generate_local(
     ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_youtube_history_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_youtube_liked_songs_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_youtube_login(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_youtube_logout(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_youtube_playlist_tracks_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_youtube_playlists_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_youtube_profile(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_youtube_rss_fetch_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_youtube_set_liked(
+    ): Int
     external fun uniffi_omnimusic_uniffi_checksum_constructor_nativecore_new(
     ): Int
     external fun ffi_omnimusic_uniffi_uniffi_contract_version(
@@ -990,6 +1060,10 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_omnimusic_uniffi_fn_constructor_nativecore_new(uniffi_out_err: Pointer, 
     ): Long
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_accounts_configure(`ptr`: Long,`spotifySpDc`: RustBuffer.ByValue,`spotifySpKey`: RustBuffer.ByValue,`youtubeCookie`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_accounts_status_json(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_acoustid_lookup_json(`ptr`: Long,`fingerprint`: RustBuffer.ByValue,`durationS`: Int,`clientKey`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_analyze_track_file_json(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1008,6 +1082,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_catalog_charts_json(`ptr`: Long,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_catalog_charts_provider_json(`ptr`: Long,`provider`: RustBuffer.ByValue,`country`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_chords_fetch_amdm_json(`ptr`: Long,`query`: RustBuffer.ByValue,`baseUrl`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_chords_parse_json(`ptr`: Long,`input`: RustBuffer.ByValue,`source`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1020,11 +1096,33 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_deep_link_parse_json(`ptr`: Long,`url`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_add_to_playlist(`ptr`: Long,`playlistId`: RustBuffer.ByValue,`trackIds`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_create_playlist(`ptr`: Long,`title`: RustBuffer.ByValue,`trackIds`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_fetch_favorites_json(`ptr`: Long,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_fetch_playlist_tracks_json(`ptr`: Long,`playlistId`: RustBuffer.ByValue,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_fetch_playlists_json(`ptr`: Long,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_flow_tracks_json(`ptr`: Long,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_flow_tracks_with_tuner_json(`ptr`: Long,`limit`: Int,`tuner`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_flow_tuners_json(`ptr`: Long,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_log_listen(`ptr`: Long,`trackId`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_login(`ptr`: Long,`arl`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_logout(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_remove_from_playlist(`ptr`: Long,`playlistId`: RustBuffer.ByValue,`trackIds`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_set_favorite(`ptr`: Long,`trackId`: RustBuffer.ByValue,`liked`: Byte,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_detect_service_link_json(`ptr`: Long,`input`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_download_catalog_track(`ptr`: Long,`title`: RustBuffer.ByValue,`artists`: RustBuffer.ByValue,`album`: RustBuffer.ByValue,`durationMs`: Long,`youtubeId`: RustBuffer.ByValue,`outputDirectory`: RustBuffer.ByValue,`format`: RustBuffer.ByValue,`maxBitrateKbps`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,`sourceHints`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1037,6 +1135,8 @@ internal object UniffiLib {
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_import_match_json(`ptr`: Long,`parsedJson`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,`limit`: Int,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_import_parse_json(`ptr`: Long,`input`: RustBuffer.ByValue,`sourceHint`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_import_service_playlist_json(`ptr`: Long,`input`: RustBuffer.ByValue,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lan_client_get_state_json(`ptr`: Long,`addr`: RustBuffer.ByValue,`pairingJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1081,6 +1181,8 @@ internal object UniffiLib {
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lyrics_parse_lrc_json(`ptr`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lyrics_search(`ptr`: Long,`query`: RustBuffer.ByValue,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_mic_fingerprint_pcm_json(`ptr`: Long,`pcmLeBytes`: RustBuffer.ByValue,`sampleRate`: Int,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_opensubsonic_album_json(`ptr`: Long,`baseUrl`: RustBuffer.ByValue,`username`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,`albumId`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1150,6 +1252,26 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_spectrum_frame(`ptr`: Long,`path`: RustBuffer.ByValue,`positionMs`: Long,`windowMs`: Int,`bands`: Int,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_spotify_canvas_url(`ptr`: Long,`trackId`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_spotify_login(`ptr`: Long,`spDc`: RustBuffer.ByValue,`spKey`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_spotify_logout(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_spotify_lyrics_json(`ptr`: Long,`trackId`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_spotify_playlist_tracks_json(`ptr`: Long,`playlistId`: RustBuffer.ByValue,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_spotify_playlists_json(`ptr`: Long,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_spotify_profile(`ptr`: Long,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_spotify_recommendations_json(`ptr`: Long,`seedTracks`: RustBuffer.ByValue,`seedArtists`: RustBuffer.ByValue,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_spotify_saved_tracks_json(`ptr`: Long,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_spotify_set_saved(`ptr`: Long,`trackId`: RustBuffer.ByValue,`saved`: Byte,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_storage_compress_flac(`ptr`: Long,`sourcePath`: RustBuffer.ByValue,`outputDir`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_storage_prune_lru(`ptr`: Long,`root`: RustBuffer.ByValue,`quotaBytes`: Long,uniffi_out_err: Pointer, 
@@ -1218,6 +1340,24 @@ internal object UniffiLib {
     ): Unit
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_wave_generate_local(`ptr`: Long,`tracks`: RustBuffer.ByValue,`favoriteIds`: RustBuffer.ByValue,`recentIds`: RustBuffer.ByValue,`discoveryRatio`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_youtube_history_json(`ptr`: Long,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_youtube_liked_songs_json(`ptr`: Long,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_youtube_login(`ptr`: Long,`cookie`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_youtube_logout(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_youtube_playlist_tracks_json(`ptr`: Long,`playlistId`: RustBuffer.ByValue,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_youtube_playlists_json(`ptr`: Long,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_youtube_profile(`ptr`: Long,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_youtube_rss_fetch_json(`ptr`: Long,`input`: RustBuffer.ByValue,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_youtube_set_liked(`ptr`: Long,`videoId`: RustBuffer.ByValue,`liked`: Byte,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun ffi_omnimusic_uniffi_rustbuffer_alloc(`size`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun ffi_omnimusic_uniffi_rustbuffer_from_bytes(`bytes`: ForeignBytes.ByValue,uniffi_out_err: Pointer, 
@@ -1337,6 +1477,12 @@ private fun uniffiCheckContractApiVersion(lib: IntegrityCheckingUniffiLib) {
 }
 @Suppress("UNUSED_PARAMETER")
 private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_accounts_configure() and 0xFFFF) != 49021) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_accounts_status_json() and 0xFFFF) != 732) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_acoustid_lookup_json() and 0xFFFF) != 6451) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1364,6 +1510,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_catalog_charts_json() and 0xFFFF) != 14607) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_catalog_charts_provider_json() and 0xFFFF) != 22089) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_chords_fetch_amdm_json() and 0xFFFF) != 47098) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1382,13 +1531,46 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_deep_link_parse_json() and 0xFFFF) != 20027) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_add_to_playlist() and 0xFFFF) != 31816) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_create_playlist() and 0xFFFF) != 9664) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_fetch_favorites_json() and 0xFFFF) != 37135) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_fetch_playlist_tracks_json() and 0xFFFF) != 24765) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_fetch_playlists_json() and 0xFFFF) != 53184) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_flow_tracks_json() and 0xFFFF) != 63778) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_flow_tracks_with_tuner_json() and 0xFFFF) != 35610) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_flow_tuners_json() and 0xFFFF) != 19229) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_log_listen() and 0xFFFF) != 64965) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_login() and 0xFFFF) != 642) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_logout() and 0xFFFF) != 51648) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_remove_from_playlist() and 0xFFFF) != 13065) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_set_favorite() and 0xFFFF) != 26066) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_detect_service_link_json() and 0xFFFF) != 33424) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_download_catalog_track() and 0xFFFF) != 17861) {
@@ -1407,6 +1589,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_import_parse_json() and 0xFFFF) != 10904) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_import_service_playlist_json() and 0xFFFF) != 45031) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_client_get_state_json() and 0xFFFF) != 37650) {
@@ -1473,6 +1658,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_lyrics_search() and 0xFFFF) != 51612) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_mic_fingerprint_pcm_json() and 0xFFFF) != 27738) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_opensubsonic_album_json() and 0xFFFF) != 51900) {
@@ -1577,6 +1765,36 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_spectrum_frame() and 0xFFFF) != 52084) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_spotify_canvas_url() and 0xFFFF) != 40124) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_spotify_login() and 0xFFFF) != 8083) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_spotify_logout() and 0xFFFF) != 12099) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_spotify_lyrics_json() and 0xFFFF) != 24405) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_spotify_playlist_tracks_json() and 0xFFFF) != 32400) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_spotify_playlists_json() and 0xFFFF) != 74) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_spotify_profile() and 0xFFFF) != 47427) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_spotify_recommendations_json() and 0xFFFF) != 53278) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_spotify_saved_tracks_json() and 0xFFFF) != 4525) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_spotify_set_saved() and 0xFFFF) != 39127) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_storage_compress_flac() and 0xFFFF) != 39741) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1677,6 +1895,33 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_wave_generate_local() and 0xFFFF) != 47399) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_youtube_history_json() and 0xFFFF) != 12469) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_youtube_liked_songs_json() and 0xFFFF) != 43400) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_youtube_login() and 0xFFFF) != 30525) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_youtube_logout() and 0xFFFF) != 40456) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_youtube_playlist_tracks_json() and 0xFFFF) != 57503) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_youtube_playlists_json() and 0xFFFF) != 57439) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_youtube_profile() and 0xFFFF) != 46590) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_youtube_rss_fetch_json() and 0xFFFF) != 60038) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_youtube_set_liked() and 0xFFFF) != 36075) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_constructor_nativecore_new() and 0xFFFF) != 31484) {
@@ -2178,6 +2423,16 @@ public object FfiConverterByteArray: FfiConverterRustBuffer<ByteArray> {
 
 public interface NativeCoreInterface {
     
+    /**
+     * Stores validated Spotify/YouTube credentials without network I/O; returns status JSON.
+     */
+    fun `accountsConfigure`(`spotifySpDc`: kotlin.String, `spotifySpKey`: kotlin.String, `youtubeCookie`: kotlin.String): kotlin.String
+    
+    /**
+     * Account status JSON (`spotify` / `youtube`: configured, profile, error).
+     */
+    fun `accountsStatusJson`(): kotlin.String
+    
     fun `acoustidLookupJson`(`fingerprint`: kotlin.String, `durationS`: kotlin.UInt, `clientKey`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
     
     /**
@@ -2221,6 +2476,11 @@ public interface NativeCoreInterface {
     fun `catalogChartsJson`(`mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
     
     /**
+     * Charts for an explicit provider (`"deezer"` or `"apple"`), as `Vec<NativeTrack>` JSON.
+     */
+    fun `catalogChartsProviderJson`(`provider`: kotlin.String, `country`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
      * Fetches an AmDm chord sheet via search and returns JSON.
      */
     fun `chordsFetchAmdmJson`(`query`: kotlin.String, `baseUrl`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
@@ -2245,9 +2505,49 @@ public interface NativeCoreInterface {
     fun `deepLinkParseJson`(`url`: kotlin.String): kotlin.String?
     
     /**
+     * Adds tracks to an existing Deezer playlist.
+     */
+    fun `deezerAddToPlaylist`(`playlistId`: kotlin.String, `trackIds`: List<kotlin.String>, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+    
+    /**
+     * Creates a Deezer playlist from optional track ids and returns the new playlist id.
+     */
+    fun `deezerCreatePlaylist`(`title`: kotlin.String, `trackIds`: List<kotlin.String>, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Signed-in Deezer favorite tracks as `Vec<NativeTrack>` JSON.
+     */
+    fun `deezerFetchFavoritesJson`(`limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Tracks of one Deezer playlist as `Vec<NativeTrack>` JSON.
+     */
+    fun `deezerFetchPlaylistTracksJson`(`playlistId`: kotlin.String, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Signed-in Deezer playlists as JSON (`[{"id","title",...}]`).
+     */
+    fun `deezerFetchPlaylistsJson`(`mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
      * Personalized Deezer Flow tracks serialized as `Vec<NativeTrack>` JSON.
      */
     fun `deezerFlowTracksJson`(`limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Deezer Flow tracks for an optional tuner id as `Vec<NativeTrack>` JSON.
+     */
+    fun `deezerFlowTracksWithTunerJson`(`limit`: kotlin.UInt, `tuner`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Deezer Flow tuners as JSON (`[{"id","title"}]`).
+     */
+    fun `deezerFlowTunersJson`(`mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Reports one listen of a Deezer track.
+     */
+    fun `deezerLogListen`(`trackId`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
     
     /**
      * Validates a Deezer ARL cookie and returns the account JSON (`name`, `offer`, ...).
@@ -2258,6 +2558,21 @@ public interface NativeCoreInterface {
      * Drops the active Deezer session and returns the updated status JSON.
      */
     fun `deezerLogout`(): kotlin.String
+    
+    /**
+     * Removes tracks from an existing Deezer playlist.
+     */
+    fun `deezerRemoveFromPlaylist`(`playlistId`: kotlin.String, `trackIds`: List<kotlin.String>, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+    
+    /**
+     * Adds or removes a Deezer track from the user's favorites.
+     */
+    fun `deezerSetFavorite`(`trackId`: kotlin.String, `liked`: kotlin.Boolean, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+    
+    /**
+     * Detects a supported streaming service link without network I/O.
+     */
+    fun `detectServiceLinkJson`(`input`: kotlin.String): kotlin.String?
     
     /**
      * Downloads a catalog track through the shared cascade (including configured full-track
@@ -2286,6 +2601,11 @@ public interface NativeCoreInterface {
      * Parses pasted playlist text into a JSON import parse result.
      */
     fun `importParseJson`(`input`: kotlin.String, `sourceHint`: kotlin.String?): kotlin.String
+    
+    /**
+     * Imports a public playlist link from Spotify/Apple Music/Deezer/Tidal/Amazon Music.
+     */
+    fun `importServicePlaylistJson`(`input`: kotlin.String, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
     
     /**
      * Fetches the playback state from a paired LAN peer (returns the state JSON).
@@ -2375,6 +2695,11 @@ public interface NativeCoreInterface {
      * Lyrics Search through LRCLIB (finds tracks by a line of lyrics).
      */
     fun `lyricsSearch`(`query`: kotlin.String, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): List<NativeTrack>
+    
+    /**
+     * Chromaprint fingerprint of mono 16-bit PCM captured from the microphone.
+     */
+    fun `micFingerprintPcmJson`(`pcmLeBytes`: kotlin.ByteArray, `sampleRate`: kotlin.UInt): kotlin.String
     
     fun `opensubsonicAlbumJson`(`baseUrl`: kotlin.String, `username`: kotlin.String, `password`: kotlin.String, `albumId`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
     
@@ -2521,6 +2846,56 @@ public interface NativeCoreInterface {
      */
     fun `spectrumFrame`(`path`: kotlin.String, `positionMs`: kotlin.ULong, `windowMs`: kotlin.UInt, `bands`: kotlin.UInt): List<kotlin.Float>
     
+    /**
+     * Spotify Canvas video URL for a track id, when the track has one.
+     */
+    fun `spotifyCanvasUrl`(`trackId`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String?
+    
+    /**
+     * Logs in to Spotify with the web cookie pair and returns the profile JSON.
+     */
+    fun `spotifyLogin`(`spDc`: kotlin.String, `spKey`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Clears the Spotify session and returns the account status JSON.
+     */
+    fun `spotifyLogout`(): kotlin.String
+    
+    /**
+     * Spotify color-lyrics payload (`{synced, sync_type, language, lines}`) serialized as JSON.
+     */
+    fun `spotifyLyricsJson`(`trackId`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String?
+    
+    /**
+     * Tracks of one Spotify playlist as `Vec<NativeTrack>` JSON.
+     */
+    fun `spotifyPlaylistTracksJson`(`playlistId`: kotlin.String, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Spotify playlists as JSON (`[{"id","name",...}]`).
+     */
+    fun `spotifyPlaylistsJson`(`limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Signed-in Spotify profile JSON.
+     */
+    fun `spotifyProfile`(`mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Spotify recommendations for seed tracks/artists as `Vec<NativeTrack>` JSON.
+     */
+    fun `spotifyRecommendationsJson`(`seedTracks`: List<kotlin.String>, `seedArtists`: List<kotlin.String>, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Spotify saved tracks as `Vec<NativeTrack>` JSON.
+     */
+    fun `spotifySavedTracksJson`(`limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Adds or removes a track from the Spotify "Liked Songs" library.
+     */
+    fun `spotifySetSaved`(`trackId`: kotlin.String, `saved`: kotlin.Boolean, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+    
     fun `storageCompressFlac`(`sourcePath`: kotlin.String, `outputDir`: kotlin.String): kotlin.String
     
     /**
@@ -2623,6 +2998,51 @@ public interface NativeCoreInterface {
      * Generates an offline "My Wave" plan from scanned local tracks and preference ids.
      */
     fun `waveGenerateLocal`(`tracks`: List<NativeTrack>, `favoriteIds`: List<kotlin.String>, `recentIds`: List<kotlin.String>, `discoveryRatio`: kotlin.Float?): NativeWavePlan
+    
+    /**
+     * YouTube listening history as `Vec<NativeTrack>` JSON.
+     */
+    fun `youtubeHistoryJson`(`limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * YouTube liked songs as `Vec<NativeTrack>` JSON.
+     */
+    fun `youtubeLikedSongsJson`(`limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Validates and stores a YouTube cookie header (requires SAPISID) and returns profile JSON.
+     */
+    fun `youtubeLogin`(`cookie`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Clears the YouTube session and returns the account status JSON.
+     */
+    fun `youtubeLogout`(): kotlin.String
+    
+    /**
+     * Tracks of one YouTube playlist as `Vec<NativeTrack>` JSON.
+     */
+    fun `youtubePlaylistTracksJson`(`playlistId`: kotlin.String, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * YouTube playlists as JSON (`[{"id","title",...}]`).
+     */
+    fun `youtubePlaylistsJson`(`limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Signed-in YouTube profile JSON.
+     */
+    fun `youtubeProfile`(`mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Latest uploads of a YouTube channel (`@handle`, channel URL or `UC...`) as JSON.
+     */
+    fun `youtubeRssFetchJson`(`input`: kotlin.String, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Likes or unlikes a YouTube video.
+     */
+    fun `youtubeSetLiked`(`videoId`: kotlin.String, `liked`: kotlin.Boolean, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
     
     companion object
 }
@@ -2740,6 +3160,42 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
             }
         }
     }
+
+    
+    /**
+     * Stores validated Spotify/YouTube credentials without network I/O; returns status JSON.
+     */
+    @Throws(BridgeException::class)override fun `accountsConfigure`(`spotifySpDc`: kotlin.String, `spotifySpKey`: kotlin.String, `youtubeCookie`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_accounts_configure(
+        it,
+        
+        FfiConverterString.lower(`spotifySpDc`),
+        FfiConverterString.lower(`spotifySpKey`),
+        FfiConverterString.lower(`youtubeCookie`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Account status JSON (`spotify` / `youtube`: configured, profile, error).
+     */override fun `accountsStatusJson`(): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_accounts_status_json(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
 
     
     @Throws(BridgeException::class)override fun `acoustidLookupJson`(`fingerprint`: kotlin.String, `durationS`: kotlin.UInt, `clientKey`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
@@ -2912,6 +3368,27 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
 
     
     /**
+     * Charts for an explicit provider (`"deezer"` or `"apple"`), as `Vec<NativeTrack>` JSON.
+     */
+    @Throws(BridgeException::class)override fun `catalogChartsProviderJson`(`provider`: kotlin.String, `country`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_catalog_charts_provider_json(
+        it,
+        
+        FfiConverterString.lower(`provider`),
+        FfiConverterOptionalString.lower(`country`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Fetches an AmDm chord sheet via search and returns JSON.
      */
     @Throws(BridgeException::class)override fun `chordsFetchAmdmJson`(`query`: kotlin.String, `baseUrl`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
@@ -3015,6 +3492,107 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
 
     
     /**
+     * Adds tracks to an existing Deezer playlist.
+     */
+    @Throws(BridgeException::class)override fun `deezerAddToPlaylist`(`playlistId`: kotlin.String, `trackIds`: List<kotlin.String>, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_add_to_playlist(
+        it,
+        
+        FfiConverterString.lower(`playlistId`),
+        FfiConverterSequenceString.lower(`trackIds`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Creates a Deezer playlist from optional track ids and returns the new playlist id.
+     */
+    @Throws(BridgeException::class)override fun `deezerCreatePlaylist`(`title`: kotlin.String, `trackIds`: List<kotlin.String>, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_create_playlist(
+        it,
+        
+        FfiConverterString.lower(`title`),
+        FfiConverterSequenceString.lower(`trackIds`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Signed-in Deezer favorite tracks as `Vec<NativeTrack>` JSON.
+     */
+    @Throws(BridgeException::class)override fun `deezerFetchFavoritesJson`(`limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_fetch_favorites_json(
+        it,
+        
+        FfiConverterUInt.lower(`limit`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Tracks of one Deezer playlist as `Vec<NativeTrack>` JSON.
+     */
+    @Throws(BridgeException::class)override fun `deezerFetchPlaylistTracksJson`(`playlistId`: kotlin.String, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_fetch_playlist_tracks_json(
+        it,
+        
+        FfiConverterString.lower(`playlistId`),
+        FfiConverterUInt.lower(`limit`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Signed-in Deezer playlists as JSON (`[{"id","title",...}]`).
+     */
+    @Throws(BridgeException::class)override fun `deezerFetchPlaylistsJson`(`mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_fetch_playlists_json(
+        it,
+        
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Personalized Deezer Flow tracks serialized as `Vec<NativeTrack>` JSON.
      */
     @Throws(BridgeException::class)override fun `deezerFlowTracksJson`(`limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
@@ -3031,6 +3609,65 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
     }
     )
     }
+    
+
+    
+    /**
+     * Deezer Flow tracks for an optional tuner id as `Vec<NativeTrack>` JSON.
+     */
+    @Throws(BridgeException::class)override fun `deezerFlowTracksWithTunerJson`(`limit`: kotlin.UInt, `tuner`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_flow_tracks_with_tuner_json(
+        it,
+        
+        FfiConverterUInt.lower(`limit`),
+        FfiConverterOptionalString.lower(`tuner`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Deezer Flow tuners as JSON (`[{"id","title"}]`).
+     */
+    @Throws(BridgeException::class)override fun `deezerFlowTunersJson`(`mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_flow_tuners_json(
+        it,
+        
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Reports one listen of a Deezer track.
+     */
+    @Throws(BridgeException::class)override fun `deezerLogListen`(`trackId`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_log_listen(
+        it,
+        
+        FfiConverterString.lower(`trackId`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    
     
 
     
@@ -3063,6 +3700,63 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
     UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_logout(
         it,
         _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Removes tracks from an existing Deezer playlist.
+     */
+    @Throws(BridgeException::class)override fun `deezerRemoveFromPlaylist`(`playlistId`: kotlin.String, `trackIds`: List<kotlin.String>, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_remove_from_playlist(
+        it,
+        
+        FfiConverterString.lower(`playlistId`),
+        FfiConverterSequenceString.lower(`trackIds`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Adds or removes a Deezer track from the user's favorites.
+     */
+    @Throws(BridgeException::class)override fun `deezerSetFavorite`(`trackId`: kotlin.String, `liked`: kotlin.Boolean, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_set_favorite(
+        it,
+        
+        FfiConverterString.lower(`trackId`),
+        FfiConverterBoolean.lower(`liked`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Detects a supported streaming service link without network I/O.
+     */override fun `detectServiceLinkJson`(`input`: kotlin.String): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_detect_service_link_json(
+        it,
+        
+        FfiConverterString.lower(`input`),_status)
 }
     }
     )
@@ -3187,6 +3881,27 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
         
         FfiConverterString.lower(`input`),
         FfiConverterOptionalString.lower(`sourceHint`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Imports a public playlist link from Spotify/Apple Music/Deezer/Tidal/Amazon Music.
+     */
+    @Throws(BridgeException::class)override fun `importServicePlaylistJson`(`input`: kotlin.String, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_import_service_playlist_json(
+        it,
+        
+        FfiConverterString.lower(`input`),
+        FfiConverterUInt.lower(`limit`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
 }
     }
     )
@@ -3613,6 +4328,25 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
         FfiConverterUInt.lower(`limit`),
         FfiConverterString.lower(`mode`),
         FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Chromaprint fingerprint of mono 16-bit PCM captured from the microphone.
+     */
+    @Throws(BridgeException::class)override fun `micFingerprintPcmJson`(`pcmLeBytes`: kotlin.ByteArray, `sampleRate`: kotlin.UInt): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_mic_fingerprint_pcm_json(
+        it,
+        
+        FfiConverterByteArray.lower(`pcmLeBytes`),
+        FfiConverterUInt.lower(`sampleRate`),_status)
 }
     }
     )
@@ -4276,6 +5010,205 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
     
 
     
+    /**
+     * Spotify Canvas video URL for a track id, when the track has one.
+     */
+    @Throws(BridgeException::class)override fun `spotifyCanvasUrl`(`trackId`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_spotify_canvas_url(
+        it,
+        
+        FfiConverterString.lower(`trackId`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Logs in to Spotify with the web cookie pair and returns the profile JSON.
+     */
+    @Throws(BridgeException::class)override fun `spotifyLogin`(`spDc`: kotlin.String, `spKey`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_spotify_login(
+        it,
+        
+        FfiConverterString.lower(`spDc`),
+        FfiConverterString.lower(`spKey`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Clears the Spotify session and returns the account status JSON.
+     */override fun `spotifyLogout`(): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_spotify_logout(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Spotify color-lyrics payload (`{synced, sync_type, language, lines}`) serialized as JSON.
+     */
+    @Throws(BridgeException::class)override fun `spotifyLyricsJson`(`trackId`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_spotify_lyrics_json(
+        it,
+        
+        FfiConverterString.lower(`trackId`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Tracks of one Spotify playlist as `Vec<NativeTrack>` JSON.
+     */
+    @Throws(BridgeException::class)override fun `spotifyPlaylistTracksJson`(`playlistId`: kotlin.String, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_spotify_playlist_tracks_json(
+        it,
+        
+        FfiConverterString.lower(`playlistId`),
+        FfiConverterUInt.lower(`limit`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Spotify playlists as JSON (`[{"id","name",...}]`).
+     */
+    @Throws(BridgeException::class)override fun `spotifyPlaylistsJson`(`limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_spotify_playlists_json(
+        it,
+        
+        FfiConverterUInt.lower(`limit`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Signed-in Spotify profile JSON.
+     */
+    @Throws(BridgeException::class)override fun `spotifyProfile`(`mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_spotify_profile(
+        it,
+        
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Spotify recommendations for seed tracks/artists as `Vec<NativeTrack>` JSON.
+     */
+    @Throws(BridgeException::class)override fun `spotifyRecommendationsJson`(`seedTracks`: List<kotlin.String>, `seedArtists`: List<kotlin.String>, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_spotify_recommendations_json(
+        it,
+        
+        FfiConverterSequenceString.lower(`seedTracks`),
+        FfiConverterSequenceString.lower(`seedArtists`),
+        FfiConverterUInt.lower(`limit`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Spotify saved tracks as `Vec<NativeTrack>` JSON.
+     */
+    @Throws(BridgeException::class)override fun `spotifySavedTracksJson`(`limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_spotify_saved_tracks_json(
+        it,
+        
+        FfiConverterUInt.lower(`limit`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Adds or removes a track from the Spotify "Liked Songs" library.
+     */
+    @Throws(BridgeException::class)override fun `spotifySetSaved`(`trackId`: kotlin.String, `saved`: kotlin.Boolean, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_spotify_set_saved(
+        it,
+        
+        FfiConverterString.lower(`trackId`),
+        FfiConverterBoolean.lower(`saved`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    
+    
+
+    
     @Throws(BridgeException::class)override fun `storageCompressFlac`(`sourcePath`: kotlin.String, `outputDir`: kotlin.String): kotlin.String {
             return FfiConverterString.lift(
     callWithHandle {
@@ -4875,6 +5808,183 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
     }
     )
     }
+    
+
+    
+    /**
+     * YouTube listening history as `Vec<NativeTrack>` JSON.
+     */
+    @Throws(BridgeException::class)override fun `youtubeHistoryJson`(`limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_youtube_history_json(
+        it,
+        
+        FfiConverterUInt.lower(`limit`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * YouTube liked songs as `Vec<NativeTrack>` JSON.
+     */
+    @Throws(BridgeException::class)override fun `youtubeLikedSongsJson`(`limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_youtube_liked_songs_json(
+        it,
+        
+        FfiConverterUInt.lower(`limit`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Validates and stores a YouTube cookie header (requires SAPISID) and returns profile JSON.
+     */
+    @Throws(BridgeException::class)override fun `youtubeLogin`(`cookie`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_youtube_login(
+        it,
+        
+        FfiConverterString.lower(`cookie`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Clears the YouTube session and returns the account status JSON.
+     */override fun `youtubeLogout`(): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_youtube_logout(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Tracks of one YouTube playlist as `Vec<NativeTrack>` JSON.
+     */
+    @Throws(BridgeException::class)override fun `youtubePlaylistTracksJson`(`playlistId`: kotlin.String, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_youtube_playlist_tracks_json(
+        it,
+        
+        FfiConverterString.lower(`playlistId`),
+        FfiConverterUInt.lower(`limit`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * YouTube playlists as JSON (`[{"id","title",...}]`).
+     */
+    @Throws(BridgeException::class)override fun `youtubePlaylistsJson`(`limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_youtube_playlists_json(
+        it,
+        
+        FfiConverterUInt.lower(`limit`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Signed-in YouTube profile JSON.
+     */
+    @Throws(BridgeException::class)override fun `youtubeProfile`(`mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_youtube_profile(
+        it,
+        
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Latest uploads of a YouTube channel (`@handle`, channel URL or `UC...`) as JSON.
+     */
+    @Throws(BridgeException::class)override fun `youtubeRssFetchJson`(`input`: kotlin.String, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_youtube_rss_fetch_json(
+        it,
+        
+        FfiConverterString.lower(`input`),
+        FfiConverterUInt.lower(`limit`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Likes or unlikes a YouTube video.
+     */
+    @Throws(BridgeException::class)override fun `youtubeSetLiked`(`videoId`: kotlin.String, `liked`: kotlin.Boolean, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_youtube_set_liked(
+        it,
+        
+        FfiConverterString.lower(`videoId`),
+        FfiConverterBoolean.lower(`liked`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    
     
 
     

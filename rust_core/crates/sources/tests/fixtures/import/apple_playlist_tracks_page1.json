@@ -1,0 +1,19 @@
+{
+  "data": [
+    {
+      "id": "first",
+      "attributes": {
+        "name": "First",
+        "artistName": "Artist",
+        "albumName": "Record",
+        "durationInMillis": 201500,
+        "contentRating": "explicit",
+        "isrc": "USRC17607839",
+        "artwork": {
+          "url": "https://is1-ssl.mzstatic.com/image/thumb/track/100x100bb.jpg"
+        }
+      }
+    }
+  ],
+  "next": "/v1/catalog/gb/playlists/pl.test/tracks?offset=1"
+}

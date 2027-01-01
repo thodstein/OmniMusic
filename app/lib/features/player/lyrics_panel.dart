@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/app_settings.dart';
 import '../../core/core_bridge.dart';
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../core/secret_store.dart';
 import '../../src/rust/api.dart' as rust;
@@ -20,6 +21,142 @@ const _translationLanguages = <(String, String)>[
   ('es', 'Español'),
   ('fr', 'Français'),
 ];
+
+/// A SponsorBlock skip range starting before this threshold (1 s) is the track intro.
+const int kLyricsAutoOffsetIntroStartThresholdMs = 1000;
+
+/// The first lyric line must start at least this much before the intro end to count as
+/// "inside the intro".
+const int kLyricsAutoOffsetFirstLineLeadMs = 1000;
+
+/// Tolerance when comparing `trackDuration - skippedTotal` with the lyrics duration.
+const int kLyricsAutoOffsetDurationToleranceMs = 4000;
+
+/// Automatic lyrics offset for SponsorBlock-skipped intros (Muzify `LyricsStore.autoOffset`).
+///
+/// * `introEndMs` is the end of the first skip range starting before 1 s (`0` when absent).
+/// * Synced lyrics whose first line starts inside the intro (`firstLineMs < introEnd - 1 s`)
+///   were timed for the audio-only version, so they shift by the whole intro.
+/// * Otherwise the shortened playback duration (`trackDurationMs - skippedTotalMs`) is
+///   compared with the lyrics duration (`lastLineMs - firstLineMs`); a match within 4 s also
+///   shifts the lyrics by the intro (the lyrics duration mirrors the provider duration in
+///   Muzify, approximated here from the timed lines because the bundle carries no duration).
+///
+/// Returns the offset in milliseconds; `0` when no shift applies. Plain/unsynced lyrics and
+/// non-positive skip ranges are ignored.
+int computeLyricsAutoOffsetMs({
+  required int trackDurationMs,
+  required List<rust.TimeRange> skipRanges,
+  List<rust.LyricsLine>? lines,
+  required bool synced,
+  int? firstLineMs,
+  int? lastLineMs,
+}) {
+  if (!synced || skipRanges.isEmpty) return 0;
+  var introEndMs = 0;
+  for (final range in skipRanges) {
+    final startMs = range.startMs.toInt();
+    final endMs = range.endMs.toInt();
+    if (startMs >= kLyricsAutoOffsetIntroStartThresholdMs) continue;
+    if (endMs <= startMs) continue;
+    introEndMs = endMs;
+    break;
+  }
+  if (introEndMs <= 0) return 0;
+  // Clamp an over-long intro range to the played track duration.
+  if (trackDurationMs > 0 && introEndMs > trackDurationMs) {
+    introEndMs = trackDurationMs;
+  }
+  if (introEndMs <= 0) return 0;
+  final first = firstLineMs ?? _firstLyricLineMs(lines);
+  if (first != null && first < introEndMs - kLyricsAutoOffsetFirstLineLeadMs) {
+    return introEndMs;
+  }
+  final skippedTotalMs = _skippedTotalMs(skipRanges);
+  final last = lastLineMs ?? _lastLyricLineMs(lines);
+  if (trackDurationMs <= 0 || skippedTotalMs <= 0) return 0;
+  if (first == null || last == null) return 0;
+  final lyricsDurationMs = last - first;
+  if (lyricsDurationMs <= 0) return 0;
+  final shortenedDurationMs = trackDurationMs - skippedTotalMs;
+  final delta = (shortenedDurationMs - lyricsDurationMs).abs();
+  if (delta < kLyricsAutoOffsetDurationToleranceMs) return introEndMs;
+  return 0;
+}
+
+/// Timestamp of the first synced line carrying text (mirrors Muzify's `first(where:)`).
+int? _firstLyricLineMs(List<rust.LyricsLine>? lines) {
+  if (lines == null) return null;
+  for (final line in lines) {
+    if (line.text.trim().isEmpty) continue;
+    return line.timestampMs.toInt();
+  }
+  return null;
+}
+
+/// Timestamp of the last synced line carrying text.
+int? _lastLyricLineMs(List<rust.LyricsLine>? lines) {
+  if (lines == null) return null;
+  for (var i = lines.length - 1; i >= 0; i--) {
+    if (lines[i].text.trim().isEmpty) continue;
+    return lines[i].timestampMs.toInt();
+  }
+  return null;
+}
+
+/// Sum of all non-empty skip ranges (`max(0, end - start)`).
+int _skippedTotalMs(List<rust.TimeRange> ranges) {
+  var total = 0;
+  for (final range in ranges) {
+    final startMs = range.startMs.toInt();
+    final endMs = range.endMs.toInt();
+    if (endMs > startMs) total += endMs - startMs;
+  }
+  return total;
+}
+
+/// Synced lyric lines currently displayed, or `null` for plain/unsynced lyrics.
+List<rust.LyricsLine>? _syncedLyricsFor(PlayerState player) {
+  final rich = player.richLyrics;
+  if (rich != null && rich.lines.isNotEmpty) {
+    if (!rich.isSynced) return null;
+    return [
+      for (final line in rich.lines)
+        rust.LyricsLine(
+          timestampMs: BigInt.from(line.startMs),
+          text: line.text,
+        ),
+    ];
+  }
+  final bundle = player.lyrics;
+  if (bundle == null) return null;
+  final main = bundle.lyrics?.synced ?? const <rust.LyricsLine>[];
+  if (main.isNotEmpty) return main;
+  final translation = bundle.translation?.synced ?? const <rust.LyricsLine>[];
+  if (translation.isNotEmpty) return translation;
+  return null;
+}
+
+/// Automatic offset (ms) for the current track, or `0` when the setting is off or the lyrics
+/// are not synced.
+int _autoLyricsOffsetMs(PlayerState player, AppSettingsState settings) {
+  if (!settings.autoLyricsOffset) return 0;
+  final lines = _syncedLyricsFor(player);
+  if (lines == null) return 0;
+  return computeLyricsAutoOffsetMs(
+    trackDurationMs: player.audio.duration.inMilliseconds,
+    skipRanges: player.skipRanges,
+    lines: lines,
+    synced: true,
+    firstLineMs: _firstLyricLineMs(lines),
+    lastLineMs: _lastLyricLineMs(lines),
+  );
+}
+
+/// Localised lyric-offset label (`+0.5 с` in Russian, `+0.5 s` in English).
+String _localizedLyricsOffset(BuildContext context, int offsetMs) {
+  return context.trArgs('{0} с', [formatLyricsOffsetValue(offsetMs)]);
+}
 
 /// A display row of lyrics: the original line plus optional romanized and paired translation
 /// lines. Rows built from rich lyrics also carry the word-level line for karaoke rendering.
@@ -263,7 +400,7 @@ class _LyricsHeader extends ConsumerWidget {
     required this.onRefresh,
     required this.onFullscreen,
     this.onClose,
-    this.title = 'Текст песни (синхронизация)',
+    this.title,
     this.large = false,
   });
 
@@ -272,17 +409,19 @@ class _LyricsHeader extends ConsumerWidget {
   final VoidCallback onRefresh;
   final VoidCallback? onFullscreen;
   final VoidCallback? onClose;
-  final String title;
+  final String? title;
   final bool large;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
+    final resolvedTitle = title ?? context.tr('Текст песни (синхронизация)');
     final settings = ref.watch(appSettingsProvider);
     final hasLyrics =
         player.lyrics != null || (player.richLyrics?.isNotEmpty ?? false);
     final romanized = settings.lyricsRomanized;
     final offsetMs = settings.lyricsOffsetMs;
+    final autoOffsetMs = _autoLyricsOffsetMs(player, settings);
     final settingsController = ref.read(appSettingsProvider.notifier);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -298,7 +437,7 @@ class _LyricsHeader extends ConsumerWidget {
             const SizedBox(width: OmniSpace.sm),
             Expanded(
               child: Text(
-                title,
+                resolvedTitle,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
@@ -320,9 +459,9 @@ class _LyricsHeader extends ConsumerWidget {
                     color: scheme.secondary.withValues(alpha: 0.45),
                   ),
                 ),
-                child: const Text(
-                  'Перевод',
-                  style: TextStyle(
+                child: Text(
+                  context.tr('Перевод'),
+                  style: const TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w600,
                     color: Colors.white,
@@ -332,7 +471,7 @@ class _LyricsHeader extends ConsumerWidget {
             if (hasLyrics)
               PopupMenuButton<String>(
                 key: const ValueKey('player-lyrics-translate'),
-                tooltip: 'Перевести',
+                tooltip: context.tr('Перевести'),
                 enabled: !player.lyricsLoading,
                 onSelected: (value) {
                   if (value == 'ai') {
@@ -351,15 +490,15 @@ class _LyricsHeader extends ConsumerWidget {
                       child: Text(entry.$2),
                     ),
                   const PopupMenuDivider(),
-                  const PopupMenuItem<String>(
-                    key: ValueKey('player-lyrics-translate-ai'),
+                  PopupMenuItem<String>(
+                    key: const ValueKey('player-lyrics-translate-ai'),
                     value: 'ai',
-                    child: Text('AI-перевод…'),
+                    child: Text(context.tr('AI-перевод…')),
                   ),
                 ],
               ),
             IconButton(
-              tooltip: 'Обновить текст',
+              tooltip: context.tr('Обновить текст'),
               key: const ValueKey('player-lyrics-refresh'),
               visualDensity: VisualDensity.compact,
               onPressed: player.lyricsLoading ? null : onRefresh,
@@ -367,7 +506,7 @@ class _LyricsHeader extends ConsumerWidget {
             ),
             if (onFullscreen != null && hasLyrics)
               IconButton(
-                tooltip: 'На весь экран',
+                tooltip: context.tr('На весь экран'),
                 key: const ValueKey('player-lyrics-fullscreen'),
                 visualDensity: VisualDensity.compact,
                 onPressed: onFullscreen,
@@ -375,7 +514,7 @@ class _LyricsHeader extends ConsumerWidget {
               ),
             if (onClose != null)
               IconButton(
-                tooltip: 'Закрыть',
+                tooltip: context.tr('Закрыть'),
                 key: const ValueKey('player-lyrics-fullscreen-close'),
                 visualDensity: VisualDensity.compact,
                 onPressed: onClose,
@@ -389,8 +528,8 @@ class _LyricsHeader extends ConsumerWidget {
             IconButton(
               key: const ValueKey('player-lyrics-romanize'),
               tooltip: romanized
-                  ? 'Романизация включена'
-                  : 'Романизация (транслитерация)',
+                  ? context.tr('Романизация включена')
+                  : context.tr('Романизация (транслитерация)'),
               visualDensity: VisualDensity.compact,
               iconSize: large ? 20 : 18,
               color: romanized
@@ -404,7 +543,7 @@ class _LyricsHeader extends ConsumerWidget {
             const Spacer(),
             IconButton(
               key: const ValueKey('player-lyrics-offset-minus'),
-              tooltip: 'Текст на 0.5 с раньше',
+              tooltip: context.tr('Текст на 0.5 с раньше'),
               visualDensity: VisualDensity.compact,
               iconSize: large ? 20 : 18,
               onPressed: () => settingsController.setLyricsOffsetMs(
@@ -413,7 +552,7 @@ class _LyricsHeader extends ConsumerWidget {
               icon: const Icon(Icons.remove_circle_outline_rounded),
             ),
             Text(
-              formatLyricsOffset(offsetMs),
+              _localizedLyricsOffset(context, offsetMs),
               key: const ValueKey('player-lyrics-offset-value'),
               style: TextStyle(
                 fontSize: 11.5,
@@ -424,7 +563,7 @@ class _LyricsHeader extends ConsumerWidget {
             ),
             IconButton(
               key: const ValueKey('player-lyrics-offset-plus'),
-              tooltip: 'Текст на 0.5 с позже',
+              tooltip: context.tr('Текст на 0.5 с позже'),
               visualDensity: VisualDensity.compact,
               iconSize: large ? 20 : 18,
               onPressed: () => settingsController.setLyricsOffsetMs(
@@ -432,6 +571,29 @@ class _LyricsHeader extends ConsumerWidget {
               ),
               icon: const Icon(Icons.add_circle_outline_rounded),
             ),
+            if (autoOffsetMs > 0)
+              Container(
+                margin: const EdgeInsets.only(left: OmniSpace.xs),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: scheme.primary.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(OmniRadii.pill),
+                  border: Border.all(
+                    color: scheme.primary.withValues(alpha: 0.40),
+                  ),
+                ),
+                child: Text(
+                  context.trArgs('Авто {0} (интро)', [
+                    _localizedLyricsOffset(context, autoOffsetMs),
+                  ]),
+                  key: const ValueKey('player-lyrics-auto-offset'),
+                  style: const TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
           ],
         ),
       ],
@@ -550,7 +712,7 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
         children: [
           if (error != null) ...[
             Text(
-              error,
+              context.tr(error),
               key: const ValueKey('player-lyrics-error'),
               style: TextStyle(
                 fontSize: 12.5,
@@ -560,7 +722,7 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
             const SizedBox(height: OmniSpace.sm),
           ] else ...[
             Text(
-              'Текст песни не найден.',
+              context.tr('Текст песни не найден.'),
               style: TextStyle(
                 fontSize: 12.5,
                 color: Colors.white.withValues(alpha: 0.60),
@@ -574,14 +736,17 @@ class _LyricsBodyState extends ConsumerState<_LyricsBody> {
                 ? null
                 : () => controller.fetchLyrics(),
             icon: const Icon(Icons.search_rounded, size: 18),
-            label: const Text('Найти текст'),
+            label: Text(context.tr('Найти текст')),
           ),
         ],
       );
     }
 
     final rich = player.richLyrics;
-    final offsetMs = settings.lyricsOffsetMs;
+    // Effective offset = manual user offset + automatic intro-skip offset. The manual
+    // buttons keep editing only the user offset; the auto part is recomputed per track.
+    final offsetMs =
+        settings.lyricsOffsetMs + _autoLyricsOffsetMs(player, settings);
     final effectiveMs = player.audio.position.inMilliseconds - offsetMs;
     final RichLyrics? activeRich =
         rich != null &&
@@ -880,7 +1045,7 @@ class _FullscreenLyricsDialog extends ConsumerWidget {
     final scheme = Theme.of(context).colorScheme;
     final track = player.current;
     final title = track == null
-        ? 'Текст песни'
+        ? context.tr('Текст песни')
         : (track.artists.isEmpty
               ? track.title
               : '${track.title} — ${track.artists.join(', ')}');
@@ -949,7 +1114,7 @@ Future<void> _openAiTranslateDialog(
   final lines = _sourceLines(player);
   if (lines.isEmpty) {
     ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      const SnackBar(content: Text('Сначала загрузите текст песни')),
+      SnackBar(content: Text(context.tr('Сначала загрузите текст песни'))),
     );
     return;
   }
@@ -1011,12 +1176,12 @@ class _AiTranslateDialogState extends ConsumerState<_AiTranslateDialog> {
     final endpoint = _endpoint.text.trim();
     final endpointError = validateAiEndpointUrl(endpoint);
     if (endpointError != null) {
-      setState(() => _error = endpointError);
+      setState(() => _error = context.tr(endpointError));
       return;
     }
     final targetLang = _targetLang.trim();
     if (targetLang.isEmpty) {
-      setState(() => _error = 'Выберите язык перевода');
+      setState(() => _error = context.tr('Выберите язык перевода'));
       return;
     }
     final model = _model.text.trim().isEmpty
@@ -1054,7 +1219,7 @@ class _AiTranslateDialogState extends ConsumerState<_AiTranslateDialog> {
       if (translated.isEmpty) {
         setState(() {
           _busy = false;
-          _error = 'Пустой ответ перевода';
+          _error = context.tr('Пустой ответ перевода');
         });
         return;
       }
@@ -1064,7 +1229,7 @@ class _AiTranslateDialogState extends ConsumerState<_AiTranslateDialog> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = 'Не удалось перевести: $error';
+        _error = context.trArgs('Не удалось перевести: {0}', [error]);
       });
     }
   }
@@ -1075,7 +1240,7 @@ class _AiTranslateDialogState extends ConsumerState<_AiTranslateDialog> {
     return AlertDialog(
       key: const ValueKey('player-lyrics-ai-dialog'),
       backgroundColor: const Color(0xFF101724),
-      title: const Text('AI-перевод текста'),
+      title: Text(context.tr('AI-перевод текста')),
       content: SizedBox(
         width: 420,
         child: SingleChildScrollView(
@@ -1084,8 +1249,10 @@ class _AiTranslateDialogState extends ConsumerState<_AiTranslateDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Text(
-                'Строки текста отправляются на OpenAI-совместимый эндпоинт. '
-                'Ключ хранится только в защищённом хранилище устройства.',
+                context.tr(
+                  'Строки текста отправляются на OpenAI-совместимый эндпоинт. '
+                  'Ключ хранится только в защищённом хранилище устройства.',
+                ),
                 style: TextStyle(
                   fontSize: 12,
                   height: 1.35,
@@ -1097,9 +1264,9 @@ class _AiTranslateDialogState extends ConsumerState<_AiTranslateDialog> {
                 key: const ValueKey('player-lyrics-ai-endpoint'),
                 controller: _endpoint,
                 enabled: !_busy,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   isDense: true,
-                  labelText: 'URL эндпоинта (https://)',
+                  labelText: context.tr('URL эндпоинта (https://)'),
                   hintText: defaultAiEndpoint,
                 ),
               ),
@@ -1108,9 +1275,9 @@ class _AiTranslateDialogState extends ConsumerState<_AiTranslateDialog> {
                 key: const ValueKey('player-lyrics-ai-model'),
                 controller: _model,
                 enabled: !_busy,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   isDense: true,
-                  labelText: 'Модель',
+                  labelText: context.tr('Модель'),
                   hintText: defaultAiModel,
                 ),
               ),
@@ -1120,17 +1287,17 @@ class _AiTranslateDialogState extends ConsumerState<_AiTranslateDialog> {
                 controller: _apiKey,
                 enabled: !_busy,
                 obscureText: true,
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   isDense: true,
-                  labelText: 'API-ключ',
+                  labelText: context.tr('API-ключ'),
                 ),
               ),
               const SizedBox(height: OmniSpace.sm),
               InputDecorator(
-                decoration: const InputDecoration(
+                decoration: InputDecoration(
                   isDense: true,
-                  labelText: 'Язык перевода',
-                  border: OutlineInputBorder(),
+                  labelText: context.tr('Язык перевода'),
+                  border: const OutlineInputBorder(),
                 ),
                 child: DropdownButtonHideUnderline(
                   child: DropdownButton<String>(
@@ -1158,7 +1325,7 @@ class _AiTranslateDialogState extends ConsumerState<_AiTranslateDialog> {
               if (_error != null) ...[
                 const SizedBox(height: OmniSpace.sm),
                 Text(
-                  _error!,
+                  context.tr(_error!),
                   key: const ValueKey('player-lyrics-ai-error'),
                   style: TextStyle(fontSize: 12, color: scheme.error),
                 ),
@@ -1171,7 +1338,7 @@ class _AiTranslateDialogState extends ConsumerState<_AiTranslateDialog> {
         TextButton(
           key: const ValueKey('player-lyrics-ai-cancel'),
           onPressed: _busy ? null : () => Navigator.of(context).pop(),
-          child: const Text('Отмена'),
+          child: Text(context.tr('Отмена')),
         ),
         FilledButton(
           key: const ValueKey('player-lyrics-ai-confirm'),
@@ -1182,7 +1349,7 @@ class _AiTranslateDialogState extends ConsumerState<_AiTranslateDialog> {
                   height: 16,
                   child: CircularProgressIndicator(strokeWidth: 2),
                 )
-              : const Text('Перевести'),
+              : Text(context.tr('Перевести')),
         ),
       ],
     );

@@ -1194,6 +1194,14 @@ abstract class CoreBridge {
   }) => rust.lanDiscoverHosts(timeoutMs: BigInt.from(timeoutMs), port: port);
   Future<String> radioFpcalcJson({required String path}) async =>
       rust.radioFpcalcJson(path: path);
+
+  /// Computes the built-in Chromaprint of mono 16-bit little-endian PCM [pcmLeBytes]
+  /// recorded at [sampleRate] Hz. Returns JSON `{"fingerprint":"...","duration_s":N}`.
+  Future<String> micFingerprintPcmJson({
+    required Uint8List pcmLeBytes,
+    required int sampleRate,
+  }) async => '{}';
+
   Future<String> acoustidLookupJson({
     required String fingerprint,
     required int durationS,
@@ -1359,6 +1367,214 @@ abstract class CoreBridge {
     required rust.VpnMode mode,
     int? socksPort,
   }) async => const [];
+
+  // ---- 1.0.0: extended Deezer, accounts, charts, RSS, service import -----------------------
+
+  Future<String> deezerFlowTunersJson({
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => '[]';
+
+  Future<List<rust.CanonicalTrack>> deezerFlowTracksWithTuner({
+    required int limit,
+    String? tuner,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => const [];
+
+  Future<List<rust.CanonicalTrack>> deezerFetchFavorites({
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => const [];
+
+  Future<String> deezerFetchPlaylistsJson({
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => '[]';
+
+  Future<List<rust.CanonicalTrack>> deezerFetchPlaylistTracks({
+    required String playlistId,
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => const [];
+
+  Future<void> deezerSetFavorite({
+    required String trackId,
+    required bool liked,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async {}
+
+  Future<String> deezerCreatePlaylist({
+    required String title,
+    required List<String> trackIds,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => '';
+
+  Future<void> deezerAddToPlaylist({
+    required String playlistId,
+    required List<String> trackIds,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async {}
+
+  Future<void> deezerRemoveFromPlaylist({
+    required String playlistId,
+    required List<String> trackIds,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async {}
+
+  Future<void> deezerLogListen({
+    required String trackId,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async {}
+
+  Future<String> accountsConfigure({
+    required String spotifySpDc,
+    required String spotifySpKey,
+    required String youtubeCookie,
+  }) async => '{}';
+
+  String accountsStatusJson() => '{}';
+
+  Future<String> spotifyLogin({
+    required String spDc,
+    required String spKey,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => '{}';
+
+  String spotifyLogout() => '{}';
+
+  Future<String> spotifyProfile({
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => '{}';
+
+  Future<List<rust.CanonicalTrack>> spotifySavedTracks({
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => const [];
+
+  Future<String> spotifyPlaylistsJson({
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => '[]';
+
+  Future<List<rust.CanonicalTrack>> spotifyPlaylistTracks({
+    required String playlistId,
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => const [];
+
+  Future<List<rust.CanonicalTrack>> spotifyRecommendations({
+    required List<String> seedTracks,
+    required List<String> seedArtists,
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => const [];
+
+  Future<String?> spotifyCanvasUrl({
+    required String trackId,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => null;
+
+  Future<String?> spotifyLyricsJson({
+    required String trackId,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => null;
+
+  Future<void> spotifySetSaved({
+    required String trackId,
+    required bool saved,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async {}
+
+  Future<String> youtubeLogin({
+    required String cookie,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => '{}';
+
+  String youtubeLogout() => '{}';
+
+  Future<String> youtubeProfile({
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => '{}';
+
+  Future<List<rust.CanonicalTrack>> youtubeLikedSongs({
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => const [];
+
+  Future<String> youtubePlaylistsJson({
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => '[]';
+
+  Future<List<rust.CanonicalTrack>> youtubePlaylistTracks({
+    required String playlistId,
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => const [];
+
+  Future<List<rust.CanonicalTrack>> youtubeHistory({
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => const [];
+
+  Future<void> youtubeSetLiked({
+    required String videoId,
+    required bool liked,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async {}
+
+  Future<List<rust.CanonicalTrack>> catalogChartsProvider({
+    required String provider,
+    String? country,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => const [];
+
+  Future<List<rust.CanonicalTrack>> youtubeRssFetch({
+    required String input,
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => const [];
+
+  Future<rust.ServicePlaylistImport> importServicePlaylist({
+    required String input,
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => const rust.ServicePlaylistImport(
+    service: '',
+    kind: '',
+    id: '',
+    name: '',
+    tracks: [],
+  );
+
+  String? detectServiceLinkJson({required String input}) => null;
 }
 
 /// Production implementation backed by the Rust core (`core_api`).
@@ -1942,6 +2158,335 @@ class NativeCoreBridge extends CoreBridge {
     required rust.VpnMode mode,
     int? socksPort,
   }) => rust.catalogCharts(mode: mode, socksPort: socksPort);
+
+  @override
+  Future<String> deezerFlowTunersJson({
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.deezerFlowTunersJson(mode: mode, socksPort: socksPort);
+
+  @override
+  Future<List<rust.CanonicalTrack>> deezerFlowTracksWithTuner({
+    required int limit,
+    String? tuner,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.deezerFlowTracksWithTuner(
+    limit: limit,
+    tuner: tuner,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<List<rust.CanonicalTrack>> deezerFetchFavorites({
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) =>
+      rust.deezerFetchFavorites(limit: limit, mode: mode, socksPort: socksPort);
+
+  @override
+  Future<String> deezerFetchPlaylistsJson({
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.deezerFetchPlaylistsJson(mode: mode, socksPort: socksPort);
+
+  @override
+  Future<List<rust.CanonicalTrack>> deezerFetchPlaylistTracks({
+    required String playlistId,
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.deezerFetchPlaylistTracks(
+    playlistId: playlistId,
+    limit: limit,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<void> deezerSetFavorite({
+    required String trackId,
+    required bool liked,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.deezerSetFavorite(
+    trackId: trackId,
+    liked: liked,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<String> deezerCreatePlaylist({
+    required String title,
+    required List<String> trackIds,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.deezerCreatePlaylist(
+    title: title,
+    trackIds: trackIds,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<void> deezerAddToPlaylist({
+    required String playlistId,
+    required List<String> trackIds,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.deezerAddToPlaylist(
+    playlistId: playlistId,
+    trackIds: trackIds,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<void> deezerRemoveFromPlaylist({
+    required String playlistId,
+    required List<String> trackIds,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.deezerRemoveFromPlaylist(
+    playlistId: playlistId,
+    trackIds: trackIds,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<void> deezerLogListen({
+    required String trackId,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) =>
+      rust.deezerLogListen(trackId: trackId, mode: mode, socksPort: socksPort);
+
+  @override
+  Future<String> accountsConfigure({
+    required String spotifySpDc,
+    required String spotifySpKey,
+    required String youtubeCookie,
+  }) => rust.accountsConfigure(
+    spotifySpDc: spotifySpDc,
+    spotifySpKey: spotifySpKey,
+    youtubeCookie: youtubeCookie,
+  );
+
+  @override
+  String accountsStatusJson() => rust.accountsStatusJson();
+
+  @override
+  Future<String> spotifyLogin({
+    required String spDc,
+    required String spKey,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.spotifyLogin(
+    spDc: spDc,
+    spKey: spKey,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  String spotifyLogout() => rust.spotifyLogout();
+
+  @override
+  Future<String> spotifyProfile({required rust.VpnMode mode, int? socksPort}) =>
+      rust.spotifyProfile(mode: mode, socksPort: socksPort);
+
+  @override
+  Future<List<rust.CanonicalTrack>> spotifySavedTracks({
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.spotifySavedTracks(limit: limit, mode: mode, socksPort: socksPort);
+
+  @override
+  Future<String> spotifyPlaylistsJson({
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) =>
+      rust.spotifyPlaylistsJson(limit: limit, mode: mode, socksPort: socksPort);
+
+  @override
+  Future<List<rust.CanonicalTrack>> spotifyPlaylistTracks({
+    required String playlistId,
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.spotifyPlaylistTracks(
+    playlistId: playlistId,
+    limit: limit,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<List<rust.CanonicalTrack>> spotifyRecommendations({
+    required List<String> seedTracks,
+    required List<String> seedArtists,
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.spotifyRecommendations(
+    seedTracks: seedTracks,
+    seedArtists: seedArtists,
+    limit: limit,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<String?> spotifyCanvasUrl({
+    required String trackId,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) =>
+      rust.spotifyCanvasUrl(trackId: trackId, mode: mode, socksPort: socksPort);
+
+  @override
+  Future<String?> spotifyLyricsJson({
+    required String trackId,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.spotifyLyricsJson(
+    trackId: trackId,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<void> spotifySetSaved({
+    required String trackId,
+    required bool saved,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.spotifySetSaved(
+    trackId: trackId,
+    saved: saved,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<String> youtubeLogin({
+    required String cookie,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.youtubeLogin(cookie: cookie, mode: mode, socksPort: socksPort);
+
+  @override
+  String youtubeLogout() => rust.youtubeLogout();
+
+  @override
+  Future<String> youtubeProfile({required rust.VpnMode mode, int? socksPort}) =>
+      rust.youtubeProfile(mode: mode, socksPort: socksPort);
+
+  @override
+  Future<List<rust.CanonicalTrack>> youtubeLikedSongs({
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.youtubeLikedSongs(limit: limit, mode: mode, socksPort: socksPort);
+
+  @override
+  Future<String> youtubePlaylistsJson({
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) =>
+      rust.youtubePlaylistsJson(limit: limit, mode: mode, socksPort: socksPort);
+
+  @override
+  Future<List<rust.CanonicalTrack>> youtubePlaylistTracks({
+    required String playlistId,
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.youtubePlaylistTracks(
+    playlistId: playlistId,
+    limit: limit,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<List<rust.CanonicalTrack>> youtubeHistory({
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.youtubeHistory(limit: limit, mode: mode, socksPort: socksPort);
+
+  @override
+  Future<void> youtubeSetLiked({
+    required String videoId,
+    required bool liked,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.youtubeSetLiked(
+    videoId: videoId,
+    liked: liked,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<List<rust.CanonicalTrack>> catalogChartsProvider({
+    required String provider,
+    String? country,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.catalogChartsProvider(
+    provider: provider,
+    country: country,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<List<rust.CanonicalTrack>> youtubeRssFetch({
+    required String input,
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.youtubeRssFetch(
+    input: input,
+    limit: limit,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<rust.ServicePlaylistImport> importServicePlaylist({
+    required String input,
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.importServicePlaylist(
+    input: input,
+    limit: limit,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  String? detectServiceLinkJson({required String input}) =>
+      rust.detectServiceLinkJson(input: input);
+
+  @override
+  Future<String> micFingerprintPcmJson({
+    required Uint8List pcmLeBytes,
+    required int sampleRate,
+  }) => rust.micFingerprintPcmJson(
+    pcmLeBytes: pcmLeBytes,
+    sampleRate: sampleRate,
+  );
 }
 
 /// Default provider; `main()` wires the initialized Rust bridge, tests override with a fake.

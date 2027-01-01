@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../widgets/omni_artwork.dart';
 import '../player/player_controller.dart';
@@ -320,15 +321,20 @@ class _StationSheet extends ConsumerWidget {
                         icon: isPlaying
                             ? Icons.graphic_eq_rounded
                             : Icons.radio_button_checked_rounded,
-                        label: isPlaying ? 'В эфире' : 'На паузе',
+                        label: isPlaying
+                            ? context.tr('В эфире')
+                            : context.tr('На паузе'),
                         emphasized: true,
                       )
                     else
-                      _Pill(icon: Icons.podcasts_rounded, label: 'Прямой эфир'),
+                      _Pill(
+                        icon: Icons.podcasts_rounded,
+                        label: context.tr('Прямой эфир'),
+                      ),
                     const Spacer(),
                     IconButton(
                       key: const ValueKey('station-sheet-close'),
-                      tooltip: 'Закрыть',
+                      tooltip: context.tr('Закрыть'),
                       onPressed: () => Navigator.of(context).maybePop(),
                       icon: Icon(Icons.close_rounded, color: foreground),
                     ),
@@ -385,7 +391,9 @@ class _StationSheet extends ConsumerWidget {
                             children: [
                               _Pill(
                                 icon: Icons.public_rounded,
-                                label: radioCountryName(station.countryCode),
+                                label: context.tr(
+                                  radioCountryName(station.countryCode),
+                                ),
                               ),
                               if (station.codec.trim().isNotEmpty)
                                 _Pill(
@@ -399,8 +407,11 @@ class _StationSheet extends ConsumerWidget {
                                 ),
                               _Pill(
                                 icon: Icons.route_rounded,
-                                label:
-                                    'Маршрут: ${radioRouteLabel(station.regionRoute)}',
+                                label: context.trArgs('Маршрут: {0}', [
+                                  context.tr(
+                                    radioRouteLabel(station.regionRoute),
+                                  ),
+                                ]),
                               ),
                               if (station.isLossless)
                                 const _Pill(
@@ -439,10 +450,10 @@ class _StationSheet extends ConsumerWidget {
                         ),
                         label: Text(
                           isPlaying
-                              ? 'Пауза'
+                              ? context.tr('Пауза')
                               : isCurrent
-                              ? 'Продолжить'
-                              : 'Слушать',
+                              ? context.tr('Продолжить')
+                              : context.tr('Слушать'),
                         ),
                       ),
                     ),
@@ -456,7 +467,7 @@ class _StationSheet extends ConsumerWidget {
                         ),
                         onPressed: () => controller.stop(),
                         icon: const Icon(Icons.stop_rounded),
-                        label: const Text('Стоп'),
+                        label: Text(context.tr('Стоп')),
                       ),
                     ],
                   ],
@@ -489,7 +500,7 @@ class _StationSheet extends ConsumerWidget {
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Text(
-                                'Сайт станции',
+                                context.tr('Сайт станции'),
                                 style: TextStyle(
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w600,
@@ -515,7 +526,7 @@ class _StationSheet extends ConsumerWidget {
                 if (related.isNotEmpty) ...[
                   const SizedBox(height: OmniSpace.xl),
                   Text(
-                    'Похожие станции',
+                    context.tr('Похожие станции'),
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w800,

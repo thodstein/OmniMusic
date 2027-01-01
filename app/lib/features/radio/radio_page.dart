@@ -4,19 +4,22 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../player/player_controller.dart';
 import 'radio_catalog.dart';
 import 'station_sheet.dart';
 
-String _pluralStations(int count) {
+String _pluralStations(BuildContext context, int count) {
   final mod10 = count % 10;
   final mod100 = count % 100;
-  if (mod10 == 1 && mod100 != 11) return '$count станция';
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
-    return '$count станции';
+  if (mod10 == 1 && mod100 != 11) {
+    return context.trArgs('{0} станция', [count]);
   }
-  return '$count станций';
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) {
+    return context.trArgs('{0} станции', [count]);
+  }
+  return context.trArgs('{0} станций', [count]);
 }
 
 class RadioPage extends ConsumerStatefulWidget {
@@ -115,7 +118,11 @@ class _RadioPageState extends ConsumerState<RadioPage> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Не удалось включить радио: $error')),
+        SnackBar(
+          content: Text(
+            context.trArgs('Не удалось включить радио: {0}', [error]),
+          ),
+        ),
       );
     }
   }
@@ -349,7 +356,7 @@ class _RadioHero extends StatelessWidget {
             ),
             const SizedBox(width: OmniSpace.md),
             Text(
-              'Радио',
+              context.tr('Радио'),
               style: TextStyle(
                 fontSize: 28,
                 fontWeight: FontWeight.w800,
@@ -362,7 +369,7 @@ class _RadioHero extends StatelessWidget {
         ),
         const SizedBox(height: OmniSpace.xs),
         Text(
-          'Станции России и мира · прямое вещание',
+          context.tr('Станции России и мира · прямое вещание'),
           style: TextStyle(
             fontSize: 13,
             color: (isDark ? Colors.white : scheme.onSurface).withValues(
@@ -377,7 +384,7 @@ class _RadioHero extends StatelessWidget {
           children: [
             _HeroStatChip(
               icon: Icons.podcasts_rounded,
-              label: _pluralStations(stationCount),
+              label: _pluralStations(context, stationCount),
             ),
             if (losslessCount > 0)
               _HeroStatChip(
@@ -402,7 +409,7 @@ class _RadioHero extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       ),
       icon: const Icon(Icons.travel_explore_rounded, size: 18),
-      label: const Text('Инструменты радио'),
+      label: Text(context.tr('Инструменты радио')),
     );
 
     final base = scheme.surfaceContainerHigh;
@@ -555,12 +562,12 @@ class _RadioSearchField extends StatelessWidget {
       textInputAction: TextInputAction.search,
       onChanged: onChanged,
       decoration: InputDecoration(
-        hintText: 'Найти станцию или жанр',
+        hintText: context.tr('Найти станцию или жанр'),
         prefixIcon: const Icon(Icons.search_rounded),
         suffixIcon: query.isEmpty
             ? null
             : IconButton(
-                tooltip: 'Очистить',
+                tooltip: context.tr('Очистить'),
                 onPressed: onClear,
                 icon: const Icon(Icons.close_rounded, size: 18),
               ),
@@ -653,10 +660,10 @@ class _RadioChipBar extends StatelessWidget {
       );
     }
 
-    const filters = [
-      (RadioFilter.all, 'Все'),
-      (RadioFilter.russia, 'Россия'),
-      (RadioFilter.world, 'Мир'),
+    final filters = [
+      (RadioFilter.all, context.tr('Все')),
+      (RadioFilter.russia, context.tr('Россия')),
+      (RadioFilter.world, context.tr('Мир')),
       (RadioFilter.lossless, 'Lossless/FLAC'),
     ];
 
@@ -729,7 +736,7 @@ class _RadioEmptyState extends StatelessWidget {
         ),
         const SizedBox(height: OmniSpace.md),
         Text(
-          'Ничего не нашлось',
+          context.tr('Ничего не нашлось'),
           style: TextStyle(
             fontSize: 17,
             fontWeight: FontWeight.w800,
@@ -739,8 +746,8 @@ class _RadioEmptyState extends StatelessWidget {
         const SizedBox(height: OmniSpace.xxs),
         Text(
           hasActiveFilters
-              ? 'Измените запрос или выберите другую категорию.'
-              : 'Каталог радио пока пуст.',
+              ? context.tr('Измените запрос или выберите другую категорию.')
+              : context.tr('Каталог радио пока пуст.'),
           textAlign: TextAlign.center,
           style: TextStyle(color: scheme.onSurfaceVariant, fontSize: 12.5),
         ),
@@ -751,7 +758,7 @@ class _RadioEmptyState extends StatelessWidget {
             onPressed: onReset,
             style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
             icon: const Icon(Icons.filter_alt_off_rounded, size: 18),
-            label: const Text('Сбросить фильтры'),
+            label: Text(context.tr('Сбросить фильтры')),
           ),
         ],
       ],
@@ -798,7 +805,7 @@ class _RadioErrorState extends StatelessWidget {
                 ),
                 const SizedBox(height: OmniSpace.md),
                 Text(
-                  'Не удалось загрузить каталог радио',
+                  context.tr('Не удалось загрузить каталог радио'),
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
@@ -808,7 +815,7 @@ class _RadioErrorState extends StatelessWidget {
                 ),
                 const SizedBox(height: OmniSpace.xs),
                 Text(
-                  'Проверьте подключение и попробуйте ещё раз.',
+                  context.tr('Проверьте подключение и попробуйте ещё раз.'),
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: scheme.onErrorContainer.withValues(alpha: 0.80),
@@ -821,7 +828,7 @@ class _RadioErrorState extends StatelessWidget {
                   style: FilledButton.styleFrom(shape: const StadiumBorder()),
                   onPressed: onRetry,
                   icon: const Icon(Icons.refresh_rounded, size: 18),
-                  label: const Text('Повторить'),
+                  label: Text(context.tr('Повторить')),
                 ),
               ],
             ),
@@ -1110,8 +1117,8 @@ class _StationCardState extends State<_StationCard> {
                                 Text(
                                   widget.selected
                                       ? (widget.playing
-                                            ? 'В эфире'
-                                            : 'На паузе')
+                                            ? context.tr('В эфире')
+                                            : context.tr('На паузе'))
                                       : 'LIVE',
                                   style: const TextStyle(
                                     fontSize: 10,
@@ -1133,7 +1140,7 @@ class _StationCardState extends State<_StationCard> {
                             shape: const CircleBorder(),
                             child: IconButton(
                               key: ValueKey('radio-details-${station.id}'),
-                              tooltip: 'О станции',
+                              tooltip: context.tr('О станции'),
                               onPressed: widget.onOpenDetails,
                               icon: const Icon(
                                 Icons.info_outline_rounded,
@@ -1155,8 +1162,8 @@ class _StationCardState extends State<_StationCard> {
                           child: IconButton.filled(
                             key: ValueKey('radio-play-${station.id}'),
                             tooltip: widget.selected && widget.playing
-                                ? 'Пауза'
-                                : 'Слушать',
+                                ? context.tr('Пауза')
+                                : context.tr('Слушать'),
                             style: IconButton.styleFrom(
                               minimumSize: const Size(42, 42),
                               maximumSize: const Size(42, 42),
@@ -1218,7 +1225,9 @@ class _StationCardState extends State<_StationCard> {
                           child: Row(
                             children: [
                               _TagChip(
-                                label: radioRouteLabel(station.regionRoute),
+                                label: context.tr(
+                                  radioRouteLabel(station.regionRoute),
+                                ),
                                 emphasized: widget.selected,
                               ),
                               if (tags.isNotEmpty) ...[

@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+use accounts::{SpotifyClient, YtAccountClient};
 use chords_provider as chords_core;
 pub use core_models::{
     ArtistRelease, AudioCodec, AudioStreamResult, AuditIssueItem, AutoEqBand, AutoEqModel,
@@ -18,12 +19,12 @@ pub use core_models::{
     ImportMatch, ImportParseResult, ImportReport, LanPlaybackState, LibraryAuditReport,
     LocalScanReport, LyricsBundle, LyricsLine, LyricsPayload, PlaybackHistoryEvent, PodcastEpisode,
     PodcastFeed, PodcastShow, QualityProfile, RadioRecordingStatus, RadioStation, RegionRoute,
-    ReleaseInfo, RouteClass, RouteDecision, ScanIssue, StorageEntry, StorageReport,
-    StreamRecordingConfig, SyncDocument, SyncKeyMaterial, SyncSession, TasteProfile, TimeRange,
-    TrackFeatures, UpdateCheck, UpdateDownload, VocalMode, VpnMode, VpnNodeSummary, VpnState,
-    VpnStatus, WaveConfig, WaveMood, WavePlan, WrappedItem, WrappedStats,
+    ReleaseInfo, RouteClass, RouteDecision, ScanIssue, ServicePlaylistImport, StorageEntry,
+    StorageReport, StreamRecordingConfig, SyncDocument, SyncKeyMaterial, SyncSession, TasteProfile,
+    TimeRange, TrackFeatures, UpdateCheck, UpdateDownload, VocalMode, VpnMode, VpnNodeSummary,
+    VpnState, VpnStatus, WaveConfig, WaveMood, WavePlan, WrappedItem, WrappedStats,
 };
-use deezer_full::DeezerFullSource;
+use deezer_full::{DeezerFullSource, DeezerSession};
 use downloader as downloader_core;
 use dsp as dsp_core;
 use lyrics as lyrics_core;
@@ -583,6 +584,18 @@ pub struct _DeepLinkInfo {
     pub id: String,
 }
 
+#[flutter_rust_bridge::frb(mirror(ServicePlaylistImport))]
+pub struct _ServicePlaylistImport {
+    pub service: String,
+    pub kind: String,
+    pub id: String,
+    pub name: String,
+    pub owner: Option<String>,
+    pub description: Option<String>,
+    pub cover_url: Option<String>,
+    pub tracks: Vec<CanonicalTrack>,
+}
+
 #[flutter_rust_bridge::frb(mirror(StorageEntry))]
 pub struct _StorageEntry {
     pub path: String,
@@ -805,6 +818,7 @@ fn crash_log_dir() -> &'static Mutex<Option<PathBuf>> {
 // and are supplied by the client from secure storage; they never reach SQLite, logs or errors.
 // ---------------------------------------------------------------------------------------------
 
+use crate::accounts_state::AccountsRuntime;
 use crate::sources_state::SourcesRuntime;
 
 static SOURCES_RUNTIME: OnceLock<std::sync::RwLock<SourcesRuntime>> = OnceLock::new();
@@ -1967,6 +1981,22 @@ pub fn qobuz_logout() -> String {
     sources_status_json()
 }
 
+/// Returns the stored Deezer session or a clear login error.
+fn stored_deezer_session() -> Result<DeezerSession, String> {
+    sources_runtime()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .deezer_session
+        .clone()
+        .ok_or_else(|| "Deezer: войдите в аккаунт в настройках источников".to_string())
+}
+
+/// `limit` clamp shared by library/account listings (`1..=1000`).
+fn library_limit(limit: u32) -> usize {
+    const MAX_LIBRARY_LIMIT: u32 = 1000;
+    limit.clamp(1, MAX_LIBRARY_LIMIT) as usize
+}
+
 /// Fetches the stored Deezer Flow radio tracks (`limit` is clamped to 1..=50).
 #[flutter_rust_bridge::frb]
 pub async fn deezer_flow_tracks(
@@ -1974,21 +2004,158 @@ pub async fn deezer_flow_tracks(
     mode: VpnMode,
     socks_port: Option<u16>,
 ) -> Result<Vec<CanonicalTrack>, String> {
-    let session = {
-        sources_runtime()
-            .read()
-            .unwrap_or_else(|e| e.into_inner())
-            .deezer_session
-            .clone()
-    };
-    let Some(session) = session else {
-        return Err("Deezer: войдите в аккаунт в настройках источников".into());
-    };
+    let session = stored_deezer_session()?;
     let client = network_client(mode, socks_port)?;
     deezer_full::deezer_flow_tracks(&client, &session, limit.clamp(1, 50) as usize).await
 }
 
+/// Deezer Flow tuners as JSON (`[{"id","title"}]`) for the Wave/Flow tuner picker.
+#[flutter_rust_bridge::frb]
+pub async fn deezer_flow_tuners_json(
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    let session = stored_deezer_session()?;
+    let client = network_client(mode, socks_port)?;
+    let tuners = deezer_full::deezer_flow_tuners(&client, &session).await?;
+    serde_json::to_string(&tuners)
+        .map_err(|e| format!("Deezer: не удалось сериализовать тюнеры ({e})"))
+}
+
+/// Fetches Deezer Flow tracks for an optional tuner id (`limit` is clamped to 1..=50).
+#[flutter_rust_bridge::frb]
+pub async fn deezer_flow_tracks_with_tuner(
+    limit: u32,
+    tuner: Option<String>,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Vec<CanonicalTrack>, String> {
+    let session = stored_deezer_session()?;
+    let client = network_client(mode, socks_port)?;
+    let tuner = tuner
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    deezer_full::deezer_flow_tracks_with_tuner(
+        &client,
+        &session,
+        tuner,
+        limit.clamp(1, 50) as usize,
+    )
+    .await
+}
+
+/// Fetches the signed-in Deezer user's favorite tracks.
+#[flutter_rust_bridge::frb]
+pub async fn deezer_fetch_favorites(
+    limit: u32,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Vec<CanonicalTrack>, String> {
+    let session = stored_deezer_session()?;
+    let client = network_client(mode, socks_port)?;
+    deezer_full::deezer_fetch_favorites(&client, &session, library_limit(limit)).await
+}
+
+/// Fetches the signed-in Deezer user's playlists as a JSON array (`DeezerPlaylistInfo`).
+#[flutter_rust_bridge::frb]
+pub async fn deezer_fetch_playlists_json(
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    let session = stored_deezer_session()?;
+    let client = network_client(mode, socks_port)?;
+    let playlists = deezer_full::deezer_fetch_playlists(&client, &session).await?;
+    serde_json::to_string(&playlists)
+        .map_err(|e| format!("Deezer: не удалось сериализовать плейлисты ({e})"))
+}
+
+/// Fetches the tracks of one Deezer playlist.
+#[flutter_rust_bridge::frb]
+pub async fn deezer_fetch_playlist_tracks(
+    playlist_id: String,
+    limit: u32,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Vec<CanonicalTrack>, String> {
+    let session = stored_deezer_session()?;
+    let client = network_client(mode, socks_port)?;
+    deezer_full::deezer_fetch_playlist_tracks(
+        &client,
+        &session,
+        playlist_id.trim(),
+        library_limit(limit),
+    )
+    .await
+}
+
+/// Adds or removes a Deezer track from the user's favorites.
+#[flutter_rust_bridge::frb]
+pub async fn deezer_set_favorite(
+    track_id: String,
+    liked: bool,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<(), String> {
+    let session = stored_deezer_session()?;
+    let client = network_client(mode, socks_port)?;
+    deezer_full::deezer_set_favorite(&client, &session, track_id.trim(), liked).await
+}
+
+/// Creates a Deezer playlist from optional track ids and returns the new playlist id.
+#[flutter_rust_bridge::frb]
+pub async fn deezer_create_playlist(
+    title: String,
+    track_ids: Vec<String>,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    let session = stored_deezer_session()?;
+    let client = network_client(mode, socks_port)?;
+    deezer_full::deezer_create_playlist(&client, &session, title.trim(), &track_ids).await
+}
+
+/// Adds tracks to an existing Deezer playlist.
+#[flutter_rust_bridge::frb]
+pub async fn deezer_add_to_playlist(
+    playlist_id: String,
+    track_ids: Vec<String>,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<(), String> {
+    let session = stored_deezer_session()?;
+    let client = network_client(mode, socks_port)?;
+    deezer_full::deezer_add_to_playlist(&client, &session, playlist_id.trim(), &track_ids).await
+}
+
+/// Removes tracks from an existing Deezer playlist.
+#[flutter_rust_bridge::frb]
+pub async fn deezer_remove_from_playlist(
+    playlist_id: String,
+    track_ids: Vec<String>,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<(), String> {
+    let session = stored_deezer_session()?;
+    let client = network_client(mode, socks_port)?;
+    deezer_full::deezer_remove_from_playlist(&client, &session, playlist_id.trim(), &track_ids)
+        .await
+}
+
+/// Reports one listen of a Deezer track (playback history/logging).
+#[flutter_rust_bridge::frb]
+pub async fn deezer_log_listen(
+    track_id: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<(), String> {
+    let session = stored_deezer_session()?;
+    let client = network_client(mode, socks_port)?;
+    deezer_full::deezer_log_listen(&client, &session, track_id.trim()).await
+}
+
 /// Parses a Deezer `/chart/0/tracks` response into canonical tracks (hint `deezer`).
+#[cfg(test)]
 fn parse_deezer_chart(value: &Value) -> Vec<CanonicalTrack> {
     let Some(items) = value.get("data").and_then(Value::as_array) else {
         return Vec::new();
@@ -2050,21 +2217,623 @@ fn parse_deezer_chart(value: &Value) -> Vec<CanonicalTrack> {
     out
 }
 
+const CHARTS_LIMIT: u32 = 30;
+
+/// Fetches the current chart for `provider` (`"deezer"` or `"apple"`). Apple Music accepts an
+/// optional two-letter storefront `country` (defaults to `us`). Returns up to 30 tracks.
+#[flutter_rust_bridge::frb]
+pub async fn catalog_charts_provider(
+    provider: String,
+    country: Option<String>,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Vec<CanonicalTrack>, String> {
+    let parsed = sources::charts::ChartProvider::from_str(&provider).ok_or_else(|| {
+        format!(
+            "Чарты: неизвестный провайдер \"{}\" (доступны \"deezer\" и \"apple\")",
+            provider.trim()
+        )
+    })?;
+    let client = network_client(mode, socks_port)?;
+    let country = country
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    sources::charts::fetch_charts(&client, parsed, country, CHARTS_LIMIT).await
+}
+
 /// Deezer global top-30 tracks chart for the Discover screen.
 #[flutter_rust_bridge::frb]
 pub async fn catalog_charts(
     mode: VpnMode,
     socks_port: Option<u16>,
 ) -> Result<Vec<CanonicalTrack>, String> {
+    catalog_charts_provider("deezer".into(), None, mode, socks_port).await
+}
+
+// ---------------------------------------------------------------------------------------------
+// Streaming accounts (Spotify web token pair, YouTube SAPISID cookie)
+// ---------------------------------------------------------------------------------------------
+
+const MAX_ACCOUNT_SECRET_LEN: usize = 4096;
+
+static ACCOUNTS_RUNTIME: OnceLock<std::sync::RwLock<AccountsRuntime>> = OnceLock::new();
+
+fn accounts_runtime() -> &'static std::sync::RwLock<AccountsRuntime> {
+    ACCOUNTS_RUNTIME.get_or_init(|| std::sync::RwLock::new(AccountsRuntime::default()))
+}
+
+fn set_accounts_runtime(mutate: impl FnOnce(&mut AccountsRuntime)) {
+    let mut guard = accounts_runtime()
+        .write()
+        .unwrap_or_else(|e| e.into_inner());
+    mutate(&mut guard);
+}
+
+fn accounts_runtime_snapshot() -> AccountsRuntime {
+    accounts_runtime()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// Validates an opaque account secret (cookie value / key): trims it, rejects control characters,
+/// whitespace and values longer than 4096 chars. Empty input yields `None`.
+fn validate_account_secret(raw: &str, label: &str) -> Result<Option<String>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.len() > MAX_ACCOUNT_SECRET_LEN {
+        return Err(format!(
+            "{label}: значение слишком длинное (максимум {MAX_ACCOUNT_SECRET_LEN} символов)"
+        ));
+    }
+    if trimmed.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(format!(
+            "{label}: значение не должно содержать пробелы и управляющие символы"
+        ));
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+fn youtube_error(message: String) -> String {
+    if message.starts_with("YouTube:") {
+        message
+    } else {
+        format!("YouTube: {message}")
+    }
+}
+
+/// Validates and stores Spotify (`sp_dc`, optional `sp_key`) and YouTube (cookie header)
+/// credentials without any network I/O. Changing credentials clears the cached profile/error for
+/// that provider. Returns the same JSON as [`accounts_status_json`].
+#[flutter_rust_bridge::frb]
+pub async fn accounts_configure(
+    spotify_sp_dc: String,
+    spotify_sp_key: String,
+    youtube_cookie: String,
+) -> Result<String, String> {
+    let sp_dc = validate_account_secret(&spotify_sp_dc, "Spotify sp_dc")?;
+    let sp_key = validate_account_secret(&spotify_sp_key, "Spotify sp_key")?;
+    // Without `sp_dc` the Spotify account is cleared; a stray `sp_key` is discarded with it.
+    let sp_key = if sp_dc.is_none() { None } else { sp_key };
+    let cookie_input = youtube_cookie.trim();
+    let youtube_cookie = if cookie_input.is_empty() {
+        None
+    } else {
+        Some(accounts::validate_cookie(cookie_input).map_err(youtube_error)?)
+    };
+    let mut spotify_changed = false;
+    set_accounts_runtime(|runtime| {
+        spotify_changed = runtime.spotify_sp_dc != sp_dc || runtime.spotify_sp_key != sp_key;
+        if spotify_changed {
+            runtime.spotify_sp_dc = sp_dc;
+            runtime.spotify_sp_key = sp_key;
+            runtime.spotify_profile = None;
+            runtime.spotify_error = None;
+        }
+        let youtube_changed = runtime.youtube_cookie != youtube_cookie;
+        if youtube_changed {
+            runtime.youtube_cookie = youtube_cookie;
+            runtime.yt_profile = None;
+            runtime.yt_error = None;
+        }
+    });
+    if spotify_changed {
+        // Changed or cleared Spotify credentials must never reuse a cached TOTP secret or access
+        // token of the previous cookie pair.
+        accounts::clear_spotify_auth_cache();
+    }
+    Ok(accounts_status_json())
+}
+
+/// Account configuration status as JSON. Never fails.
+#[flutter_rust_bridge::frb(sync)]
+pub fn accounts_status_json() -> String {
+    let runtime = accounts_runtime_snapshot();
+    let (spotify_display_name, spotify_user_id) = match runtime.spotify_profile.as_ref() {
+        Some(profile) => (profile.display_name.clone(), Some(profile.id.clone())),
+        None => (None, None),
+    };
+    let (yt_name, yt_photo_url) = match runtime.yt_profile.as_ref() {
+        Some(profile) => (Some(profile.name.clone()), profile.photo_url.clone()),
+        None => (None, None),
+    };
+    let value = serde_json::json!({
+        "spotify": {
+            "configured": runtime.spotify_sp_dc.is_some(),
+            "display_name": spotify_display_name,
+            "user_id": spotify_user_id,
+            "error": runtime.spotify_error.clone(),
+        },
+        "youtube": {
+            "configured": runtime.youtube_cookie.is_some(),
+            "name": yt_name,
+            "photo_url": yt_photo_url,
+            "error": runtime.yt_error.clone(),
+        },
+    });
+    serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string())
+}
+
+fn stored_spotify_credentials() -> Result<(String, Option<String>), String> {
+    let runtime = accounts_runtime_snapshot();
+    let Some(sp_dc) = runtime.spotify_sp_dc else {
+        return Err("Spotify: войдите в аккаунт".to_string());
+    };
+    Ok((sp_dc, runtime.spotify_sp_key))
+}
+
+fn stored_youtube_cookie() -> Result<String, String> {
+    accounts_runtime_snapshot()
+        .youtube_cookie
+        .ok_or_else(|| "YouTube: войдите в аккаунт".to_string())
+}
+
+fn record_spotify_result<T>(result: Result<T, String>) -> Result<T, String> {
+    match result {
+        Ok(value) => {
+            set_accounts_runtime(|runtime| runtime.spotify_error = None);
+            Ok(value)
+        }
+        Err(message) => {
+            set_accounts_runtime(|runtime| runtime.spotify_error = Some(message.clone()));
+            Err(message)
+        }
+    }
+}
+
+fn record_youtube_result<T>(result: Result<T, String>) -> Result<T, String> {
+    match result {
+        Ok(value) => {
+            set_accounts_runtime(|runtime| runtime.yt_error = None);
+            Ok(value)
+        }
+        Err(message) => {
+            let message = youtube_error(message);
+            set_accounts_runtime(|runtime| runtime.yt_error = Some(message.clone()));
+            Err(message)
+        }
+    }
+}
+
+/// Logs in to Spotify with the web-player cookie pair (`sp_dc`, optional `sp_key`), verifies the
+/// token via the profile endpoint, stores credentials/profile and returns the profile JSON.
+#[flutter_rust_bridge::frb]
+pub async fn spotify_login(
+    sp_dc: String,
+    sp_key: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    let sp_dc = validate_account_secret(&sp_dc, "Spotify sp_dc")?
+        .ok_or_else(|| "Spotify: укажите sp_dc cookie".to_string())?;
+    let sp_key = validate_account_secret(&sp_key, "Spotify sp_key")?;
+    // A different cookie pair than the stored one must not inherit the cached TOTP secret or
+    // access token of the previous account.
+    let stored = accounts_runtime_snapshot();
+    let credentials_changed =
+        stored.spotify_sp_dc.as_deref() != Some(sp_dc.as_str()) || stored.spotify_sp_key != sp_key;
+    if credentials_changed {
+        accounts::clear_spotify_auth_cache();
+    }
+    let network = network_client(mode, socks_port)?;
+    let client = SpotifyClient::new(network, &sp_dc, sp_key.as_deref()).await;
+    match client.profile().await {
+        Ok(profile) => {
+            let json = serde_json::to_string(&profile)
+                .map_err(|e| format!("Spotify: не удалось сериализовать профиль ({e})"))?;
+            set_accounts_runtime(|runtime| {
+                runtime.spotify_sp_dc = Some(sp_dc);
+                runtime.spotify_sp_key = sp_key;
+                runtime.spotify_profile = Some(profile);
+                runtime.spotify_error = None;
+            });
+            Ok(json)
+        }
+        Err(message) => {
+            set_accounts_runtime(|runtime| runtime.spotify_error = Some(message.clone()));
+            Err(message)
+        }
+    }
+}
+
+/// Clears stored Spotify credentials, cached profile and error; returns [`accounts_status_json`].
+#[flutter_rust_bridge::frb(sync)]
+pub fn spotify_logout() -> String {
+    set_accounts_runtime(|runtime| {
+        runtime.spotify_sp_dc = None;
+        runtime.spotify_sp_key = None;
+        runtime.spotify_profile = None;
+        runtime.spotify_error = None;
+    });
+    // Logging out drops the process-wide Spotify TOTP/token cache as well.
+    accounts::clear_spotify_auth_cache();
+    accounts_status_json()
+}
+
+/// Fetches (and caches in the runtime) the signed-in Spotify profile as JSON.
+#[flutter_rust_bridge::frb]
+pub async fn spotify_profile(mode: VpnMode, socks_port: Option<u16>) -> Result<String, String> {
+    let (sp_dc, sp_key) = stored_spotify_credentials()?;
+    let result = async {
+        let network = network_client(mode, socks_port)?;
+        let client = SpotifyClient::new(network, &sp_dc, sp_key.as_deref()).await;
+        let profile = client.profile().await?;
+        let json = serde_json::to_string(&profile)
+            .map_err(|e| format!("Spotify: не удалось сериализовать профиль ({e})"))?;
+        set_accounts_runtime(|runtime| runtime.spotify_profile = Some(profile));
+        Ok(json)
+    }
+    .await;
+    record_spotify_result(result)
+}
+
+/// Fetches the signed-in Spotify user's saved ("Liked Songs") tracks.
+#[flutter_rust_bridge::frb]
+pub async fn spotify_saved_tracks(
+    limit: u32,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Vec<CanonicalTrack>, String> {
+    let (sp_dc, sp_key) = stored_spotify_credentials()?;
+    let result = async {
+        let network = network_client(mode, socks_port)?;
+        let client = SpotifyClient::new(network, &sp_dc, sp_key.as_deref()).await;
+        client.saved_tracks(library_limit(limit)).await
+    }
+    .await;
+    record_spotify_result(result)
+}
+
+/// Fetches the signed-in Spotify user's playlists as a JSON array (`SpotifyPlaylistInfo`).
+#[flutter_rust_bridge::frb]
+pub async fn spotify_playlists_json(
+    limit: u32,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    let (sp_dc, sp_key) = stored_spotify_credentials()?;
+    let result = async {
+        let network = network_client(mode, socks_port)?;
+        let client = SpotifyClient::new(network, &sp_dc, sp_key.as_deref()).await;
+        let playlists = client.playlists(library_limit(limit)).await?;
+        serde_json::to_string(&playlists)
+            .map_err(|e| format!("Spotify: не удалось сериализовать плейлисты ({e})"))
+    }
+    .await;
+    record_spotify_result(result)
+}
+
+/// Fetches the tracks of one Spotify playlist (id, URI or URL).
+#[flutter_rust_bridge::frb]
+pub async fn spotify_playlist_tracks(
+    playlist_id: String,
+    limit: u32,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Vec<CanonicalTrack>, String> {
+    let (sp_dc, sp_key) = stored_spotify_credentials()?;
+    let result = async {
+        let network = network_client(mode, socks_port)?;
+        let client = SpotifyClient::new(network, &sp_dc, sp_key.as_deref()).await;
+        client
+            .playlist_tracks(playlist_id.trim(), library_limit(limit))
+            .await
+    }
+    .await;
+    record_spotify_result(result)
+}
+
+/// Track recommendations from seed track/artist ids (at least one seed required).
+#[flutter_rust_bridge::frb]
+pub async fn spotify_recommendations(
+    seed_tracks: Vec<String>,
+    seed_artists: Vec<String>,
+    limit: u32,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Vec<CanonicalTrack>, String> {
+    let (sp_dc, sp_key) = stored_spotify_credentials()?;
+    let result = async {
+        let network = network_client(mode, socks_port)?;
+        let client = SpotifyClient::new(network, &sp_dc, sp_key.as_deref()).await;
+        client
+            .recommendations(&seed_tracks, &seed_artists, library_limit(limit))
+            .await
+    }
+    .await;
+    record_spotify_result(result)
+}
+
+/// Canvas (looping video) URL for a Spotify track, when one exists.
+#[flutter_rust_bridge::frb]
+pub async fn spotify_canvas_url(
+    track_id: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Option<String>, String> {
+    let (sp_dc, sp_key) = stored_spotify_credentials()?;
+    let result = async {
+        let network = network_client(mode, socks_port)?;
+        let client = SpotifyClient::new(network, &sp_dc, sp_key.as_deref()).await;
+        client.canvas_url(track_id.trim()).await
+    }
+    .await;
+    record_spotify_result(result)
+}
+
+/// Spotify color-lyrics for a track as JSON (`{synced,sync_type,language,lines:[...]}`), when
+/// available.
+#[flutter_rust_bridge::frb]
+pub async fn spotify_lyrics_json(
+    track_id: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Option<String>, String> {
+    let (sp_dc, sp_key) = stored_spotify_credentials()?;
+    let result = async {
+        let network = network_client(mode, socks_port)?;
+        let client = SpotifyClient::new(network, &sp_dc, sp_key.as_deref()).await;
+        match client.lyrics(track_id.trim()).await? {
+            Some(lyrics) => serde_json::to_string(&lyrics)
+                .map(Some)
+                .map_err(|e| format!("Spotify: не удалось сериализовать текст ({e})")),
+            None => Ok(None),
+        }
+    }
+    .await;
+    record_spotify_result(result)
+}
+
+/// Adds or removes a track from the signed-in Spotify user's saved tracks.
+#[flutter_rust_bridge::frb]
+pub async fn spotify_set_saved(
+    track_id: String,
+    saved: bool,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<(), String> {
+    let (sp_dc, sp_key) = stored_spotify_credentials()?;
+    let result = async {
+        let network = network_client(mode, socks_port)?;
+        let client = SpotifyClient::new(network, &sp_dc, sp_key.as_deref()).await;
+        client.set_saved(track_id.trim(), saved).await
+    }
+    .await;
+    record_spotify_result(result)
+}
+
+/// Logs in to YouTube Music with a browser cookie header (`Cookie:` prefix optional) containing
+/// `SAPISID` or `__Secure-3PAPISID`, verifies it via the account profile, stores cookie/profile
+/// and returns the profile JSON (`{name,photo_url}`).
+#[flutter_rust_bridge::frb]
+pub async fn youtube_login(
+    cookie: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    let trimmed = cookie.trim();
+    if trimmed.is_empty() {
+        return Err("YouTube: вставьте cookie из браузера".into());
+    }
+    let normalized = accounts::validate_cookie(trimmed).map_err(youtube_error)?;
+    let network = network_client(mode, socks_port)?;
+    let client = YtAccountClient::new(network, &normalized).map_err(youtube_error)?;
+    match client.profile().await {
+        Ok(profile) => {
+            let json = serde_json::to_string(&profile)
+                .map_err(|e| format!("YouTube: не удалось сериализовать профиль ({e})"))?;
+            set_accounts_runtime(|runtime| {
+                runtime.youtube_cookie = Some(normalized);
+                runtime.yt_profile = Some(profile);
+                runtime.yt_error = None;
+            });
+            Ok(json)
+        }
+        Err(message) => {
+            let message = youtube_error(message);
+            set_accounts_runtime(|runtime| runtime.yt_error = Some(message.clone()));
+            Err(message)
+        }
+    }
+}
+
+/// Clears the stored YouTube cookie, cached profile and error; returns [`accounts_status_json`].
+#[flutter_rust_bridge::frb(sync)]
+pub fn youtube_logout() -> String {
+    set_accounts_runtime(|runtime| {
+        runtime.youtube_cookie = None;
+        runtime.yt_profile = None;
+        runtime.yt_error = None;
+    });
+    accounts_status_json()
+}
+
+/// Fetches (and caches in the runtime) the signed-in YouTube profile as JSON.
+#[flutter_rust_bridge::frb]
+pub async fn youtube_profile(mode: VpnMode, socks_port: Option<u16>) -> Result<String, String> {
+    let cookie = stored_youtube_cookie()?;
+    let result = async {
+        let network = network_client(mode, socks_port)?;
+        let client = YtAccountClient::new(network, &cookie).map_err(youtube_error)?;
+        let profile = client.profile().await?;
+        let json = serde_json::to_string(&profile)
+            .map_err(|e| format!("YouTube: не удалось сериализовать профиль ({e})"))?;
+        set_accounts_runtime(|runtime| runtime.yt_profile = Some(profile));
+        Ok(json)
+    }
+    .await;
+    record_youtube_result(result)
+}
+
+/// Fetches the signed-in YouTube account's liked songs.
+#[flutter_rust_bridge::frb]
+pub async fn youtube_liked_songs(
+    limit: u32,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Vec<CanonicalTrack>, String> {
+    let cookie = stored_youtube_cookie()?;
+    let result = async {
+        let network = network_client(mode, socks_port)?;
+        let client = YtAccountClient::new(network, &cookie).map_err(youtube_error)?;
+        client.liked_songs(library_limit(limit)).await
+    }
+    .await;
+    record_youtube_result(result)
+}
+
+/// Fetches the signed-in YouTube account's playlists as a JSON array (`YtPlaylistInfo`).
+#[flutter_rust_bridge::frb]
+pub async fn youtube_playlists_json(
+    limit: u32,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    let cookie = stored_youtube_cookie()?;
+    let result = async {
+        let network = network_client(mode, socks_port)?;
+        let client = YtAccountClient::new(network, &cookie).map_err(youtube_error)?;
+        let playlists = client.playlists(library_limit(limit)).await?;
+        serde_json::to_string(&playlists)
+            .map_err(|e| format!("YouTube: не удалось сериализовать плейлисты ({e})"))
+    }
+    .await;
+    record_youtube_result(result)
+}
+
+/// Fetches the tracks of one YouTube Music playlist (`VL` prefix is optional).
+#[flutter_rust_bridge::frb]
+pub async fn youtube_playlist_tracks(
+    playlist_id: String,
+    limit: u32,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Vec<CanonicalTrack>, String> {
+    let cookie = stored_youtube_cookie()?;
+    let result = async {
+        let network = network_client(mode, socks_port)?;
+        let client = YtAccountClient::new(network, &cookie).map_err(youtube_error)?;
+        client
+            .playlist_tracks(playlist_id.trim(), library_limit(limit))
+            .await
+    }
+    .await;
+    record_youtube_result(result)
+}
+
+/// Fetches the signed-in YouTube account's recently played history.
+#[flutter_rust_bridge::frb]
+pub async fn youtube_history(
+    limit: u32,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Vec<CanonicalTrack>, String> {
+    let cookie = stored_youtube_cookie()?;
+    let result = async {
+        let network = network_client(mode, socks_port)?;
+        let client = YtAccountClient::new(network, &cookie).map_err(youtube_error)?;
+        client.history(library_limit(limit)).await
+    }
+    .await;
+    record_youtube_result(result)
+}
+
+/// Likes or unlikes a YouTube video for the signed-in account.
+#[flutter_rust_bridge::frb]
+pub async fn youtube_set_liked(
+    video_id: String,
+    liked: bool,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<(), String> {
+    let cookie = stored_youtube_cookie()?;
+    let result = async {
+        let network = network_client(mode, socks_port)?;
+        let client = YtAccountClient::new(network, &cookie).map_err(youtube_error)?;
+        client.set_liked(video_id.trim(), liked).await
+    }
+    .await;
+    record_youtube_result(result)
+}
+
+// ---------------------------------------------------------------------------------------------
+// YouTube channel RSS + external service playlist import
+// ---------------------------------------------------------------------------------------------
+
+/// Fetches the latest uploads of a YouTube channel (id, URL, `@handle`, `/c/` or `/user/` link)
+/// through its public Atom feed. Returns up to 50 entries.
+#[flutter_rust_bridge::frb]
+pub async fn youtube_rss_fetch(
+    input: String,
+    limit: u32,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Vec<CanonicalTrack>, String> {
     let client = network_client(mode, socks_port)?;
-    let cfg = endpoints();
-    let base = base_for(&cfg, "deezer", "https://api.deezer.com");
-    let url = format!("{base}/chart/0/tracks?limit=30");
-    let value = client
-        .get_json(&url)
+    let (_channel, tracks) = sources::fetch_youtube_channel(&client, &input, limit.clamp(1, 50))
         .await
-        .map_err(|e| format!("Deezer charts: {e}"))?;
-    Ok(parse_deezer_chart(&value))
+        .map_err(|e| format!("YouTube RSS: {e}"))?;
+    Ok(tracks)
+}
+
+/// Imports a public playlist/album/track link from Spotify, Apple Music, Deezer, Tidal or Amazon
+/// Music into a normalized [`ServicePlaylistImport`].
+#[flutter_rust_bridge::frb]
+pub async fn import_service_playlist(
+    input: String,
+    limit: u32,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<ServicePlaylistImport, String> {
+    let trimmed = input.trim();
+    if trimmed.is_empty() {
+        return Err("Импорт: вставьте ссылку на плейлист или трек".into());
+    }
+    let client = network_client(mode, socks_port)?;
+    let imported = sources::service_import::import_service_playlist(&client, trimmed, limit)
+        .await
+        .map_err(|e| format!("Импорт: {e}"))?;
+    Ok(ServicePlaylistImport {
+        service: imported.service.as_str().to_string(),
+        kind: imported.kind,
+        id: imported.id,
+        name: imported.name,
+        owner: imported.owner,
+        description: imported.description,
+        cover_url: imported.cover_url,
+        tracks: imported.tracks,
+    })
+}
+
+/// Detects a supported service link synchronously (no network). Returns JSON
+/// `{"service","kind","id","storefront"}` or `None` for unsupported input.
+#[flutter_rust_bridge::frb(sync)]
+pub fn detect_service_link_json(input: String) -> Option<String> {
+    let link = sources::service_import::detect_service_link(&input)?;
+    serde_json::to_string(&link).ok()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -4534,6 +5303,44 @@ pub fn radio_fpcalc_json(path: String) -> Result<String, String> {
     radio_engine::fingerprint_file_json(Path::new(&path))
 }
 
+/// Computes the built-in Chromaprint fingerprint from mono 16-bit little-endian PCM captured
+/// from the microphone (no `fpcalc` binary) and returns `{"fingerprint":"...","duration_s":N}`.
+/// Rejects empty/odd-length buffers, unsupported sample rates and buffers over 60 seconds.
+#[flutter_rust_bridge::frb]
+pub async fn mic_fingerprint_pcm_json(
+    pcm_le_bytes: Vec<u8>,
+    sample_rate: u32,
+) -> Result<String, String> {
+    if pcm_le_bytes.is_empty() {
+        return Err("микрофон: пустая запись".to_string());
+    }
+    if pcm_le_bytes.len() % 2 != 0 {
+        return Err("микрофон: некорректный PCM-буфер (нечётная длина)".to_string());
+    }
+    if !(8_000..=192_000).contains(&sample_rate) {
+        return Err(format!(
+            "микрофон: неподдерживаемая частота дискретизации {sample_rate}"
+        ));
+    }
+    let samples: Vec<i16> = pcm_le_bytes
+        .chunks_exact(2)
+        .map(|chunk| i16::from_le_bytes([chunk[0], chunk[1]]))
+        .collect();
+    let seconds = samples.len() as f64 / f64::from(sample_rate);
+    if seconds < 1.0 {
+        return Err("микрофон: запись слишком короткая (нужно не менее 1 секунды)".to_string());
+    }
+    if seconds > 60.5 {
+        return Err("микрофон: запись слишком длинная (максимум 60 секунд)".to_string());
+    }
+    let fingerprint = radio_engine::fingerprint_pcm_i16(&samples, sample_rate)?;
+    Ok(serde_json::json!({
+        "fingerprint": fingerprint,
+        "duration_s": seconds.round().max(1.0) as u32,
+    })
+    .to_string())
+}
+
 /// Looks up a Chromaprint fingerprint on AcoustID. Requires a real AcoustID application API key;
 /// an optional personal user key is sent as `user=<key>` (error 21 mapped to a clear message).
 pub async fn acoustid_lookup_json(
@@ -5790,7 +6597,7 @@ mod tests {
         set_sources_runtime(|runtime| *runtime = SourcesRuntime::default());
     }
 
-    use deezer_full::{DeezerAccountInfo, DeezerSession};
+    use deezer_full::DeezerAccountInfo;
 
     fn test_deezer_session() -> DeezerSession {
         DeezerSession {
@@ -6511,5 +7318,551 @@ mod tests {
         assert_eq!(limited.len(), 1);
         let zero = merge_catalog_tracks(vec![deezer], vec![], "Around the World", 0);
         assert_eq!(zero.len(), 1);
+    }
+
+    // ---- Accounts, charts, RSS and service import -------------------------------------------
+
+    fn reset_accounts_runtime() {
+        set_accounts_runtime(|runtime| *runtime = AccountsRuntime::default());
+    }
+
+    #[test]
+    fn accounts_configure_validates_and_serializes_runtime_state() {
+        let _guard = runtime_test_lock();
+        reset_accounts_runtime();
+
+        let status: Value = serde_json::from_str(&accounts_status_json()).unwrap();
+        assert_eq!(
+            status,
+            serde_json::json!({
+                "spotify": {
+                    "configured": false,
+                    "display_name": null,
+                    "user_id": null,
+                    "error": null
+                },
+                "youtube": {
+                    "configured": false,
+                    "name": null,
+                    "photo_url": null,
+                    "error": null
+                }
+            })
+        );
+
+        // Spotify sp_dc rejects whitespace/control chars and overly long values.
+        let bad_sp_dc =
+            block_on(accounts_configure("bad dc".into(), "".into(), "".into())).unwrap_err();
+        assert!(bad_sp_dc.contains("Spotify sp_dc"), "{bad_sp_dc}");
+        let long_sp_dc =
+            block_on(accounts_configure("a".repeat(4097), "".into(), "".into())).unwrap_err();
+        assert!(long_sp_dc.contains("Spotify sp_dc"), "{long_sp_dc}");
+        let bad_sp_key = block_on(accounts_configure(
+            "sp-dc-value".into(),
+            "bad key".into(),
+            "".into(),
+        ))
+        .unwrap_err();
+        assert!(bad_sp_key.contains("Spotify sp_key"), "{bad_sp_key}");
+
+        // YouTube cookie must contain SAPISID/__Secure-3PAPISID and be a single line.
+        let bad_cookie = block_on(accounts_configure(
+            "".into(),
+            "".into(),
+            "PREF=tz=UTC".into(),
+        ))
+        .unwrap_err();
+        assert!(bad_cookie.starts_with("YouTube: "), "{bad_cookie}");
+        let multiline = block_on(accounts_configure(
+            "".into(),
+            "".into(),
+            "SAPISID=abc\nPREF=x".into(),
+        ))
+        .unwrap_err();
+        assert!(multiline.starts_with("YouTube: "), "{multiline}");
+
+        // Failed validation leaves the runtime untouched.
+        let after_errors: Value = serde_json::from_str(&accounts_status_json()).unwrap();
+        assert_eq!(after_errors["spotify"]["configured"], false);
+        assert_eq!(after_errors["youtube"]["configured"], false);
+
+        // Valid input is normalized and stored.
+        let configured = block_on(accounts_configure(
+            " sp-dc-value ".into(),
+            " sp-key-value ".into(),
+            "Cookie: SAPISID=abc123; PREF=tz=UTC".into(),
+        ))
+        .expect("valid account configuration");
+        let status: Value = serde_json::from_str(&configured).unwrap();
+        assert_eq!(status["spotify"]["configured"], true);
+        assert_eq!(status["spotify"]["error"], Value::Null);
+        assert_eq!(status["youtube"]["configured"], true);
+        assert_eq!(status["youtube"]["error"], Value::Null);
+        let runtime = accounts_runtime_snapshot();
+        assert_eq!(runtime.spotify_sp_dc.as_deref(), Some("sp-dc-value"));
+        assert_eq!(runtime.spotify_sp_key.as_deref(), Some("sp-key-value"));
+        assert_eq!(
+            runtime.youtube_cookie.as_deref(),
+            Some("SAPISID=abc123; PREF=tz=UTC")
+        );
+
+        // Same credentials keep a cached profile/error; changed credentials clear them.
+        set_accounts_runtime(|runtime| {
+            runtime.spotify_profile = Some(accounts::SpotifyProfile {
+                id: "user-1".into(),
+                display_name: Some("Tester".into()),
+                email: Some("tester@example.com".into()),
+                image_url: None,
+            });
+            runtime.spotify_error = Some("старая ошибка Spotify".into());
+            runtime.yt_profile = Some(accounts::YtProfile {
+                name: "YT Tester".into(),
+                photo_url: Some("https://example.invalid/avatar.jpg".into()),
+            });
+            runtime.yt_error = Some("старая ошибка YouTube".into());
+        });
+        let same = block_on(accounts_configure(
+            "sp-dc-value".into(),
+            "sp-key-value".into(),
+            "SAPISID=abc123; PREF=tz=UTC".into(),
+        ))
+        .unwrap();
+        let same_status: Value = serde_json::from_str(&same).unwrap();
+        assert_eq!(same_status["spotify"]["display_name"], "Tester");
+        assert_eq!(same_status["spotify"]["user_id"], "user-1");
+        assert_eq!(same_status["spotify"]["error"], "старая ошибка Spotify");
+        assert_eq!(same_status["youtube"]["name"], "YT Tester");
+        assert_eq!(
+            same_status["youtube"]["photo_url"],
+            "https://example.invalid/avatar.jpg"
+        );
+        assert_eq!(same_status["youtube"]["error"], "старая ошибка YouTube");
+
+        let changed = block_on(accounts_configure(
+            "sp-dc-other".into(),
+            "".into(),
+            "SAPISID=other456".into(),
+        ))
+        .unwrap();
+        let changed_status: Value = serde_json::from_str(&changed).unwrap();
+        assert_eq!(changed_status["spotify"]["configured"], true);
+        assert_eq!(changed_status["spotify"]["display_name"], Value::Null);
+        assert_eq!(changed_status["spotify"]["user_id"], Value::Null);
+        assert_eq!(changed_status["spotify"]["error"], Value::Null);
+        assert_eq!(changed_status["youtube"]["configured"], true);
+        assert_eq!(changed_status["youtube"]["name"], Value::Null);
+        assert_eq!(changed_status["youtube"]["photo_url"], Value::Null);
+        assert_eq!(changed_status["youtube"]["error"], Value::Null);
+
+        // Logout helpers clear state and return fresh status JSON.
+        let spotify_out: Value = serde_json::from_str(&spotify_logout()).unwrap();
+        assert_eq!(spotify_out["spotify"]["configured"], false);
+        let youtube_out: Value = serde_json::from_str(&youtube_logout()).unwrap();
+        assert_eq!(youtube_out["youtube"]["configured"], false);
+        let cleared = block_on(accounts_configure("".into(), "".into(), "".into())).unwrap();
+        let cleared_status: Value = serde_json::from_str(&cleared).unwrap();
+        assert_eq!(cleared_status["spotify"]["configured"], false);
+        assert_eq!(cleared_status["youtube"]["configured"], false);
+        let runtime = accounts_runtime_snapshot();
+        assert!(runtime.spotify_sp_dc.is_none());
+        assert!(runtime.spotify_sp_key.is_none());
+        assert!(runtime.youtube_cookie.is_none());
+    }
+
+    #[test]
+    fn accounts_api_require_login_without_network() {
+        let _guard = runtime_test_lock();
+        reset_accounts_runtime();
+        let spotify_error = "Spotify: войдите в аккаунт";
+        let youtube_error = "YouTube: войдите в аккаунт";
+
+        assert_eq!(
+            block_on(spotify_profile(VpnMode::DirectOnly, None)).unwrap_err(),
+            spotify_error
+        );
+        assert_eq!(
+            block_on(spotify_saved_tracks(5, VpnMode::DirectOnly, None)).unwrap_err(),
+            spotify_error
+        );
+        assert_eq!(
+            block_on(spotify_playlists_json(5, VpnMode::DirectOnly, None)).unwrap_err(),
+            spotify_error
+        );
+        assert_eq!(
+            block_on(spotify_playlist_tracks(
+                "abc".into(),
+                5,
+                VpnMode::DirectOnly,
+                None
+            ))
+            .unwrap_err(),
+            spotify_error
+        );
+        assert_eq!(
+            block_on(spotify_recommendations(
+                vec!["track".into()],
+                vec![],
+                5,
+                VpnMode::DirectOnly,
+                None
+            ))
+            .unwrap_err(),
+            spotify_error
+        );
+        assert_eq!(
+            block_on(spotify_canvas_url("t".into(), VpnMode::DirectOnly, None)).unwrap_err(),
+            spotify_error
+        );
+        assert_eq!(
+            block_on(spotify_lyrics_json("t".into(), VpnMode::DirectOnly, None)).unwrap_err(),
+            spotify_error
+        );
+        assert_eq!(
+            block_on(spotify_set_saved(
+                "t".into(),
+                true,
+                VpnMode::DirectOnly,
+                None
+            ))
+            .unwrap_err(),
+            spotify_error
+        );
+
+        assert_eq!(
+            block_on(youtube_profile(VpnMode::DirectOnly, None)).unwrap_err(),
+            youtube_error
+        );
+        assert_eq!(
+            block_on(youtube_liked_songs(5, VpnMode::DirectOnly, None)).unwrap_err(),
+            youtube_error
+        );
+        assert_eq!(
+            block_on(youtube_playlists_json(5, VpnMode::DirectOnly, None)).unwrap_err(),
+            youtube_error
+        );
+        assert_eq!(
+            block_on(youtube_playlist_tracks(
+                "PL1".into(),
+                5,
+                VpnMode::DirectOnly,
+                None
+            ))
+            .unwrap_err(),
+            youtube_error
+        );
+        assert_eq!(
+            block_on(youtube_history(5, VpnMode::DirectOnly, None)).unwrap_err(),
+            youtube_error
+        );
+        assert_eq!(
+            block_on(youtube_set_liked(
+                "vid".into(),
+                true,
+                VpnMode::DirectOnly,
+                None
+            ))
+            .unwrap_err(),
+            youtube_error
+        );
+
+        // Calling account APIs without credentials must not pollute the status error fields.
+        let status: Value = serde_json::from_str(&accounts_status_json()).unwrap();
+        assert_eq!(status["spotify"]["error"], Value::Null);
+        assert_eq!(status["youtube"]["error"], Value::Null);
+    }
+
+    #[test]
+    fn detect_service_link_json_recognizes_supported_links() {
+        let spotify: Value = serde_json::from_str(
+            &detect_service_link_json(
+                "https://open.spotify.com/playlist/37i9dQZF1DXbTxeAdrVG2l?si=abc".into(),
+            )
+            .expect("spotify link"),
+        )
+        .unwrap();
+        assert_eq!(spotify["service"], "spotify");
+        assert_eq!(spotify["kind"], "playlist");
+        assert_eq!(spotify["id"], "37i9dQZF1DXbTxeAdrVG2l");
+        assert_eq!(spotify["storefront"], Value::Null);
+
+        let apple: Value = serde_json::from_str(
+            &detect_service_link_json(
+                "https://music.apple.com/gb/playlist/test/pl.f4d106fed2bd41149aaacabb233eb5eb"
+                    .into(),
+            )
+            .expect("apple link"),
+        )
+        .unwrap();
+        assert_eq!(apple["service"], "apple_music");
+        assert_eq!(apple["kind"], "playlist");
+        assert_eq!(apple["id"], "pl.f4d106fed2bd41149aaacabb233eb5eb");
+        assert_eq!(apple["storefront"], "gb");
+
+        let deezer: Value = serde_json::from_str(
+            &detect_service_link_json("https://www.deezer.com/fr/playlist/3155776842".into())
+                .expect("deezer link"),
+        )
+        .unwrap();
+        assert_eq!(deezer["service"], "deezer");
+        assert_eq!(deezer["kind"], "playlist");
+        assert_eq!(deezer["id"], "3155776842");
+
+        let tidal: Value = serde_json::from_str(
+            &detect_service_link_json(
+                "https://listen.tidal.com/playlist/72d9ce98-87ae-4eea-b470-b72b2f543db0".into(),
+            )
+            .expect("tidal link"),
+        )
+        .unwrap();
+        assert_eq!(tidal["service"], "tidal");
+        assert_eq!(tidal["kind"], "playlist");
+
+        let amazon: Value = serde_json::from_str(
+            &detect_service_link_json(
+                "https://music.amazon.de/playlists/B0DH4YKZRJ?musicTerritory=US".into(),
+            )
+            .expect("amazon link"),
+        )
+        .unwrap();
+        assert_eq!(amazon["service"], "amazon_music");
+        assert_eq!(amazon["kind"], "playlist");
+        assert_eq!(amazon["id"], "B0DH4YKZRJ");
+
+        assert!(detect_service_link_json("https://example.com/playlist/123".into()).is_none());
+        assert!(detect_service_link_json("   ".into()).is_none());
+    }
+
+    #[test]
+    fn import_service_playlist_rejects_bad_input_and_serializes_contract() {
+        let empty = block_on(import_service_playlist(
+            "   ".into(),
+            10,
+            VpnMode::DirectOnly,
+            None,
+        ))
+        .unwrap_err();
+        assert!(empty.starts_with("Импорт: "), "{empty}");
+        let unknown = block_on(import_service_playlist(
+            "https://example.com/not-a-playlist".into(),
+            10,
+            VpnMode::DirectOnly,
+            None,
+        ))
+        .unwrap_err();
+        assert!(unknown.starts_with("Импорт: "), "{unknown}");
+
+        let mut track = CanonicalTrack::new("One More Time", vec!["Daft Punk".into()]);
+        track.source_hints.insert("deezer".into(), "3135556".into());
+        let import = ServicePlaylistImport {
+            service: "deezer".into(),
+            kind: "playlist".into(),
+            id: "3155776842".into(),
+            name: "Discovery".into(),
+            owner: Some("Daft Punk".into()),
+            description: None,
+            cover_url: Some("https://example.invalid/cover.jpg".into()),
+            tracks: vec![track],
+        };
+        let value = serde_json::to_value(&import).unwrap();
+        assert_eq!(value["service"], "deezer");
+        assert_eq!(value["kind"], "playlist");
+        assert_eq!(value["id"], "3155776842");
+        assert_eq!(value["name"], "Discovery");
+        assert_eq!(value["owner"], "Daft Punk");
+        assert_eq!(value["description"], Value::Null);
+        assert_eq!(value["cover_url"], "https://example.invalid/cover.jpg");
+        assert_eq!(value["tracks"][0]["source_hints"]["deezer"], "3135556");
+        let roundtrip: ServicePlaylistImport = serde_json::from_value(value).unwrap();
+        assert_eq!(roundtrip, import);
+    }
+
+    #[test]
+    fn catalog_charts_provider_rejects_unknown_provider() {
+        let error = block_on(catalog_charts_provider(
+            "napster".into(),
+            None,
+            VpnMode::DirectOnly,
+            None,
+        ))
+        .unwrap_err();
+        assert!(error.starts_with("Чарты:"), "{error}");
+        assert!(error.contains("deezer"), "{error}");
+        assert!(error.contains("apple"), "{error}");
+    }
+
+    #[test]
+    fn deezer_extended_functions_require_login_without_network() {
+        let _guard = runtime_test_lock();
+        reset_sources_runtime();
+        const EXPECTED: &str = "Deezer: войдите в аккаунт в настройках источников";
+        assert_eq!(
+            block_on(deezer_flow_tuners_json(VpnMode::DirectOnly, None)).unwrap_err(),
+            EXPECTED
+        );
+        assert_eq!(
+            block_on(deezer_flow_tracks_with_tuner(
+                10,
+                Some("tuner".into()),
+                VpnMode::DirectOnly,
+                None
+            ))
+            .unwrap_err(),
+            EXPECTED
+        );
+        assert_eq!(
+            block_on(deezer_fetch_favorites(10, VpnMode::DirectOnly, None)).unwrap_err(),
+            EXPECTED
+        );
+        assert_eq!(
+            block_on(deezer_fetch_playlists_json(VpnMode::DirectOnly, None)).unwrap_err(),
+            EXPECTED
+        );
+        assert_eq!(
+            block_on(deezer_fetch_playlist_tracks(
+                "123".into(),
+                10,
+                VpnMode::DirectOnly,
+                None
+            ))
+            .unwrap_err(),
+            EXPECTED
+        );
+        assert_eq!(
+            block_on(deezer_set_favorite(
+                "1".into(),
+                true,
+                VpnMode::DirectOnly,
+                None
+            ))
+            .unwrap_err(),
+            EXPECTED
+        );
+        assert_eq!(
+            block_on(deezer_create_playlist(
+                "Title".into(),
+                vec!["1".into()],
+                VpnMode::DirectOnly,
+                None
+            ))
+            .unwrap_err(),
+            EXPECTED
+        );
+        assert_eq!(
+            block_on(deezer_add_to_playlist(
+                "1".into(),
+                vec!["2".into()],
+                VpnMode::DirectOnly,
+                None
+            ))
+            .unwrap_err(),
+            EXPECTED
+        );
+        assert_eq!(
+            block_on(deezer_remove_from_playlist(
+                "1".into(),
+                vec!["2".into()],
+                VpnMode::DirectOnly,
+                None
+            ))
+            .unwrap_err(),
+            EXPECTED
+        );
+        assert_eq!(
+            block_on(deezer_log_listen("1".into(), VpnMode::DirectOnly, None)).unwrap_err(),
+            EXPECTED
+        );
+    }
+
+    #[test]
+    fn account_and_import_endpoints_route_via_split_router() {
+        let cfg = endpoints();
+        let router = SplitRouter::from_config(&cfg);
+        for (url, expected) in [
+            ("https://api.spotify.com/v1/me", RouteClass::EuProxy),
+            (
+                "https://api-partner.spotify.com/pathfinder/v2/query",
+                RouteClass::EuProxy,
+            ),
+            (
+                "https://open.spotify.com/playlist/37i9dQZF1DXbTxeAdrVG2l",
+                RouteClass::EuProxy,
+            ),
+            (
+                "https://api.music.apple.com/v1/catalog/us/playlists/pl.1",
+                RouteClass::RfDirect,
+            ),
+            (
+                "https://rss.applemarketingtools.com/api/v2/us/music/most-played/30/songs.json",
+                RouteClass::RfDirect,
+            ),
+            ("https://listen.tidal.com/playlist/1", RouteClass::EuProxy),
+            ("https://tidal.com/browse/album/1", RouteClass::EuProxy),
+            (
+                "https://music.amazon.de/playlists/B0DH4YKZRJ",
+                RouteClass::EuProxy,
+            ),
+            (
+                "https://music.amazon.com/user-playlists/abc",
+                RouteClass::EuProxy,
+            ),
+            ("https://pipe.deezer.com/api", RouteClass::EuProxy),
+            ("https://auth.deezer.com/login", RouteClass::EuProxy),
+            ("https://media.deezer.com/v1/get_url", RouteClass::EuProxy),
+            (
+                "https://music.youtube.com/youtubei/v1/browse",
+                RouteClass::EuProxy,
+            ),
+        ] {
+            let decision = router.decide(url, VpnMode::Auto);
+            assert_eq!(decision.route_class, expected, "{url}");
+            assert_eq!(decision.via_proxy, expected == RouteClass::EuProxy, "{url}");
+        }
+        for group in [
+            "spotify",
+            "apple_music",
+            "apple_charts",
+            "tidal",
+            "amazon_music",
+            "deezer_media",
+        ] {
+            assert!(cfg.meta.contains_key(group), "missing meta.{group}");
+        }
+        let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let repo_root = manifest_dir.ancestors().nth(3).expect("repository root");
+        let config_bytes = std::fs::read(repo_root.join("config/endpoints_override.json")).unwrap();
+        let assets_bytes =
+            std::fs::read(repo_root.join("app/assets/endpoints_override.json")).unwrap();
+        assert_eq!(
+            config_bytes, assets_bytes,
+            "app/assets copy must match config/endpoints_override.json"
+        );
+    }
+
+    #[test]
+    fn mic_fingerprint_pcm_json_accepts_pcm_and_rejects_invalid_buffers() {
+        let sample_rate = 44_100u32;
+        // Chromaprint needs several seconds of signal to emit sub-fingerprints.
+        let samples = 5 * sample_rate as usize;
+        let mut pcm = Vec::with_capacity(samples * 2);
+        for index in 0..samples {
+            let t = index as f32 / sample_rate as f32;
+            let value = ((2.0 * std::f32::consts::PI * 440.0 * t).sin() * 9_000.0
+                + (2.0 * std::f32::consts::PI * 880.0 * t).sin() * 4_000.0
+                + (t * 1_234.0 * std::f32::consts::TAU).sin() * 3_000.0)
+                .clamp(-32_767.0, 32_767.0) as i16;
+            pcm.extend_from_slice(&value.to_le_bytes());
+        }
+        let json =
+            block_on(mic_fingerprint_pcm_json(pcm.clone(), sample_rate)).expect("fingerprint");
+        let value: Value = serde_json::from_str(&json).unwrap();
+        assert!(value["fingerprint"]
+            .as_str()
+            .is_some_and(|fingerprint| !fingerprint.is_empty()));
+        assert_eq!(value["duration_s"], 5);
+
+        assert!(block_on(mic_fingerprint_pcm_json(Vec::new(), sample_rate)).is_err());
+        assert!(block_on(mic_fingerprint_pcm_json(vec![0, 1, 2], sample_rate)).is_err());
+        assert!(block_on(mic_fingerprint_pcm_json(pcm[..2048].to_vec(), sample_rate)).is_err());
+        assert!(block_on(mic_fingerprint_pcm_json(pcm, 1_000)).is_err());
     }
 }

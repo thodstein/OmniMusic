@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../core/platform_services.dart';
 import '../../widgets/media_tile.dart';
@@ -75,7 +76,7 @@ class HudPage extends ConsumerWidget {
           actions: [
             IconButton(
               key: const ValueKey('hud-expand'),
-              tooltip: 'Вернуть полное окно',
+              tooltip: context.tr('Вернуть полное окно'),
               visualDensity: VisualDensity.compact,
               onPressed: () async {
                 await ref
@@ -114,7 +115,7 @@ class HudPage extends ConsumerWidget {
                     ),
                     const SizedBox(height: OmniSpace.sm),
                     Text(
-                      'Ничего не играет',
+                      context.tr('Ничего не играет'),
                       style: TextStyle(
                         fontSize: 12.5,
                         fontWeight: FontWeight.w600,
@@ -226,7 +227,7 @@ class HudPage extends ConsumerWidget {
                               ),
                               if (compact) ...[
                                 IconButton(
-                                  tooltip: 'Предыдущий трек',
+                                  tooltip: context.tr('Предыдущий трек'),
                                   visualDensity: VisualDensity.compact,
                                   onPressed: controller.previous,
                                   icon: const Icon(
@@ -241,7 +242,7 @@ class HudPage extends ConsumerWidget {
                                   onPressed: controller.togglePlayPause,
                                 ),
                                 IconButton(
-                                  tooltip: 'Следующий трек',
+                                  tooltip: context.tr('Следующий трек'),
                                   visualDensity: VisualDensity.compact,
                                   onPressed: controller.next,
                                   icon: const Icon(
@@ -313,7 +314,7 @@ class HudPage extends ConsumerWidget {
                               mainAxisAlignment: MainAxisAlignment.center,
                               children: [
                                 IconButton(
-                                  tooltip: 'Предыдущий трек',
+                                  tooltip: context.tr('Предыдущий трек'),
                                   onPressed: controller.previous,
                                   icon: const Icon(
                                     Icons.skip_previous_rounded,
@@ -329,7 +330,7 @@ class HudPage extends ConsumerWidget {
                                 ),
                                 const SizedBox(width: OmniSpace.sm),
                                 IconButton(
-                                  tooltip: 'Следующий трек',
+                                  tooltip: context.tr('Следующий трек'),
                                   onPressed: controller.next,
                                   icon: const Icon(
                                     Icons.skip_next_rounded,

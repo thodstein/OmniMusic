@@ -85,8 +85,17 @@ bool isPngBytes(Uint8List bytes) {
 }
 
 /// Paints the card synchronously onto [canvas] (pure layout/paint, easy to unit test).
-void paintShareCard(Canvas canvas, Size size, ShareCardData data) {
+///
+/// Pass [tr] (for example `context.tr`) to localize the fallback title/artist and the fixed
+/// card captions; without it the Russian source strings are painted unchanged.
+void paintShareCard(
+  Canvas canvas,
+  Size size,
+  ShareCardData data, {
+  String Function(String source)? tr,
+}) {
   if (size.isEmpty) return;
+  String t(String source) => tr == null ? source : tr(source);
   final width = size.width;
   final height = size.height;
   final contentWidth = width - _shareMargin * 2;
@@ -170,7 +179,7 @@ void paintShareCard(Canvas canvas, Size size, ShareCardData data) {
     maxWidth: contentWidth * 0.5,
   );
   final (sectionPainter, _) = _measureText(
-    'СЕЙЧАС ИГРАЕТ',
+    t('СЕЙЧАС ИГРАЕТ'),
     TextStyle(
       fontFamily: 'Poppins',
       fontSize: 17,
@@ -235,7 +244,7 @@ void paintShareCard(Canvas canvas, Size size, ShareCardData data) {
   var cursorY = artRect.bottom + 40;
   final titleSize = _paintText(
     canvas,
-    data.safeTitle,
+    t(data.safeTitle),
     const TextStyle(
       fontFamily: 'Poppins',
       fontSize: 50,
@@ -251,7 +260,7 @@ void paintShareCard(Canvas canvas, Size size, ShareCardData data) {
   cursorY += titleSize.height + 14;
   final artistSize = _paintText(
     canvas,
-    data.safeArtist,
+    t(data.safeArtist),
     TextStyle(
       fontFamily: 'Poppins',
       fontSize: 29,
@@ -379,7 +388,7 @@ void paintShareCard(Canvas canvas, Size size, ShareCardData data) {
   final taglineWidth = contentWidth * 0.5;
   _paintText(
     canvas,
-    'Собрано в OmniMusic',
+    t('Собрано в OmniMusic'),
     TextStyle(
       fontFamily: 'Poppins',
       fontSize: 17,
@@ -397,6 +406,7 @@ void paintShareCard(Canvas canvas, Size size, ShareCardData data) {
 Future<Uint8List> renderShareCardPng(
   ShareCardData data, {
   double pixelRatio = 1.0,
+  String Function(String source)? tr,
 }) async {
   final ratio = double.parse(pixelRatio.clamp(0.5, 4.0).toStringAsFixed(3));
   final pixelWidth = (shareCardWidth * ratio).round();
@@ -407,7 +417,12 @@ Future<Uint8List> renderShareCardPng(
     Rect.fromLTWH(0, 0, pixelWidth.toDouble(), pixelHeight.toDouble()),
   );
   if (ratio != 1.0) canvas.scale(ratio);
-  paintShareCard(canvas, const Size(shareCardWidth, shareCardHeight), data);
+  paintShareCard(
+    canvas,
+    const Size(shareCardWidth, shareCardHeight),
+    data,
+    tr: tr,
+  );
   final picture = recorder.endRecording();
   try {
     final image = await picture.toImage(pixelWidth, pixelHeight);

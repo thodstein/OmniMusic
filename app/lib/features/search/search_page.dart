@@ -9,6 +9,7 @@ import '../../core/app_intents.dart';
 import '../../core/artwork_palette.dart';
 import '../../core/core_bridge.dart';
 import '../../core/database/app_database_repo.dart';
+import '../../core/l10n.dart';
 import '../../core/omni_tokens.dart';
 import '../../core/providers.dart';
 import '../../core/secret_store.dart';
@@ -329,7 +330,9 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _loading = false;
       _results = collected;
       _error = error;
-      _notice = notes.isEmpty ? null : notes.join(' ');
+      _notice = notes.isEmpty
+          ? null
+          : notes.map((note) => context.tr(note)).join(' ');
     });
   }
 
@@ -386,7 +389,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     } catch (error) {
       if (!mounted) return;
       ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-        SnackBar(content: Text('Не удалось воспроизвести: $error')),
+        SnackBar(
+          content: Text(
+            context.trArgs('Не удалось воспроизвести: {0}', [error]),
+          ),
+        ),
       );
     }
   }
@@ -423,7 +430,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text(
-              'Недавние запросы',
+              context.tr('Недавние запросы'),
               style: TextStyle(
                 fontSize: 12.5,
                 fontWeight: FontWeight.w700,
@@ -433,7 +440,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
             const SizedBox(width: OmniSpace.xxs),
             IconButton(
               key: const ValueKey('search-recent-clear'),
-              tooltip: 'Очистить историю поиска',
+              tooltip: context.tr('Очистить историю поиска'),
               visualDensity: VisualDensity.compact,
               onPressed: () =>
                   ref.read(recentSearchesProvider.notifier).clear(),
@@ -506,7 +513,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Поиск',
+                  context.tr('Поиск'),
                   style: TextStyle(
                     fontSize: 32,
                     fontWeight: FontWeight.w800,
@@ -517,7 +524,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 ),
                 const SizedBox(height: OmniSpace.xxs),
                 Text(
-                  'Треки, исполнители и альбомы из всех источников',
+                  context.tr('Треки, исполнители и альбомы из всех источников'),
                   style: TextStyle(
                     fontSize: 13.5,
                     color: scheme.onSurfaceVariant,
@@ -551,7 +558,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                       onSubmitted: (_) => _search(),
                       style: TextStyle(fontSize: 15.5, color: scheme.onSurface),
                       decoration: InputDecoration(
-                        hintText: 'Трек, исполнитель или альбом',
+                        hintText: context.tr('Трек, исполнитель или альбом'),
                         hintStyle: TextStyle(
                           color: scheme.onSurfaceVariant,
                           fontSize: 14.5,
@@ -566,7 +573,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                             if (_controller.text.isNotEmpty)
                               IconButton(
                                 key: const ValueKey('search-clear'),
-                                tooltip: 'Очистить',
+                                tooltip: context.tr('Очистить'),
                                 onPressed: _clearSearch,
                                 icon: Icon(
                                   Icons.close_rounded,
@@ -576,7 +583,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                               ),
                             IconButton(
                               key: const ValueKey('search-submit'),
-                              tooltip: 'Найти',
+                              tooltip: context.tr('Найти'),
                               onPressed: _loading ? null : _search,
                               icon: _loading
                                   ? const SizedBox(
@@ -671,7 +678,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                       horizontal: OmniSpace.xxl,
                     ),
                     child: Text(
-                      'Ищем по каталогам…',
+                      context.tr('Ищем по каталогам…'),
                       style: TextStyle(
                         color: scheme.onSurfaceVariant,
                         fontSize: 12.5,
@@ -715,7 +722,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                         const SizedBox(width: OmniSpace.md),
                         Expanded(
                           child: Text(
-                            _error!,
+                            context.tr(_error!),
                             style: TextStyle(
                               fontSize: 13,
                               height: 1.35,
@@ -730,7 +737,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                       key: const ValueKey('search-retry'),
                       onPressed: _search,
                       icon: const Icon(Icons.refresh_rounded, size: 18),
-                      label: const Text('Повторить'),
+                      label: Text(context.tr('Повторить')),
                     ),
                   ],
                 ),
@@ -768,7 +775,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                 children: [
                   Expanded(
                     child: Text(
-                      'Результаты',
+                      context.tr('Результаты'),
                       style: TextStyle(
                         fontSize: 18,
                         fontWeight: FontWeight.w800,
@@ -778,7 +785,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                     ),
                   ),
                   Text(
-                    '${_results.length} треков',
+                    context.trArgs('{0} треков', [_results.length]),
                     style: TextStyle(
                       fontSize: 12,
                       color: scheme.onSurfaceVariant,
@@ -804,7 +811,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                   if (track.artists.isNotEmpty)
                     track.artists.join(', ')
                   else
-                    'Неизвестный исполнитель',
+                    context.tr('Неизвестный исполнитель'),
                   if (track.album != null && track.album!.isNotEmpty)
                     track.album!,
                 ].join(' · ');
@@ -884,8 +891,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                             const SizedBox(height: OmniSpace.sm),
                             Text(
                               hasQuery
-                                  ? 'По запросу «$_searchedFor» ничего не найдено'
-                                  : 'Найдите любую музыку',
+                                  ? context.trArgs(
+                                      'По запросу «{0}» ничего не найдено',
+                                      [_searchedFor],
+                                    )
+                                  : context.tr('Найдите любую музыку'),
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 fontSize: 20,
@@ -897,8 +907,12 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                             const SizedBox(height: OmniSpace.xs),
                             Text(
                               hasQuery
-                                  ? 'Попробуйте изменить запрос или выберите один из вариантов.'
-                                  : 'Треки, исполнители и альбомы из каталога, YouTube Music и ваших источников — в одной выдаче.',
+                                  ? context.tr(
+                                      'Попробуйте изменить запрос или выберите один из вариантов.',
+                                    )
+                                  : context.tr(
+                                      'Треки, исполнители и альбомы из каталога, YouTube Music и ваших источников — в одной выдаче.',
+                                    ),
                               textAlign: TextAlign.center,
                               style: TextStyle(
                                 color: scheme.onSurfaceVariant,
@@ -910,7 +924,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                             if (!hasQuery) _recentWrap(recent),
                             if (!hasQuery) ...[
                               Text(
-                                'Популярные запросы',
+                                context.tr('Популярные запросы'),
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
                                   fontSize: 12.5,
@@ -927,7 +941,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                                 children: [
                                   Expanded(
                                     child: Text(
-                                      'Жанры и настроения',
+                                      context.tr('Жанры и настроения'),
                                       style: TextStyle(
                                         fontSize: 17,
                                         fontWeight: FontWeight.w800,
@@ -937,7 +951,7 @@ class _SearchPageState extends ConsumerState<SearchPage> {
                                     ),
                                   ),
                                   Text(
-                                    'Нажмите, чтобы искать',
+                                    context.tr('Нажмите, чтобы искать'),
                                     style: TextStyle(
                                       fontSize: 11.5,
                                       color: scheme.onSurfaceVariant,
@@ -986,7 +1000,7 @@ class _TopResultCard extends StatelessWidget {
     final isDark = theme.brightness == Brightness.dark;
     final track = hit.track;
     final artists = track.artists.isEmpty
-        ? 'Неизвестный исполнитель'
+        ? context.tr('Неизвестный исполнитель')
         : track.artists.join(', ');
     final fill = isDark ? const Color(0xFF0C111C) : scheme.surfaceContainerLow;
     final vivid = OmniPalette.vivid(seed);
@@ -1020,7 +1034,7 @@ class _TopResultCard extends StatelessWidget {
                 ),
               ),
               child: Text(
-                'Лучший результат',
+                context.tr('Лучший результат'),
                 style: TextStyle(
                   fontSize: 10,
                   fontWeight: FontWeight.w800,
@@ -1089,7 +1103,7 @@ class _TopResultCard extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       ),
       icon: const Icon(Icons.play_arrow_rounded, size: 22),
-      label: const Text('Слушать'),
+      label: Text(context.tr('Слушать')),
     );
 
     return ClipRRect(
@@ -1201,24 +1215,28 @@ class _GenresBrowse extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final genres = [
+      for (final genre in _genres)
+        _GenreTile(context.tr(genre.label), genre.seed, genre.icon),
+    ];
     return LayoutBuilder(
       builder: (context, constraints) {
         const spacing = OmniSpace.sm + 2;
         final width = constraints.maxWidth;
         final half = (width - spacing) / 2;
-        final odd = _genres.length.isOdd;
+        final odd = genres.length.isOdd;
         return Wrap(
           spacing: spacing,
           runSpacing: spacing,
           children: [
-            for (var i = 0; i < _genres.length; i++)
+            for (var i = 0; i < genres.length; i++)
               SizedBox(
-                width: odd && i == _genres.length - 1 ? width : half,
+                width: odd && i == genres.length - 1 ? width : half,
                 height: 70,
                 child: _GenreCard(
-                  key: ValueKey('search-genre-${_genres[i].label}'),
-                  genre: _genres[i],
-                  onTap: () => onSelected(_genres[i].label),
+                  key: ValueKey('search-genre-${genres[i].label}'),
+                  genre: genres[i],
+                  onTap: () => onSelected(genres[i].label),
                 ),
               ),
           ],

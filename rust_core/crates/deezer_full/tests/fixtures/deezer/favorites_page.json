@@ -1,0 +1,27 @@
+{
+  "error": [],
+  "results": {
+    "total": 2,
+    "data": [
+      {
+        "SNG_ID": "3135556",
+        "SNG_TITLE": "Synthetic Track",
+        "DURATION": 245,
+        "ART_NAME": "Synthetic Artist",
+        "ALB_TITLE": "Synthetic Album",
+        "ALB_PICTURE": "0123456789abcdef0123456789abcdef",
+        "EXPLICIT_LYRICS": "0",
+        "ISRC": "USXXX0000001"
+      },
+      {
+        "SNG_ID": 4200001,
+        "SNG_TITLE": "Second Favorite",
+        "DURATION": 180,
+        "ART_NAME": "Other Artist",
+        "ALB_TITLE": "Other Album",
+        "ALB_PICTURE": "",
+        "EXPLICIT_LYRICS": 1
+      }
+    ]
+  }
+}

@@ -468,6 +468,8 @@ pub struct NetworkClient {
     socks_port: Option<u16>,
     direct: reqwest::Client,
     proxied: Option<reqwest::Client>,
+    direct_no_redirect: reqwest::Client,
+    proxied_no_redirect: Option<reqwest::Client>,
     router: SplitRouter,
     breaker: CircuitBreaker,
     user_agent: String,
@@ -484,36 +486,57 @@ impl std::fmt::Debug for NetworkClient {
 }
 
 impl NetworkClient {
-    /// Builds direct and (when needed) SOCKS5-proxied clients. The proxy always points at loopback.
+    /// Builds a reqwest client with the shared UA/timeouts/pool settings. `no_redirect` disables
+    /// automatic redirect following so callers can validate every `Location` themselves.
+    fn build_http_client(
+        user_agent: &str,
+        proxy: Option<reqwest::Proxy>,
+        no_redirect: bool,
+    ) -> Result<reqwest::Client, NetworkError> {
+        let mut builder = reqwest::Client::builder()
+            .user_agent(user_agent)
+            .timeout(Duration::from_secs(15))
+            .connect_timeout(Duration::from_secs(8))
+            .pool_max_idle_per_host(8);
+        if let Some(proxy) = proxy {
+            builder = builder.proxy(proxy);
+        }
+        if no_redirect {
+            builder = builder.redirect(reqwest::redirect::Policy::none());
+        }
+        builder
+            .build()
+            .map_err(|e| NetworkError::ClientBuild(e.to_string()))
+    }
+
+    /// Builds direct and (when needed) SOCKS5-proxied clients (plus `no-redirect` twins used by
+    /// callers that must validate redirect targets before following them). The proxy always
+    /// points at loopback.
     pub fn new(
         mode: VpnMode,
         socks_port: Option<u16>,
         router: SplitRouter,
         user_agent: &str,
     ) -> Result<Self, NetworkError> {
-        let direct = reqwest::Client::builder()
-            .user_agent(user_agent)
-            .timeout(Duration::from_secs(15))
-            .connect_timeout(Duration::from_secs(8))
-            .pool_max_idle_per_host(8)
-            .build()
-            .map_err(|e| NetworkError::ClientBuild(e.to_string()))?;
+        let direct = Self::build_http_client(user_agent, None, false)?;
+        let direct_no_redirect = Self::build_http_client(user_agent, None, true)?;
 
-        let proxied = match (mode, socks_port) {
-            (VpnMode::DirectOnly, _) | (_, None) => None,
+        let (proxied, proxied_no_redirect) = match (mode, socks_port) {
+            (VpnMode::DirectOnly, _) | (_, None) => (None, None),
             (_, Some(port)) => {
                 let proxy_url = format!("socks5h://127.0.0.1:{port}");
                 let proxy = reqwest::Proxy::all(&proxy_url)
                     .map_err(|e| NetworkError::ClientBuild(e.to_string()))?;
-                let client = reqwest::Client::builder()
-                    .user_agent(user_agent)
-                    .proxy(proxy)
-                    .timeout(Duration::from_secs(15))
-                    .connect_timeout(Duration::from_secs(8))
-                    .pool_max_idle_per_host(8)
-                    .build()
+                let proxy_no_redirect = reqwest::Proxy::all(&proxy_url)
                     .map_err(|e| NetworkError::ClientBuild(e.to_string()))?;
-                Some(client)
+                (
+                    Some(Self::build_http_client(user_agent, Some(proxy), false)?),
+                    Some(Self::build_http_client(
+                        user_agent,
+                        Some(proxy_no_redirect),
+                        true,
+                    )?),
+                )
             }
         };
 
@@ -522,6 +545,8 @@ impl NetworkClient {
             socks_port,
             direct,
             proxied,
+            direct_no_redirect,
+            proxied_no_redirect,
             router,
             breaker: CircuitBreaker::new(3, 60_000),
             user_agent: user_agent.to_string(),
@@ -595,6 +620,26 @@ impl NetworkClient {
             }
         } else {
             Ok((self.direct.clone(), decision))
+        }
+    }
+
+    /// Same routing/proxy decision as [`NetworkClient::client_for_url`], but the returned client
+    /// never follows HTTP redirects automatically (see [`NetworkClient::get_no_redirect_with_headers`]).
+    pub fn client_for_url_no_redirect(
+        &self,
+        url: &str,
+    ) -> Result<(reqwest::Client, RouteDecision), NetworkError> {
+        let decision = self.router.decide(url, self.mode);
+        if decision.via_proxy {
+            match &self.proxied_no_redirect {
+                Some(client) => Ok((client.clone(), decision)),
+                None => Err(NetworkError::ProxyUnavailable {
+                    host: decision.host,
+                    mode: self.mode,
+                }),
+            }
+        } else {
+            Ok((self.direct_no_redirect.clone(), decision))
         }
     }
 
@@ -691,6 +736,40 @@ impl NetworkClient {
         }
         if !status.is_success() {
             return Err(NetworkError::HttpStatus(status.as_u16(), host_for_log));
+        }
+        Ok(response)
+    }
+
+    /// Performs a GET request through the correct route **without following redirects**.
+    ///
+    /// Returns the raw response — including `3xx` statuses and their `Location` header — so the
+    /// caller can validate every redirect target (scheme, host, SSRF rules) before issuing the
+    /// next request. Proxy routing, timeouts, shared circuit breaker accounting and session
+    /// headers are identical to [`NetworkClient::get_with_headers`], except that non-success
+    /// statuses are returned instead of converted into an error.
+    pub async fn get_no_redirect_with_headers(
+        &self,
+        url: &str,
+        headers: &HashMap<String, String>,
+    ) -> Result<reqwest::Response, NetworkError> {
+        let (client, decision) = self.client_for_url_no_redirect(url)?;
+        let host_for_log = redacted_url(url);
+        if !self.breaker.allow(&decision.host, now_ms()) {
+            return Err(NetworkError::CircuitOpen(decision.host));
+        }
+        let mut request = client.get(url);
+        for (key, value) in headers {
+            request = request.header(key, value);
+        }
+        let response = request
+            .send()
+            .await
+            .map_err(|e| NetworkError::Request(format!("{host_for_log}: {}", e.without_url())))?;
+        let status = response.status();
+        if status.is_server_error() || status.as_u16() == 429 {
+            self.breaker.record_failure(&decision.host, now_ms());
+        } else {
+            self.breaker.record_success(&decision.host);
         }
         Ok(response)
     }
@@ -1064,6 +1143,94 @@ mod tests {
             .router()
             .eu_suffixes()
             .contains(&"api.deezer.com".to_string()));
+    }
+
+    #[tokio::test]
+    async fn no_redirect_get_returns_3xx_without_following_the_location() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind redirect server");
+        let addr = listener.local_addr().expect("redirect server address");
+        let hits = Arc::new(AtomicUsize::new(0));
+        let hits_task = Arc::clone(&hits);
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let hits = Arc::clone(&hits_task);
+                tokio::spawn(async move {
+                    let mut head = Vec::new();
+                    let mut chunk = [0u8; 1024];
+                    while !head.windows(4).any(|window| window == b"\r\n\r\n") {
+                        let read = socket.read(&mut chunk).await.unwrap_or(0);
+                        if read == 0 {
+                            return;
+                        }
+                        head.extend_from_slice(&chunk[..read]);
+                        if head.len() > 64 * 1024 {
+                            return;
+                        }
+                    }
+                    hits.fetch_add(1, Ordering::SeqCst);
+                    let head_text = String::from_utf8_lossy(&head);
+                    let target = head_text
+                        .lines()
+                        .next()
+                        .and_then(|line| line.split_whitespace().nth(1))
+                        .unwrap_or("")
+                        .to_string();
+                    let response = if target.starts_with("/start") {
+                        "HTTP/1.1 302 Found\r\nLocation: /secret\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".to_string()
+                    } else {
+                        "HTTP/1.1 200 OK\r\nContent-Length: 11\r\nConnection: close\r\n\r\nsecret-body".to_string()
+                    };
+                    let _ = socket.write_all(response.as_bytes()).await;
+                    let _ = socket.shutdown().await;
+                });
+            }
+        });
+
+        let client = NetworkClient::new(
+            VpnMode::DirectOnly,
+            None,
+            SplitRouter::default(),
+            "OmniMusic/test",
+        )
+        .expect("network client");
+        let start = format!("http://{addr}/start");
+        let response = client
+            .get_no_redirect_with_headers(&start, &HashMap::new())
+            .await
+            .expect("raw redirect response");
+        assert_eq!(response.status().as_u16(), 302);
+        assert_eq!(
+            response
+                .headers()
+                .get("location")
+                .and_then(|value| value.to_str().ok()),
+            Some("/secret")
+        );
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            1,
+            "the redirect target must not be requested automatically"
+        );
+
+        // The regular GET client keeps following redirects (existing behaviour).
+        let followed = client
+            .get_with_headers(&start, &HashMap::new())
+            .await
+            .expect("followed redirect");
+        assert_eq!(followed.status().as_u16(), 200);
+        assert_eq!(followed.text().await.expect("body"), "secret-body");
+        assert_eq!(hits.load(Ordering::SeqCst), 3, "302 + followed target");
+
+        handle.abort();
     }
 
     #[test]
