@@ -1160,3 +1160,26 @@ preview`; `sources_configure/status/json`, `deezer_login/logout`, `qobuz_login/l
   автосдвиг лирики при пропуске интро, RSS YouTube-каналов, импорт Spotify/Apple/Deezer/Tidal,
   Flutter-локализация ARB ru/en, микрофонное распознавание; внешние ограничения — устройство/
   DHU/AVRCP и живой YouTube из РФ.
+
+### 18.4. Релиз 0.9.0
+
+- **Git:** коммит `977e5741ba679ed2c6a7b7404bfaae70206d9db4` в `main` (подписан: `Good "git"
+signature ... ED25519 SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`), подписанный тег
+  `v0.9.0` на том же коммите.
+- **CI:** run `53096323817` на `977e5741` — **success** (`check-all`, `native-android`, `bench`).
+- **Release workflow:** run `53096328449` по тегу `v0.9.0` — **success**
+  (verify → android-arm64 + windows-x64 → publish-release).
+  GitHub Release https://github.com/thodstein/OmniMusic/releases/tag/v0.9.0
+  (`latest.json` 68 560 байт, отдаёт `tag=v0.9.0`, `version=0.9.0`):
+  - `omnimusic-0.9.0-android-arm64-v8a.apk` — 52 097 470 байт (49.7 MiB),
+    SHA-256 `cb1183429b6da6728de032fe15ec381683356851e5f845e91e1412983cc62ce6`;
+  - `omnimusic-0.9.0-windows-x64.zip` — 73 980 053 байт (70.6 MiB, 42 записи,
+    `omnimusic.exe` и `sing-box.exe` присутствуют),
+    SHA-256 `b17e3f29c3e2322c689646f9d58aa589b01cff42aac082276344069850c34c3f`;
+  - `SHA256SUMS` и `latest.json` совпадают с фактическими SHA-256 скачанных файлов;
+  - скачанный APK (`aapt dump badging`): `package='dev.thodstein.omnimusic'`,
+    `versionCode='2014' versionName='0.9.0'`, `sdkVersion:'26'`, `targetSdkVersion:'36'`,
+    `native-code: 'arm64-v8a'`;
+  - `apksigner verify --verbose --print-certs --min-sdk-version 23`: v1=true, v2=true, v3=true;
+    `CN=OmniMusic, OU=Personal, O=OmniMusic, L=Local, ST=Local, C=RU`, SHA-256
+    `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5`.
