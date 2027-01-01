@@ -15,6 +15,7 @@ import '../../core/database/app_database.dart';
 import '../../core/database/app_database_repo.dart';
 import '../../core/platform_services.dart';
 import '../../core/providers.dart';
+import '../../core/source_labels.dart';
 import '../../src/rust/api.dart' as rust;
 import '../library/track_features_autofill.dart';
 import '../trackers/tracker_controller.dart';
@@ -108,9 +109,7 @@ class PlayerQueueItem {
     }
     final sourceLabel =
         badge ??
-        (track.sourceHints.keys.isEmpty
-            ? 'Каталог'
-            : track.sourceHints.keys.first);
+        sourceLabelForHints(track.sourceHints, localPath: track.localPath);
     return PlayerQueueItem(
       id: track.id,
       title: track.title,

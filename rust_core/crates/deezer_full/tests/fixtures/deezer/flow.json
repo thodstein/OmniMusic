@@ -1,0 +1,46 @@
+{
+  "error": [],
+  "results": {
+    "tuner": "synthetic-tuner",
+    "data": [
+      {
+        "SNG_ID": "3135556",
+        "SNG_TITLE": "Synthetic Track",
+        "DURATION": 245,
+        "ART_NAME": "Synthetic Artist",
+        "ALB_TITLE": "Synthetic Album",
+        "ALB_PICTURE": "0123456789abcdef0123456789abcdef",
+        "EXPLICIT_LYRICS": "1",
+        "ISRC": "USXXX0000001"
+      },
+      {
+        "SNG_ID": 3135556,
+        "SNG_TITLE": "Duplicate Track",
+        "DURATION": 245,
+        "ART_NAME": "Synthetic Artist"
+      },
+      {
+        "SNG_ID": "0",
+        "SNG_TITLE": "Invalid Zero"
+      },
+      {
+        "SNG_ID": "",
+        "SNG_TITLE": "Invalid Empty"
+      },
+      {
+        "SNG_ID": "not-a-number",
+        "SNG_TITLE": "Invalid Text"
+      },
+      {
+        "SNG_ID": 4200001,
+        "SNG_TITLE": "Second Track",
+        "DURATION": "180",
+        "ART_NAME": "Other Artist",
+        "ALB_TITLE": "Other Album",
+        "ALB_PICTURE": "",
+        "EXPLICIT_LYRICS": 0,
+        "ISRC": ""
+      }
+    ]
+  }
+}

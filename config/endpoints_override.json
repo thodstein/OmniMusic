@@ -1,13 +1,37 @@
 {
   "schema_version": 1,
-  "updated_at": "2026-12-31",
-  "notes": "Hot-reloadable endpoints. Russia-facing traffic stays DIRECT, EU/world traffic goes through the in-app SOCKS5 proxy when VPN is enabled. Mirrors can be changed without rebuilding the app.",
+  "updated_at": "2027-01-01",
+  "notes": "Hot-reloadable endpoints. Russia-facing traffic stays DIRECT, EU/world traffic goes through the in-app SOCKS5 proxy when VPN is enabled. Mirrors can be changed without rebuilding the app. Added source groups: jiosaavn (direct_rf), monochrome (direct_rf), qobuz (eu_proxy), deezer_media (eu_proxy; media CDN + web gateway hosts for Deezer full, kept out of meta.deezer.mirrors so API mirrors stay API-only).",
   "meta": {
     "deezer": {
       "base_url": "https://api.deezer.com",
       "mirrors": ["https://api.deezer.com"],
       "route": "eu_proxy",
       "timeout_ms": 8000
+    },
+    "deezer_media": {
+      "base_url": "https://media.deezer.com",
+      "mirrors": ["https://media.deezer.com", "https://www.deezer.com"],
+      "route": "eu_proxy",
+      "timeout_ms": 10000
+    },
+    "jiosaavn": {
+      "base_url": "https://www.jiosaavn.com",
+      "mirrors": ["https://www.jiosaavn.com", "https://aac.saavncdn.com"],
+      "route": "direct_rf",
+      "timeout_ms": 8000
+    },
+    "monochrome": {
+      "base_url": "https://tracks.monochrome.st",
+      "mirrors": ["https://tracks.monochrome.st", "https://apiv2.monochrome.st", "https://monochrome.st"],
+      "route": "direct_rf",
+      "timeout_ms": 8000
+    },
+    "qobuz": {
+      "base_url": "https://www.qobuz.com",
+      "mirrors": ["https://www.qobuz.com", "https://open.qobuz.com"],
+      "route": "eu_proxy",
+      "timeout_ms": 10000
     },
     "itunes": {
       "base_url": "https://itunes.apple.com",
@@ -97,6 +121,18 @@
   },
   "audio": {
     "lossless_relays": [],
+    "deezer": {
+      "enabled": true
+    },
+    "qobuz": {
+      "enabled": true
+    },
+    "monochrome": {
+      "enabled": true
+    },
+    "jiosaavn": {
+      "enabled": true
+    },
     "preview_fallback": {
       "enabled": true,
       "note": "Keyless 30-second preview streams from Deezer/iTunes keep playback working when YouTube Music and SoundCloud are unreachable without a VPN node."
@@ -156,7 +192,10 @@
         "ivi.ru",
         "rutube.ru",
         "hostingradio.ru",
-        "promodj.com"
+        "promodj.com",
+        "jiosaavn.com",
+        "saavncdn.com",
+        "monochrome.st"
       ],
       "eu_proxy_suffixes": [
         "youtube.com",
@@ -176,6 +215,7 @@
         "githubusercontent.com",
         "deezer.com",
         "dzcdn.net",
+        "qobuz.com",
         "itunes.apple.com",
         "mzstatic.com",
         "musicbrainz.org",

@@ -56,6 +56,8 @@ pub fn run(root: &Path, args: HealthSmokeArgs) -> Result<()> {
         check_lrclib(&client),
         check_radio_browser(&client),
         check_ytm(&client),
+        check_jiosaavn(&client),
+        check_monochrome(&client),
     ];
 
     println!("\n{:<28} {:<6} {:>8}  detail", "source", "state", "ms");
@@ -124,6 +126,9 @@ fn validate_endpoints(root: &Path) -> Vec<String> {
         "lrclib",
         "radio_browser",
         "sponsorblock",
+        "jiosaavn",
+        "monochrome",
+        "qobuz",
     ] {
         let Some(entry) = meta.get(group).and_then(Value::as_object) else {
             issues.push(format!("endpoints.meta.{group} is missing"));
@@ -149,6 +154,51 @@ fn validate_endpoints(root: &Path) -> Vec<String> {
         }
         if entry.get("route").and_then(Value::as_str).is_none() {
             issues.push(format!("endpoints.meta.{group}.route is required"));
+        }
+    }
+    // Newer source groups must always declare an https base_url AND an https mirrors array.
+    for group in ["jiosaavn", "monochrome", "qobuz"] {
+        let Some(entry) = meta.get(group).and_then(Value::as_object) else {
+            continue;
+        };
+        if !entry
+            .get("base_url")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.starts_with("https://"))
+        {
+            issues.push(format!(
+                "endpoints.meta.{group}.base_url must start with https://"
+            ));
+        }
+        if !entry
+            .get("mirrors")
+            .and_then(Value::as_array)
+            .is_some_and(|arr| {
+                !arr.is_empty()
+                    && arr
+                        .iter()
+                        .all(|m| m.as_str().is_some_and(|s| s.starts_with("https://")))
+            })
+        {
+            issues.push(format!(
+                "endpoints.meta.{group}.mirrors must be a non-empty array of https URLs"
+            ));
+        }
+    }
+    match value.get("audio").and_then(Value::as_object) {
+        None => issues.push("endpoints.audio must be an object".into()),
+        Some(audio) => {
+            for source in ["deezer", "qobuz", "monochrome", "jiosaavn"] {
+                let enabled = audio
+                    .get(source)
+                    .and_then(Value::as_object)
+                    .and_then(|entry| entry.get("enabled"));
+                if !enabled.is_some_and(Value::is_boolean) {
+                    issues.push(format!(
+                        "endpoints.audio.{source}.enabled must be a boolean"
+                    ));
+                }
+            }
         }
     }
     let Some(vpn) = value.get("vpn").and_then(Value::as_object) else {
@@ -513,6 +563,51 @@ fn check_ytm(client: &reqwest::blocking::Client) -> CheckResult {
     finish(true, "search renderers present".into())
 }
 
+const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36";
+
+fn check_jiosaavn(client: &reqwest::blocking::Client) -> CheckResult {
+    timed("JioSaavn Search API", || {
+        let url = "https://www.jiosaavn.com/api.php?__call=search.getResults&q=daft%20punk&_format=json&_marker=0&api_version=4&ctx=web6dot0&n=1";
+        let value: Value = client
+            .get(url)
+            .header(reqwest::header::USER_AGENT, BROWSER_UA)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .send()?
+            .error_for_status()?
+            .json()?;
+        let count = value
+            .get("results")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0);
+        if count == 0 {
+            bail!("empty results[]");
+        }
+        Ok(format!("results items: {count}"))
+    })
+}
+
+fn check_monochrome(client: &reqwest::blocking::Client) -> CheckResult {
+    timed("Monochrome Search API", || {
+        let value: Value = client
+            .get("https://tracks.monochrome.st/search/tracks?q=Daft%20Punk&limit=1")
+            .header(reqwest::header::USER_AGENT, BROWSER_UA)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .send()?
+            .error_for_status()?
+            .json()?;
+        let count = value
+            .get("tracks")
+            .and_then(Value::as_array)
+            .map(Vec::len)
+            .unwrap_or(0);
+        if count == 0 {
+            bail!("empty tracks[]");
+        }
+        Ok(format!("tracks items: {count}"))
+    })
+}
+
 fn summarize_error(err: &(dyn std::error::Error + 'static)) -> String {
     let mut current: Option<&(dyn std::error::Error + 'static)> = Some(err);
     let mut parts: Vec<String> = Vec::new();
@@ -552,6 +647,45 @@ mod tests {
         .unwrap();
         let issues = validate_radio_fallback(dir.path());
         assert!(issues.len() >= 5, "{issues:?}");
+    }
+
+    #[test]
+    fn new_source_groups_and_audio_toggles_are_validated() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .unwrap()
+            .parent()
+            .unwrap();
+        let raw = fs::read_to_string(root.join("config/endpoints_override.json")).unwrap();
+        let mut value: Value = serde_json::from_str(&raw).unwrap();
+        value["meta"]["qobuz"]["base_url"] = json!("http://www.qobuz.com");
+        value["meta"]["monochrome"]["mirrors"] = json!([]);
+        value["audio"]["deezer"]["enabled"] = json!("yes");
+        value["audio"].as_object_mut().unwrap().remove("jiosaavn");
+        fs::create_dir_all(dir.path().join("config")).unwrap();
+        fs::write(
+            dir.path().join("config/endpoints_override.json"),
+            serde_json::to_string_pretty(&value).unwrap(),
+        )
+        .unwrap();
+        let issues = validate_endpoints(dir.path());
+        assert!(
+            issues.iter().any(|i| i.contains("meta.qobuz.base_url")),
+            "{issues:?}"
+        );
+        assert!(
+            issues.iter().any(|i| i.contains("meta.monochrome.mirrors")),
+            "{issues:?}"
+        );
+        assert!(
+            issues.iter().any(|i| i.contains("audio.deezer.enabled")),
+            "{issues:?}"
+        );
+        assert!(
+            issues.iter().any(|i| i.contains("audio.jiosaavn.enabled")),
+            "{issues:?}"
+        );
     }
 
     #[test]

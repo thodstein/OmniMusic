@@ -113,6 +113,32 @@ class LibraryStoreCodecTest {
     }
 
     @Test
+    fun encodeDecodeRoundTripPreservesSourceHintsWithoutUrls() {
+        val item =
+            StoredMediaItem(
+                mediaId = "catalog:deezer:123",
+                title = "Track",
+                artist = "Artist",
+                sourceHints =
+                    mapOf(
+                        "deezer" to "12345",
+                        "qobuz" to "67890",
+                        "bad" to "https://stream.invalid/x",
+                    ),
+            )
+        val encoded = LibraryItemCodec.encode(item)
+        assertFalse(encoded.toString().contains("stream.invalid"))
+        val decoded = LibraryItemCodec.decode(encoded)
+        assertEquals(mapOf("deezer" to "12345", "qobuz" to "67890"), decoded?.sourceHints)
+
+        val hintJson = encodeSourceHints(mapOf("jiosaavn" to "saavn-1", "empty" to " "))
+        assertTrue(hintJson != null && hintJson.contains("jiosaavn"))
+        assertEquals(mapOf("jiosaavn" to "saavn-1"), parseSourceHints(hintJson))
+        assertNull(encodeSourceHints(emptyMap()))
+        assertTrue(parseSourceHints("not-json").isEmpty())
+    }
+
+    @Test
     fun trackRecordLocalPathOnlyForFileUris() {
         val remote =
             trackRecordFromMediaFields(

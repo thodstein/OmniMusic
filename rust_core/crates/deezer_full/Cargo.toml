@@ -1,0 +1,27 @@
+[package]
+name = "deezer_full"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Deezer ARL session, full-track stream planning, Blowfish stripe decryption proxy and Flow radio (ported from OpenDeezer)"
+
+[dependencies]
+async-trait.workspace = true
+axum = "0.8"
+blowfish.workspace = true
+core_models = { path = "../core_models" }
+hex.workspace = true
+md-5.workspace = true
+network = { path = "../network" }
+plugin_traits = { path = "../plugin_traits" }
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util = { version = "0.7", features = ["io"] }
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile = "3"

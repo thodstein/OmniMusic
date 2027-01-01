@@ -5,12 +5,47 @@ import android.os.Bundle
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import dev.thodstein.omnimusic.core.NativeTrack
+import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 
 internal const val EXTRA_IS_EXPLICIT = "dev.thodstein.omnimusic.native.extra.IS_EXPLICIT"
 internal const val EXTRA_ISRC = "dev.thodstein.omnimusic.native.extra.ISRC"
 internal const val EXTRA_YOUTUBE_ID = "dev.thodstein.omnimusic.native.extra.YOUTUBE_ID"
+internal const val EXTRA_SOURCE_HINTS = "dev.thodstein.omnimusic.native.extra.SOURCE_HINTS"
+
+/** Serializes source hints, dropping blanks and URL-like values (no stream URLs are persisted). */
+internal fun encodeSourceHints(hints: Map<String, String>): String? {
+    val clean = LinkedHashMap<String, String>()
+    for ((rawKey, rawValue) in hints) {
+        val key = rawKey.trim()
+        val value = rawValue.trim()
+        if (key.isEmpty() || value.isEmpty() || value.contains("://")) continue
+        clean[key] = value
+    }
+    if (clean.isEmpty()) return null
+    val obj = JSONObject()
+    for ((key, value) in clean) obj.put(key, value)
+    return obj.toString()
+}
+
+/** Parses a JSON object of source hints; malformed or URL-like entries are ignored. */
+internal fun parseSourceHints(raw: String?): Map<String, String> {
+    val text = raw?.trim().orEmpty()
+    if (!text.startsWith("{")) return emptyMap()
+    val obj = runCatching { JSONObject(text) }.getOrNull() ?: return emptyMap()
+    val out = LinkedHashMap<String, String>()
+    for (key in obj.keys()) {
+        val cleanKey = key.trim()
+        val value = obj.optString(key, "").trim()
+        if (cleanKey.isEmpty() || value.isEmpty() || value == "null" || value.contains("://")) continue
+        out[cleanKey] = value
+    }
+    return out
+}
+
+internal fun sourceHintsFromBundle(extras: Bundle?): Map<String, String> =
+    parseSourceHints(extras?.getString(EXTRA_SOURCE_HINTS))
 
 /**
  * Stable media ids shared by the Compose UI, the Browse Tree and the playback service.
@@ -136,6 +171,15 @@ private fun NativeTrack.metadataExtras(): Bundle =
         putBoolean(EXTRA_IS_EXPLICIT, isExplicit)
         isrc?.trim()?.takeIf { it.isNotEmpty() }?.let { putString(EXTRA_ISRC, it) }
         youtubeId?.trim()?.takeIf { it.isNotEmpty() }?.let { putString(EXTRA_YOUTUBE_ID, it) }
+        encodeSourceHints(sourceHints)?.let { putString(EXTRA_SOURCE_HINTS, it) }
+    }
+
+/** Builds a playable MediaItem: local file when present, otherwise a re-resolvable remote item. */
+internal fun NativeTrack.toPlayableMediaItem(artworkUri: Uri? = null): MediaItem? =
+    if (!localPath.isNullOrBlank()) {
+        toLocalMediaItem(artworkUri)
+    } else {
+        toRemoteMediaItem(artworkUri = artworkUri, requireYoutubeId = false)
     }
 
 /**

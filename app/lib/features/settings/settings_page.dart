@@ -27,6 +27,7 @@ import '../trackers/tracker_wizard.dart';
 import '../updater/update_controller.dart';
 import '../ux/onboarding_overlay.dart';
 import '../vpn/vpn_controller.dart';
+import 'sources_settings_section.dart';
 
 class SettingsPage extends ConsumerStatefulWidget {
   const SettingsPage({super.key});
@@ -364,7 +365,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
     final String text;
     try {
       text = utf8.decode(raw);
-    } catch (_) {
+    } catch (error) {
+      debugPrint('OmniMusic: backup utf8 decode failed (${error.runtimeType})');
       if (!mounted) return;
       setState(() => _error = 'Файл резервной копии повреждён');
       return;
@@ -889,6 +891,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                       data: Theme.of(context)
                           .copyWith(dividerColor: Colors.transparent),
                       child: ExpansionTile(
+                        key: const PageStorageKey(
+                          'settings-endpoints-expansion',
+                        ),
                         tilePadding: EdgeInsets.zero,
                         shape: const Border(),
                         collapsedShape: const Border(),
@@ -1733,6 +1738,8 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                   );
                 },
               ),
+              const _SectionLabel('Источники'),
+              const SourcesSettingsSection(),
               const _SectionLabel('Безопасность'),
               _GlassCard(
                 title: 'Учётные данные',

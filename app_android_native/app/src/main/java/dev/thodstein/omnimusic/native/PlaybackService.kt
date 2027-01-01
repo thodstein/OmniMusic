@@ -495,6 +495,7 @@ class PlaybackService : MediaLibraryService() {
         val extras =
             Bundle().apply {
                 youtubeId.takeIf { it.isNotEmpty() }?.let { putString(EXTRA_YOUTUBE_ID, it) }
+                encodeSourceHints(row.sourceHints)?.let { putString(EXTRA_SOURCE_HINTS, it) }
             }
         val metadata =
             MediaMetadata
@@ -910,6 +911,9 @@ class PlaybackService : MediaLibraryService() {
             MediaIds.ytmVideoId(item.mediaId)?.trim()?.takeIf { it.isNotEmpty() }
                 ?: extras?.getString(EXTRA_YOUTUBE_ID)?.trim()?.takeIf { it.isNotEmpty() }
         val isrc = extras?.getString(EXTRA_ISRC)?.trim()?.takeIf { it.isNotEmpty() }
+        val sourceHints = LinkedHashMap<String, String>()
+        sourceHints.putAll(sourceHintsFromBundle(extras))
+        youtubeId?.trim()?.takeIf { it.isNotEmpty() }?.let { sourceHints["youtube"] = it }
         val stream: NativeStreamResult? =
             if (title.isNotEmpty() && artists.isNotEmpty()) {
                 core
@@ -920,6 +924,7 @@ class PlaybackService : MediaLibraryService() {
                         durationMs = durationMs,
                         isrc = isrc,
                         youtubeId = youtubeId,
+                        sourceHints = sourceHints,
                     ).onFailure {
                         reportPlaybackFailure("Не удалось получить поток: ${it.message ?: title}")
                     }.getOrNull()
@@ -1368,6 +1373,10 @@ class PlaybackService : MediaLibraryService() {
             ?.getString(EXTRA_ISRC)
             ?.takeIf { it.isNotBlank() }
             ?.let { obj.put("isrc", it) }
+        meta.extras
+            ?.getString(EXTRA_SOURCE_HINTS)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { obj.put("sourceHints", it) }
         if (meta.extras?.containsKey(EXTRA_IS_EXPLICIT) == true) {
             obj.put("explicit", meta.extras?.getBoolean(EXTRA_IS_EXPLICIT, false) ?: false)
         }
@@ -1391,6 +1400,7 @@ class PlaybackService : MediaLibraryService() {
                         Bundle().apply {
                             putBoolean(EXTRA_IS_EXPLICIT, obj.optBoolean("explicit", false))
                             obj.optStringOrNull("isrc")?.let { putString(EXTRA_ISRC, it) }
+                            obj.optStringOrNull("sourceHints")?.let { putString(EXTRA_SOURCE_HINTS, it) }
                             MediaIds.ytmVideoId(mediaId)?.takeIf { it.isNotBlank() }?.let {
                                 putString(EXTRA_YOUTUBE_ID, it)
                             }

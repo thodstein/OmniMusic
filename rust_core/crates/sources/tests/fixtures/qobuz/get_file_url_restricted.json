@@ -1,0 +1,8 @@
+{
+  "url": "https://cdns-preview.h.qobuz.com/stream/restricted.flac",
+  "format_id": 6,
+  "bit_depth": 16,
+  "sampling_rate": 44.1,
+  "sample": false,
+  "restrictions": [{ "code": "UserSubscription" }]
+}

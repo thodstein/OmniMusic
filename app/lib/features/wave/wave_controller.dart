@@ -12,6 +12,7 @@ import '../../core/providers.dart';
 import '../../src/rust/api.dart' as rust;
 import '../player/player_controller.dart';
 import '../playlists/smart_rules.dart';
+import '../settings/sources_controller.dart';
 import '../vpn/vpn_controller.dart';
 
 class WaveState {
@@ -556,6 +557,36 @@ class WaveController extends Notifier<WaveState> {
         PlayerQueueItem.fromCatalogTrack(t, context: context),
     ];
     ref.read(playerControllerProvider.notifier).playQueue(items);
+  }
+
+  /// Loads personalized Deezer Flow tracks (requires a logged-in Deezer account)
+  /// and starts playback of the returned queue.
+  Future<void> playDeezerFlow() async {
+    if (state.busy) return;
+    state = state.copyWith(busy: true, error: null, info: null);
+    try {
+      final tracks = await ref
+          .read(sourcesControllerProvider.notifier)
+          .loadFlowTracks(limit: 25);
+      if (tracks.isEmpty) {
+        throw StateError(
+          'Deezer Flow не вернул треки (проверьте ARL в настройках источников)',
+        );
+      }
+      playTracks(tracks, context: 'flow');
+      state = state.copyWith(
+        busy: false,
+        info: 'Flow Deezer: ${tracks.length} треков',
+      );
+    } catch (error) {
+      var message = '$error';
+      for (final prefix in const ['Bad state: ', 'Exception: ']) {
+        if (message.startsWith(prefix)) {
+          message = message.substring(prefix.length);
+        }
+      }
+      state = state.copyWith(busy: false, error: message);
+    }
   }
 
   Future<void> harmonicAutomix() async {

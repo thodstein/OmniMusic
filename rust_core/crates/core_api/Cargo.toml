@@ -13,6 +13,7 @@ async-trait.workspace = true
 cast = { path = "../cast" }
 chords_provider = { path = "../chords_provider" }
 core_models = { path = "../core_models" }
+deezer_full = { path = "../deezer_full" }
 discord_rpc = { path = "../discord_rpc" }
 downloader = { path = "../downloader" }
 dsp = { path = "../dsp" }

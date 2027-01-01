@@ -6,6 +6,7 @@ members = [
     "crates/network",
     "crates/vpn_engine",
     "crates/sources",
+    "crates/deezer_full",
     "crates/resolver",
     "crates/meta_aggregator",
     "crates/dsp",
@@ -28,7 +29,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.8.1"
+version = "0.9.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
 
@@ -37,7 +38,9 @@ aes-gcm = "0.10"
 argon2 = "0.5"
 async-trait = "0.1"
 base64 = "0.22"
+blowfish = "0.9"
 chacha20poly1305 = { version = "0.10", features = ["std"] }
+des = "0.8"
 chromaprint-next = "0.1"
 opus-pure = "0.2"
 flutter_rust_bridge = "=2.13.0"

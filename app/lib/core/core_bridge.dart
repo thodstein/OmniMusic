@@ -1299,6 +1299,66 @@ abstract class CoreBridge {
       socksPort: socksPort,
     );
   }
+
+  // ---- Built-in full-track sources (Deezer ARL, Qobuz, Monochrome, JioSaavn) ---------------
+
+  /// Pushes stored credentials/session/server list into the Rust source registry and
+  /// returns the resulting status JSON.
+  Future<String> sourcesConfigure({
+    required String qobuzToken,
+    required String qobuzEmail,
+    required String qobuzAppId,
+    required String qobuzAppSecret,
+    required String monochromeSession,
+    required String monochromeServersJson,
+    required String deezerArl,
+  }) async => '{}';
+
+  /// Serialized status of all built-in sources (cascade order, login flags, relays count).
+  String sourcesStatusJson() => '{}';
+
+  /// Validates a Deezer ARL cookie and returns the account JSON (`name`, `offer`, ...).
+  Future<String> deezerLogin({
+    required String arl,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => '{}';
+
+  /// Drops the active Deezer session and returns the updated status JSON.
+  String deezerLogout() => '{}';
+
+  /// Logs into Qobuz with email/password and returns credentials JSON
+  /// `{token, email, app_id, app_secret}`.
+  Future<String> qobuzLogin({
+    required String email,
+    required String password,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => '{}';
+
+  /// Validates a Qobuz user token and returns credentials JSON
+  /// `{token, email, app_id, app_secret}`.
+  Future<String> qobuzLoginToken({
+    required String token,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => '{}';
+
+  /// Drops the active Qobuz session and returns the updated status JSON.
+  String qobuzLogout() => '{}';
+
+  /// Personalized Deezer Flow tracks for logged-in accounts.
+  Future<List<rust.CanonicalTrack>> deezerFlowTracks({
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => const [];
+
+  /// Charts shelf tracks (Deezer charts with catalog fallback).
+  Future<List<rust.CanonicalTrack>> catalogCharts({
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) async => const [];
 }
 
 /// Production implementation backed by the Rust core (`core_api`).
@@ -1812,6 +1872,76 @@ class NativeCoreBridge extends CoreBridge {
     required String operation,
     required String argsJson,
   }) => rust.pluginsCall(id: id, operation: operation, argsJson: argsJson);
+
+  // ---- Built-in full-track sources (Deezer ARL, Qobuz, Monochrome, JioSaavn) ---------------
+
+  @override
+  Future<String> sourcesConfigure({
+    required String qobuzToken,
+    required String qobuzEmail,
+    required String qobuzAppId,
+    required String qobuzAppSecret,
+    required String monochromeSession,
+    required String monochromeServersJson,
+    required String deezerArl,
+  }) => rust.sourcesConfigure(
+    qobuzToken: qobuzToken,
+    qobuzEmail: qobuzEmail,
+    qobuzAppId: qobuzAppId,
+    qobuzAppSecret: qobuzAppSecret,
+    monochromeSession: monochromeSession,
+    monochromeServersJson: monochromeServersJson,
+    deezerArl: deezerArl,
+  );
+
+  @override
+  String sourcesStatusJson() => rust.sourcesStatusJson();
+
+  @override
+  Future<String> deezerLogin({
+    required String arl,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.deezerLogin(arl: arl, mode: mode, socksPort: socksPort);
+
+  @override
+  String deezerLogout() => rust.deezerLogout();
+
+  @override
+  Future<String> qobuzLogin({
+    required String email,
+    required String password,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.qobuzLogin(
+    email: email,
+    password: password,
+    mode: mode,
+    socksPort: socksPort,
+  );
+
+  @override
+  Future<String> qobuzLoginToken({
+    required String token,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.qobuzLoginToken(token: token, mode: mode, socksPort: socksPort);
+
+  @override
+  String qobuzLogout() => rust.qobuzLogout();
+
+  @override
+  Future<List<rust.CanonicalTrack>> deezerFlowTracks({
+    required int limit,
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.deezerFlowTracks(limit: limit, mode: mode, socksPort: socksPort);
+
+  @override
+  Future<List<rust.CanonicalTrack>> catalogCharts({
+    required rust.VpnMode mode,
+    int? socksPort,
+  }) => rust.catalogCharts(mode: mode, socksPort: socksPort);
 }
 
 /// Default provider; `main()` wires the initialized Rust bridge, tests override with a fake.

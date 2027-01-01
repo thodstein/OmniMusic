@@ -23,19 +23,21 @@ pub use core_models::{
     TrackFeatures, UpdateCheck, UpdateDownload, VocalMode, VpnMode, VpnNodeSummary, VpnState,
     VpnStatus, WaveConfig, WaveMood, WavePlan, WrappedItem, WrappedStats,
 };
+use deezer_full::DeezerFullSource;
 use downloader as downloader_core;
 use dsp as dsp_core;
 use lyrics as lyrics_core;
 use meta_aggregator::MetaAggregator;
 use network::{EndpointsConfig, NetworkClient, SplitRouter};
-use plugin_traits::MusicSource;
+use plugin_traits::{MusicSource, SourceError};
 use radio_engine::{route_mode_for_station, RadioEngine};
 use resolver::CascadeResolver;
 use serde_json::Value;
 use sources::{
     export_opml, export_playlist, export_radio_m3u, parse_deep_link, parse_import_input,
-    parse_opml, scan_directory, BandcampSource, LosslessRelaySource, OpenSubsonicSource,
-    PodcastClient, SoundCloudSource, YoutubeVideoFallback, YtmSource,
+    parse_opml, scan_directory, BandcampSource, JioSaavnSource, LosslessRelaySource,
+    MonochromeConfig, MonochromeSource, OpenSubsonicSource, PodcastClient, QobuzCredentials,
+    QobuzSource, SoundCloudSource, YoutubeVideoFallback, YtmSource,
 };
 use sync_engine as sync_core;
 use trackers::{AcoustIdClient, LastFmClient, ListenBrainzClient, ScrobbleTrack};
@@ -798,6 +800,210 @@ fn crash_log_dir() -> &'static Mutex<Option<PathBuf>> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Runtime configuration for the optional authenticated sources (Deezer full, Qobuz, Monochrome).
+// Secrets (ARL cookie, Qobuz token/app secret, Monochrome session) live only in process memory
+// and are supplied by the client from secure storage; they never reach SQLite, logs or errors.
+// ---------------------------------------------------------------------------------------------
+
+use crate::sources_state::SourcesRuntime;
+
+static SOURCES_RUNTIME: OnceLock<std::sync::RwLock<SourcesRuntime>> = OnceLock::new();
+
+fn sources_runtime() -> &'static std::sync::RwLock<SourcesRuntime> {
+    SOURCES_RUNTIME.get_or_init(|| std::sync::RwLock::new(SourcesRuntime::default()))
+}
+
+fn set_sources_runtime(mutate: impl FnOnce(&mut SourcesRuntime)) {
+    let mut guard = sources_runtime().write().unwrap_or_else(|e| e.into_inner());
+    mutate(&mut guard);
+}
+
+fn sources_runtime_snapshot() -> SourcesRuntime {
+    sources_runtime()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// Drops loopback decryption routes registered for the previous Deezer session.
+fn deezer_clear_decrypt_routes() {
+    deezer_full::proxy::clear_decrypt_routes();
+}
+
+/// `audio.<path>` boolean toggle with the documented default `true`.
+fn audio_enabled(cfg: &EndpointsConfig, path: &str) -> bool {
+    cfg.audio
+        .pointer(path)
+        .and_then(Value::as_bool)
+        .unwrap_or(true)
+}
+
+fn monochrome_error(message: String) -> String {
+    if message.starts_with("Monochrome:") {
+        message
+    } else {
+        format!("Monochrome: {message}")
+    }
+}
+
+fn parse_qobuz_credentials(
+    token: &str,
+    email: &str,
+    app_id: &str,
+    app_secret: &str,
+) -> Result<Option<QobuzCredentials>, String> {
+    let token = token.trim();
+    if token.is_empty() {
+        let stray = [email.trim(), app_id.trim(), app_secret.trim()]
+            .iter()
+            .any(|value| !value.is_empty());
+        if stray {
+            return Err("Qobuz: укажите токен или выполните вход".into());
+        }
+        return Ok(None);
+    }
+    if token.len() > 512 {
+        return Err("Qobuz: токен слишком длинный (максимум 512 символов)".into());
+    }
+    if token.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("Qobuz: токен не должен содержать пробелы и управляющие символы".into());
+    }
+    let app_id = app_id.trim();
+    if app_id.len() != 9 || !app_id.bytes().all(|b| b.is_ascii_digit()) {
+        return Err("Qobuz: app_id должен состоять из 9 цифр".into());
+    }
+    let app_secret = app_secret.trim();
+    if app_secret.len() != 32
+        || !app_secret
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(
+            "Qobuz: app_secret должен состоять из 32 hex-символов в нижнем регистре".into(),
+        );
+    }
+    let email = email.trim();
+    Ok(Some(QobuzCredentials {
+        token: token.to_string(),
+        email: (!email.is_empty()).then(|| email.to_string()),
+        app_id: app_id.to_string(),
+        app_secret: app_secret.to_string(),
+    }))
+}
+
+fn parse_monochrome_session(raw: &str) -> Result<Option<String>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    sources::monochrome::validate_monochrome_session(trimmed)
+        .map(Some)
+        .map_err(monochrome_error)
+}
+
+fn parse_monochrome_servers(raw_json: &str) -> Result<Vec<String>, String> {
+    let trimmed = raw_json.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let value: Value = serde_json::from_str(trimmed).map_err(|e| {
+        format!("Monochrome: список серверов должен быть JSON-массивом строк ({e})")
+    })?;
+    let Some(items) = value.as_array() else {
+        return Err("Monochrome: список серверов должен быть JSON-массивом строк".into());
+    };
+    let mut servers = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(server) = item.as_str() else {
+            return Err("Monochrome: список серверов должен содержать только строки".into());
+        };
+        servers.push(server.to_string());
+    }
+    sources::monochrome::normalize_monochrome_servers(&servers).map_err(monochrome_error)
+}
+
+fn deezer_full_source(
+    client: &NetworkClient,
+    cfg: &EndpointsConfig,
+    runtime: &SourcesRuntime,
+) -> Option<DeezerFullSource> {
+    if !audio_enabled(cfg, "/deezer/enabled") {
+        return None;
+    }
+    runtime
+        .deezer_session
+        .clone()
+        .map(|session| DeezerFullSource::new(client.clone(), session))
+}
+
+fn qobuz_source(
+    client: &NetworkClient,
+    cfg: &EndpointsConfig,
+    runtime: &SourcesRuntime,
+) -> Option<QobuzSource> {
+    if !audio_enabled(cfg, "/qobuz/enabled") {
+        return None;
+    }
+    runtime.qobuz.clone().map(|credentials| {
+        QobuzSource::new(
+            client.clone(),
+            base_for(cfg, "qobuz", "https://www.qobuz.com"),
+            credentials,
+        )
+    })
+}
+
+/// Monochrome streamer base: `audio.monochrome.base_url` wins over `meta.monochrome`.
+fn monochrome_base(cfg: &EndpointsConfig) -> String {
+    cfg.audio
+        .pointer("/monochrome/base_url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(|value| value.trim_end_matches('/').to_string())
+        .unwrap_or_else(|| base_for(cfg, "monochrome", "https://tracks.monochrome.st"))
+}
+
+fn monochrome_source(
+    client: &NetworkClient,
+    cfg: &EndpointsConfig,
+    runtime: &SourcesRuntime,
+) -> Option<MonochromeSource> {
+    if !audio_enabled(cfg, "/monochrome/enabled") {
+        return None;
+    }
+    if runtime.monochrome_session.is_none() && runtime.monochrome_servers.is_empty() {
+        return None;
+    }
+    // Custom relay servers may live on hosts unknown to the global split router (which would send
+    // unknown foreign hosts through the proxy in Auto mode). Give Monochrome a scoped client that
+    // routes those relay hosts DIRECT while keeping every other routing rule intact.
+    let scoped = if runtime.monochrome_servers.is_empty() {
+        client.clone()
+    } else {
+        client.with_extra_rf_suffixes(&runtime.monochrome_servers)
+    };
+    Some(MonochromeSource::new(
+        scoped,
+        MonochromeConfig {
+            base_url: monochrome_base(cfg),
+            session: runtime.monochrome_session.clone(),
+            relay_servers: runtime.monochrome_servers.clone(),
+        },
+    ))
+}
+
+fn jiosaavn_source(client: &NetworkClient, cfg: &EndpointsConfig) -> Option<JioSaavnSource> {
+    if !audio_enabled(cfg, "/jiosaavn/enabled") {
+        return None;
+    }
+    Some(JioSaavnSource::with_base(
+        client.clone(),
+        base_for(cfg, "jiosaavn", "https://www.jiosaavn.com"),
+    ))
+}
+
+// ---------------------------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------------------------
 
@@ -1510,6 +1716,358 @@ pub fn vpn_validate_config(json_config: String) -> Result<(), String> {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Configurable lossless / account sources (Deezer full, Qobuz, Monochrome, JioSaavn).
+// ---------------------------------------------------------------------------------------------
+
+const CASCADE_ORDER: [&str; 10] = [
+    "relays",
+    "deezer",
+    "qobuz",
+    "monochrome",
+    "ytm",
+    "yt_video",
+    "soundcloud",
+    "bandcamp",
+    "jiosaavn",
+    "preview",
+];
+
+/// Validates and stores the runtime configuration for Qobuz, Monochrome and Deezer (pure
+/// validation, no network). Invalid input leaves the previous runtime untouched. Returns the
+/// same JSON as [`sources_status_json`].
+#[flutter_rust_bridge::frb]
+#[allow(clippy::too_many_arguments)]
+pub async fn sources_configure(
+    qobuz_token: String,
+    qobuz_email: String,
+    qobuz_app_id: String,
+    qobuz_app_secret: String,
+    monochrome_session: String,
+    monochrome_servers_json: String,
+    deezer_arl: String,
+) -> Result<String, String> {
+    let qobuz =
+        parse_qobuz_credentials(&qobuz_token, &qobuz_email, &qobuz_app_id, &qobuz_app_secret)?;
+    let monochrome_session = parse_monochrome_session(&monochrome_session)?;
+    let monochrome_servers = parse_monochrome_servers(&monochrome_servers_json)?;
+    let arl = deezer_arl.trim();
+    let deezer_arl = (!arl.is_empty()).then(|| arl.to_string());
+    let mut deezer_session_changed = false;
+    set_sources_runtime(|runtime| {
+        runtime.qobuz = qobuz;
+        runtime.monochrome_session = monochrome_session;
+        runtime.monochrome_servers = monochrome_servers;
+        match &deezer_arl {
+            None => {
+                deezer_session_changed = runtime.deezer_arl.is_some()
+                    || runtime.deezer_session.is_some()
+                    || runtime.deezer_account.is_some();
+                runtime.deezer_arl = None;
+                runtime.deezer_session = None;
+                runtime.deezer_account = None;
+                runtime.deezer_error = None;
+            }
+            Some(arl) => {
+                // A changed ARL invalidates the old login (the user must call `deezer_login`).
+                // Keeping the same ARL preserves the active session and account.
+                if runtime.deezer_arl.as_deref() != Some(arl.as_str()) {
+                    deezer_session_changed = true;
+                    runtime.deezer_arl = Some(arl.clone());
+                    runtime.deezer_session = None;
+                    runtime.deezer_account = None;
+                    runtime.deezer_error = None;
+                }
+            }
+        }
+    });
+    // Resolved stream URLs are bound to the previous account/credentials: drop them so the next
+    // playback resolves through the newly configured sources.
+    core_models::stream_cache::clear();
+    if deezer_session_changed {
+        deezer_clear_decrypt_routes();
+    }
+    Ok(sources_status_json())
+}
+
+/// Current configuration state of the configurable sources as JSON. Never fails.
+#[flutter_rust_bridge::frb(sync)]
+pub fn sources_status_json() -> String {
+    let cfg = endpoints();
+    let runtime = sources_runtime_snapshot();
+    let monochrome_session_configured = runtime.monochrome_session.is_some();
+    let monochrome_configured =
+        monochrome_session_configured || !runtime.monochrome_servers.is_empty();
+    let (deezer_name, deezer_offer, deezer_premium) = match runtime.deezer_account.as_ref() {
+        Some(account) => (
+            Some(account.name.clone()),
+            Some(account.offer.clone()),
+            account.premium,
+        ),
+        None => (None, None, false),
+    };
+    let (qobuz_email, qobuz_configured) = match runtime.qobuz.as_ref() {
+        Some(credentials) => (credentials.email.clone(), true),
+        None => (None, false),
+    };
+    let value = serde_json::json!({
+        "cascade_order": CASCADE_ORDER.to_vec(),
+        "deezer": {
+            "enabled": audio_enabled(&cfg, "/deezer/enabled"),
+            "logged_in": runtime.deezer_session.is_some(),
+            "name": deezer_name,
+            "offer": deezer_offer,
+            "premium": deezer_premium,
+            "error": runtime.deezer_error.clone(),
+        },
+        "qobuz": {
+            "enabled": audio_enabled(&cfg, "/qobuz/enabled"),
+            "configured": qobuz_configured,
+            "email": qobuz_email,
+        },
+        "monochrome": {
+            "enabled": audio_enabled(&cfg, "/monochrome/enabled"),
+            "configured": monochrome_configured,
+            "session_configured": monochrome_session_configured,
+            "servers": runtime.monochrome_servers.clone(),
+            "base_url": monochrome_base(&cfg),
+        },
+        "jiosaavn": {
+            "enabled": audio_enabled(&cfg, "/jiosaavn/enabled"),
+            "base_url": base_for(&cfg, "jiosaavn", "https://www.jiosaavn.com"),
+        },
+        "soundcloud": { "enabled": audio_enabled(&cfg, "/ru_sources/soundcloud/enabled") },
+        "bandcamp": { "enabled": audio_enabled(&cfg, "/ru_sources/bandcamp/enabled") },
+        "relays": { "count": sources::parse_relay_endpoints(&cfg).len() },
+        "preview": { "enabled": audio_enabled(&cfg, "/preview_fallback/enabled") },
+    });
+    serde_json::to_string(&value).unwrap_or_else(|_| "{}".to_string())
+}
+
+/// Logs in to Deezer with an ARL cookie, stores the session and returns the account JSON
+/// (`{user_id,name,offer,can_hq,can_hifi,premium,logged_in}`).
+#[flutter_rust_bridge::frb]
+pub async fn deezer_login(
+    arl: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    let arl = arl.trim().to_string();
+    if arl.is_empty() {
+        return Err("Deezer: скопируйте cookie arl с deezer.com и вставьте его".into());
+    }
+    let client = network_client(mode, socks_port)?;
+    match deezer_full::deezer_login(&client, &arl).await {
+        Ok((session, account)) => {
+            let json = serde_json::to_string(&account)
+                .map_err(|e| format!("Deezer: не удалось сериализовать аккаунт ({e})"))?;
+            set_sources_runtime(|runtime| {
+                runtime.deezer_arl = Some(arl);
+                runtime.deezer_session = Some(session);
+                runtime.deezer_account = Some(account);
+                runtime.deezer_error = None;
+            });
+            core_models::stream_cache::clear();
+            deezer_clear_decrypt_routes();
+            Ok(json)
+        }
+        Err(message) => {
+            set_sources_runtime(|runtime| {
+                runtime.deezer_session = None;
+                runtime.deezer_account = None;
+                runtime.deezer_error = Some(message.clone());
+            });
+            // The session is gone, so streams resolved for it must not be reused.
+            core_models::stream_cache::clear();
+            deezer_clear_decrypt_routes();
+            Err(message)
+        }
+    }
+}
+
+/// Clears the Deezer ARL, session and stored error; returns [`sources_status_json`].
+#[flutter_rust_bridge::frb(sync)]
+pub fn deezer_logout() -> String {
+    set_sources_runtime(|runtime| {
+        runtime.deezer_arl = None;
+        runtime.deezer_session = None;
+        runtime.deezer_account = None;
+        runtime.deezer_error = None;
+    });
+    core_models::stream_cache::clear();
+    deezer_clear_decrypt_routes();
+    sources_status_json()
+}
+
+fn qobuz_credentials_json(credentials: &QobuzCredentials) -> Result<String, String> {
+    serde_json::to_string(&serde_json::json!({
+        "token": credentials.token,
+        "email": credentials.email,
+        "app_id": credentials.app_id,
+        "app_secret": credentials.app_secret,
+    }))
+    .map_err(|e| format!("Qobuz: не удалось сериализовать учетные данные ({e})"))
+}
+
+/// Logs in to Qobuz with email + password, stores the credentials and returns their JSON
+/// (`{"token","email","app_id","app_secret"}`). A failed login keeps existing credentials.
+#[flutter_rust_bridge::frb]
+pub async fn qobuz_login(
+    email: String,
+    password: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    let client = network_client(mode, socks_port)?;
+    let cfg = endpoints();
+    let api_base = base_for(&cfg, "qobuz", "https://www.qobuz.com");
+    let credentials = sources::qobuz::qobuz_login_with_password(
+        &client,
+        &api_base,
+        sources::qobuz::QOBUZ_WEB_BASE,
+        email.trim(),
+        &password,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let response = qobuz_credentials_json(&credentials)?;
+    set_sources_runtime(|runtime| runtime.qobuz = Some(credentials));
+    core_models::stream_cache::clear();
+    Ok(response)
+}
+
+/// Validates a pasted Qobuz user token, stores the credentials and returns their JSON.
+#[flutter_rust_bridge::frb]
+pub async fn qobuz_login_token(
+    token: String,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<String, String> {
+    let client = network_client(mode, socks_port)?;
+    let cfg = endpoints();
+    let api_base = base_for(&cfg, "qobuz", "https://www.qobuz.com");
+    let credentials = sources::qobuz::qobuz_login_with_token(
+        &client,
+        &api_base,
+        sources::qobuz::QOBUZ_WEB_BASE,
+        token.trim(),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    let response = qobuz_credentials_json(&credentials)?;
+    set_sources_runtime(|runtime| runtime.qobuz = Some(credentials));
+    core_models::stream_cache::clear();
+    Ok(response)
+}
+
+/// Clears the stored Qobuz credentials; returns [`sources_status_json`].
+#[flutter_rust_bridge::frb(sync)]
+pub fn qobuz_logout() -> String {
+    set_sources_runtime(|runtime| runtime.qobuz = None);
+    core_models::stream_cache::clear();
+    sources_status_json()
+}
+
+/// Fetches the stored Deezer Flow radio tracks (`limit` is clamped to 1..=50).
+#[flutter_rust_bridge::frb]
+pub async fn deezer_flow_tracks(
+    limit: u32,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Vec<CanonicalTrack>, String> {
+    let session = {
+        sources_runtime()
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .deezer_session
+            .clone()
+    };
+    let Some(session) = session else {
+        return Err("Deezer: войдите в аккаунт в настройках источников".into());
+    };
+    let client = network_client(mode, socks_port)?;
+    deezer_full::deezer_flow_tracks(&client, &session, limit.clamp(1, 50) as usize).await
+}
+
+/// Parses a Deezer `/chart/0/tracks` response into canonical tracks (hint `deezer`).
+fn parse_deezer_chart(value: &Value) -> Vec<CanonicalTrack> {
+    let Some(items) = value.get("data").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let Some(title) = item
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|title| !title.is_empty())
+        else {
+            continue;
+        };
+        let id = item
+            .get("id")
+            .and_then(|id| {
+                id.as_u64()
+                    .map(|n| n.to_string())
+                    .or_else(|| id.as_str().map(|s| s.trim().to_string()))
+            })
+            .filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit()));
+        let Some(id) = id else {
+            continue;
+        };
+        let artist = item
+            .pointer("/artist/name")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .unwrap_or("Unknown artist");
+        let mut track = CanonicalTrack::new(title, vec![artist.to_string()]);
+        track.album = item
+            .pointer("/album/title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|album| !album.is_empty())
+            .map(ToOwned::to_owned);
+        track.cover_url = ["cover_xl", "cover_big", "cover"].iter().find_map(|key| {
+            item.pointer(&format!("/album/{key}"))
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|url| !url.is_empty())
+                .map(ToOwned::to_owned)
+        });
+        track.duration_ms = item
+            .get("duration")
+            .and_then(Value::as_u64)
+            .map(|seconds| seconds.saturating_mul(1000))
+            .unwrap_or(0);
+        track.is_explicit = item
+            .get("explicit_lyrics")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        track.cache_status = core_models::CacheStatus::Metadata;
+        track.source_hints.insert("deezer".into(), id);
+        out.push(track);
+    }
+    out
+}
+
+/// Deezer global top-30 tracks chart for the Discover screen.
+#[flutter_rust_bridge::frb]
+pub async fn catalog_charts(
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<Vec<CanonicalTrack>, String> {
+    let client = network_client(mode, socks_port)?;
+    let cfg = endpoints();
+    let base = base_for(&cfg, "deezer", "https://api.deezer.com");
+    let url = format!("{base}/chart/0/tracks?limit=30");
+    let value = client
+        .get_json(&url)
+        .await
+        .map_err(|e| format!("Deezer charts: {e}"))?;
+    Ok(parse_deezer_chart(&value))
+}
+
+// ---------------------------------------------------------------------------------------------
 // Sprint 2-7 API: catalog, cascade, DSP, downloads, lyrics, wave, radio, chords, sync, updater
 // ---------------------------------------------------------------------------------------------
 
@@ -1549,9 +2107,33 @@ fn build_cascade_scoped(
     allow_video: bool,
     cache_scope: String,
 ) -> CascadeResolver {
+    let runtime = sources_runtime_snapshot();
+    build_cascade_with_sources(client, cfg, allow_video, cache_scope, &runtime)
+}
+
+/// Builds the resolution cascade for an explicit runtime snapshot (testable without touching the
+/// process-wide runtime). Order: configured lossless relays -> Deezer full -> Qobuz ->
+/// Monochrome -> YTM -> YouTube video fallback -> SoundCloud -> Bandcamp -> JioSaavn -> preview.
+fn build_cascade_with_sources(
+    client: NetworkClient,
+    cfg: &EndpointsConfig,
+    allow_video: bool,
+    cache_scope: String,
+    runtime: &SourcesRuntime,
+) -> CascadeResolver {
     let mut sources: Vec<Arc<dyn MusicSource>> = Vec::new();
     for relay in sources::parse_relay_endpoints(cfg) {
         sources.push(Arc::new(LosslessRelaySource::new(client.clone(), relay)));
+    }
+    // Account / lossless sources configured at runtime come before the keyless providers.
+    if let Some(source) = deezer_full_source(&client, cfg, runtime) {
+        sources.push(Arc::new(source));
+    }
+    if let Some(source) = qobuz_source(&client, cfg, runtime) {
+        sources.push(Arc::new(source));
+    }
+    if let Some(source) = monochrome_source(&client, cfg, runtime) {
+        sources.push(Arc::new(source));
     }
     let ytm_base = base_for(cfg, "ytm", "https://music.youtube.com");
     let ytm_settings = sources::ytm::YtmSettings::from_endpoints_config(cfg);
@@ -1625,14 +2207,13 @@ fn build_cascade_scoped(
             .unwrap_or("https://bandcamp.com");
         sources.push(Arc::new(BandcampSource::new(client.clone(), bc)));
     }
+    if let Some(source) = jiosaavn_source(&client, cfg) {
+        sources.push(Arc::new(source));
+    }
     // Keyless 30-second previews (Deezer/iTunes) are the LAST resort: full-track sources
-    // (lossless relays, YTM, video fallback, SoundCloud, Bandcamp) are tried first.
-    if cfg
-        .audio
-        .pointer("/preview_fallback/enabled")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(true)
-    {
+    // (lossless relays, Deezer, Qobuz, Monochrome, YTM, video fallback, SoundCloud, Bandcamp,
+    // JioSaavn) are tried first.
+    if audio_enabled(cfg, "/preview_fallback/enabled") {
         let deezer = base_for(cfg, "deezer", "https://api.deezer.com");
         let itunes = base_for(cfg, "itunes", "https://itunes.apple.com");
         sources.push(Arc::new(sources::PreviewSource::new(
@@ -1642,7 +2223,173 @@ fn build_cascade_scoped(
     CascadeResolver::new(sources)
 }
 
-/// Aggregated keyless catalog search (Deezer + iTunes + MusicBrainz + optional YTM).
+const EXTRA_SEARCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
+const EXTRA_SOURCE_COOLDOWN_MS: i64 = 60_000;
+
+#[derive(Clone)]
+struct ExtraSourceHealth {
+    down_until_ms: i64,
+    last_error: String,
+}
+
+fn extra_source_health() -> &'static Mutex<HashMap<&'static str, ExtraSourceHealth>> {
+    static HEALTH: OnceLock<Mutex<HashMap<&'static str, ExtraSourceHealth>>> = OnceLock::new();
+    HEALTH.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// True when the extra source is not cooling down after a recent network failure.
+fn extra_source_available(name: &str, now_ms: i64) -> bool {
+    extra_source_health()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(name)
+        .is_none_or(|health| now_ms >= health.down_until_ms)
+}
+
+/// Concise error line returned instead of a network call while a source is cooling down.
+fn extra_source_cooldown_message(name: &str, now_ms: i64) -> Option<String> {
+    let guard = extra_source_health()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let health = guard.get(name)?;
+    if now_ms < health.down_until_ms {
+        Some(format!(
+            "cooldown: источник временно отключён после ошибки ({})",
+            health.last_error
+        ))
+    } else {
+        None
+    }
+}
+
+fn mark_extra_source_down(name: &'static str, now_ms: i64, error: &str) {
+    extra_source_health()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(
+            name,
+            ExtraSourceHealth {
+                down_until_ms: now_ms.saturating_add(EXTRA_SOURCE_COOLDOWN_MS),
+                last_error: error.to_string(),
+            },
+        );
+}
+
+fn mark_extra_source_up(name: &str) {
+    extra_source_health()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(name);
+}
+
+/// Runs the configured extra sources (JioSaavn, Monochrome, Qobuz) concurrently with a hard
+/// per-source timeout. Sources that recently failed with a network/proxy error or timeout are
+/// skipped until their cooldown expires, so one unreachable provider does not add latency to
+/// every search. Results are sorted by provider so the response order is deterministic.
+async fn search_extra_sources(
+    client: &NetworkClient,
+    cfg: &EndpointsConfig,
+    runtime: &SourcesRuntime,
+    query: &str,
+    limit: u32,
+) -> Vec<(String, Result<Vec<CanonicalTrack>, String>)> {
+    let mut sources: Vec<(&'static str, Arc<dyn MusicSource>)> = Vec::new();
+    if let Some(source) = jiosaavn_source(client, cfg) {
+        sources.push(("jiosaavn", Arc::new(source)));
+    }
+    if let Some(source) = monochrome_source(client, cfg, runtime) {
+        sources.push(("monochrome", Arc::new(source)));
+    }
+    if let Some(source) = qobuz_source(client, cfg, runtime) {
+        sources.push(("qobuz", Arc::new(source)));
+    }
+    let filter = core_models::SearchFilter {
+        limit,
+        include_explicit: true,
+        country: None,
+    };
+    let now = core_models::now_ms();
+    let mut results: Vec<(String, Result<Vec<CanonicalTrack>, String>)> = Vec::new();
+    let mut tasks = tokio::task::JoinSet::new();
+    for (provider, source) in sources {
+        if !extra_source_available(provider, now) {
+            let message = extra_source_cooldown_message(provider, now)
+                .unwrap_or_else(|| "cooldown: источник временно отключён после ошибки".to_string());
+            results.push((provider.to_string(), Err(message)));
+            continue;
+        }
+        let query = query.to_string();
+        let filter = filter.clone();
+        tasks.spawn(async move {
+            let outcome =
+                match tokio::time::timeout(EXTRA_SEARCH_TIMEOUT, source.search(&query, &filter))
+                    .await
+                {
+                    Ok(Ok(tracks)) => Ok(tracks),
+                    Ok(Err(err)) => {
+                        let retryable =
+                            matches!(err, SourceError::Network(_) | SourceError::ProxyUnavailable);
+                        Err((err.to_string(), retryable))
+                    }
+                    Err(_) => Err((
+                        format!("поиск не ответил за {} с", EXTRA_SEARCH_TIMEOUT.as_secs()),
+                        true,
+                    )),
+                };
+            (provider, outcome)
+        });
+    }
+    while let Some(joined) = tasks.join_next().await {
+        match joined {
+            Ok((provider, Ok(tracks))) => {
+                mark_extra_source_up(provider);
+                results.push((provider.to_string(), Ok(tracks)));
+            }
+            Ok((provider, Err((message, retryable)))) => {
+                if retryable {
+                    mark_extra_source_down(provider, core_models::now_ms(), &message);
+                }
+                results.push((provider.to_string(), Err(message)));
+            }
+            Err(err) => results.push((
+                "sources".to_string(),
+                Err(format!("ошибка задачи поиска: {err}")),
+            )),
+        }
+    }
+    results.sort_by(|a, b| a.0.cmp(&b.0));
+    results
+}
+
+/// Merges aggregator and extra-source hits: deduplicates (merging source hints), drops parasite
+/// titles unless the query itself mentions the marker, ranks closer matches first and truncates
+/// to `limit.clamp(1, 100)`.
+fn merge_catalog_tracks(
+    base_tracks: Vec<CanonicalTrack>,
+    extra_tracks: Vec<CanonicalTrack>,
+    query: &str,
+    limit: u32,
+) -> Vec<CanonicalTrack> {
+    let trimmed = query.trim();
+    let mut tracks = base_tracks;
+    tracks.extend(extra_tracks);
+    let mut tracks = resolver::deduplicate_tracks(tracks);
+    tracks.retain(|t| !sources::is_parasite_title(trimmed, &t.title));
+    let needle = trimmed.to_lowercase();
+    tracks.sort_by_key(|t| {
+        let title_match = t.title.to_lowercase().contains(&needle);
+        let artist_match = t.artists.iter().any(|a| a.to_lowercase().contains(&needle));
+        // Exact-ish hits first: artist match, then title match, then the rest.
+        (!artist_match, !title_match)
+    });
+    tracks.truncate(limit.clamp(1, 100) as usize);
+    tracks
+}
+
+/// Aggregated catalog search: keyless aggregator (Deezer + iTunes + MusicBrainz + optional YTM)
+/// plus enabled JioSaavn / Monochrome / Qobuz sources, deduplicated with merged source hints.
+/// The aggregator and the extra sources run concurrently; each extra source has its own 4 s
+/// budget and a cooldown after network failures so an unreachable provider cannot stall queries.
 pub async fn catalog_search(
     query: String,
     limit: u32,
@@ -1652,21 +2399,29 @@ pub async fn catalog_search(
 ) -> Result<CatalogSearchResponse, String> {
     let client = network_client(mode, socks_port)?;
     let cfg = current_config();
-    let aggregator = MetaAggregator::new(client, &cfg).with_ytm(include_ytm);
-    let mut response = aggregator.search(&query, limit).await;
-    // Drop obvious parasite hits (karaoke/tribute/lullaby/parody covers) from unified search
-    // results unless the user explicitly searched for such a word, and rank closer matches first.
-    let trimmed = query.trim();
-    response
-        .tracks
-        .retain(|t| !sources::is_parasite_title(trimmed, &t.title));
-    let needle = trimmed.to_lowercase();
-    response.tracks.sort_by_key(|t| {
-        let title_match = t.title.to_lowercase().contains(&needle);
-        let artist_match = t.artists.iter().any(|a| a.to_lowercase().contains(&needle));
-        // Exact-ish hits first: artist match, then title match, then the rest.
-        (!artist_match, !title_match)
-    });
+    let aggregator = MetaAggregator::new(client.clone(), &cfg).with_ytm(include_ytm);
+    let result_limit = limit.clamp(1, 100);
+    let runtime = sources_runtime_snapshot();
+    let extras = async {
+        if query.trim().is_empty() {
+            return Vec::new();
+        }
+        search_extra_sources(&client, &cfg, &runtime, query.trim(), result_limit).await
+    };
+    let (mut response, extra_results) = tokio::join!(aggregator.search(&query, limit), extras);
+    let mut extra_tracks = Vec::new();
+    for (provider, result) in extra_results {
+        match result {
+            Ok(tracks) => {
+                response.providers_ok.push(provider);
+                extra_tracks.extend(tracks);
+            }
+            Err(message) => response
+                .provider_errors
+                .push(format!("{provider}: {message}")),
+        }
+    }
+    response.tracks = merge_catalog_tracks(response.tracks, extra_tracks, &query, result_limit);
     Ok(response)
 }
 
@@ -4745,6 +5500,7 @@ mod tests {
     #[test]
     fn stream_cache_reuses_resolved_urls_and_respects_expiry() {
         use core_models::stream_cache;
+        let _guard = runtime_test_lock();
         let key = "unit-test:stream-cache".to_string();
         let stream = AudioStreamResult {
             url_or_path: "https://example.invalid/audio".into(),
@@ -5008,5 +5764,752 @@ mod tests {
             name_error.contains("invalid DIAL app name"),
             "unexpected error: {name_error}"
         );
+    }
+
+    // ---- Configurable sources / charts ------------------------------------------------------
+
+    const TEST_QOBUZ_APP_ID: &str = "123456789";
+    const TEST_QOBUZ_SECRET: &str = "abcdef0123456789abcdef0123456789";
+    const TEST_MONOCHROME_SESSION: &str = "1700000000.abcdefgh.abcdefgh";
+
+    /// Serializes tests that read or mutate the process-wide source runtime.
+    fn runtime_test_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn block_on<F: std::future::Future>(future: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("test tokio runtime")
+            .block_on(future)
+    }
+
+    fn reset_sources_runtime() {
+        set_sources_runtime(|runtime| *runtime = SourcesRuntime::default());
+    }
+
+    use deezer_full::{DeezerAccountInfo, DeezerSession};
+
+    fn test_deezer_session() -> DeezerSession {
+        DeezerSession {
+            arl: "arl-test".into(),
+            sid: "sid-test".into(),
+            api_token: "token-test".into(),
+            user_id: "42".into(),
+            license_token: "license-test".into(),
+            user_name: "Tester".into(),
+            offer: "premium".into(),
+            can_hq: true,
+            can_hifi: false,
+        }
+    }
+
+    fn test_deezer_account() -> DeezerAccountInfo {
+        DeezerAccountInfo {
+            user_id: "42".into(),
+            name: "Tester".into(),
+            offer: "premium".into(),
+            can_hq: true,
+            can_hifi: false,
+            premium: true,
+            logged_in: true,
+        }
+    }
+
+    fn test_network_client(mode: VpnMode, socks_port: Option<u16>) -> NetworkClient {
+        let cfg = endpoints();
+        NetworkClient::new(mode, socks_port, SplitRouter::from_config(&cfg), USER_AGENT)
+            .expect("test network client")
+    }
+
+    fn cascade_source_ids(runtime: &SourcesRuntime, allow_video: bool) -> Vec<String> {
+        let cfg = endpoints();
+        let cascade = build_cascade_with_sources(
+            test_network_client(VpnMode::DirectOnly, None),
+            &cfg,
+            allow_video,
+            "test".into(),
+            runtime,
+        );
+        cascade
+            .sources()
+            .iter()
+            .map(|source| source.source_id().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn deezer_chart_fixture_parses_tracks() {
+        let value = serde_json::json!({
+            "data": [
+                {
+                    "id": 3135556,
+                    "title": "One More Time",
+                    "artist": { "name": "Daft Punk" },
+                    "album": {
+                        "title": "Discovery",
+                        "cover_xl": "https://cdn-images.deezer.com/images/cover/1000x1000.jpg",
+                        "cover_big": "https://cdn-images.deezer.com/images/cover/500x500.jpg"
+                    },
+                    "duration": 320,
+                    "explicit_lyrics": true
+                },
+                {
+                    "id": "42",
+                    "title": "Harder Better Faster",
+                    "artist": { "name": "Daft Punk" },
+                    "album": {
+                        "title": "Discovery",
+                        "cover": "https://cdn-images.deezer.com/images/cover/120.jpg"
+                    },
+                    "duration": 224,
+                    "explicit_lyrics": false
+                },
+                { "id": 7, "artist": { "name": "No Title" } },
+                "garbage",
+                { "title": "No Id", "artist": { "name": "Daft Punk" } }
+            ]
+        });
+        let tracks = parse_deezer_chart(&value);
+        assert_eq!(tracks.len(), 2);
+        assert_eq!(tracks[0].title, "One More Time");
+        assert_eq!(tracks[0].artists, vec!["Daft Punk".to_string()]);
+        assert_eq!(tracks[0].album.as_deref(), Some("Discovery"));
+        assert_eq!(tracks[0].duration_ms, 320_000);
+        assert!(tracks[0].is_explicit);
+        assert_eq!(
+            tracks[0].source_hints.get("deezer").map(String::as_str),
+            Some("3135556")
+        );
+        assert!(tracks[0]
+            .cover_url
+            .as_deref()
+            .is_some_and(|url| url.contains("1000x1000")));
+        assert_eq!(
+            tracks[1].source_hints.get("deezer").map(String::as_str),
+            Some("42")
+        );
+        assert_eq!(tracks[1].duration_ms, 224_000);
+        assert!(!tracks[1].is_explicit);
+        assert_eq!(tracks[1].artists, vec!["Daft Punk".to_string()]);
+        assert!(tracks[1]
+            .cover_url
+            .as_deref()
+            .is_some_and(|url| url.ends_with("/120.jpg")));
+
+        // Missing or malformed top-level shapes yield an empty list, never a panic.
+        assert!(parse_deezer_chart(&serde_json::json!({})).is_empty());
+        assert!(parse_deezer_chart(&serde_json::json!({"data": "oops"})).is_empty());
+        assert!(parse_deezer_chart(&serde_json::json!(null)).is_empty());
+    }
+
+    #[test]
+    fn sources_configure_validates_and_serializes_runtime_state() {
+        let _guard = runtime_test_lock();
+        reset_sources_runtime();
+
+        // Default status shape and values.
+        let status: Value = serde_json::from_str(&sources_status_json()).unwrap();
+        assert_eq!(
+            status["cascade_order"],
+            serde_json::json!([
+                "relays",
+                "deezer",
+                "qobuz",
+                "monochrome",
+                "ytm",
+                "yt_video",
+                "soundcloud",
+                "bandcamp",
+                "jiosaavn",
+                "preview"
+            ])
+        );
+        assert_eq!(
+            status["deezer"],
+            serde_json::json!({
+                "enabled": true,
+                "logged_in": false,
+                "name": null,
+                "offer": null,
+                "premium": false,
+                "error": null
+            })
+        );
+        assert_eq!(
+            status["qobuz"],
+            serde_json::json!({"enabled": true, "configured": false, "email": null})
+        );
+        assert_eq!(
+            status["monochrome"],
+            serde_json::json!({
+                "enabled": true,
+                "configured": false,
+                "session_configured": false,
+                "servers": [],
+                "base_url": "https://tracks.monochrome.st"
+            })
+        );
+        assert_eq!(
+            status["jiosaavn"],
+            serde_json::json!({"enabled": true, "base_url": "https://www.jiosaavn.com"})
+        );
+        assert_eq!(status["soundcloud"], serde_json::json!({"enabled": true}));
+        assert_eq!(status["bandcamp"], serde_json::json!({"enabled": true}));
+        assert_eq!(status["relays"], serde_json::json!({"count": 0}));
+        assert_eq!(status["preview"], serde_json::json!({"enabled": true}));
+
+        // Invalid inputs are rejected with Russian messages and never mutate the runtime.
+        let stray_creds = block_on(sources_configure(
+            "".into(),
+            "".into(),
+            TEST_QOBUZ_APP_ID.into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+        ))
+        .unwrap_err();
+        assert_eq!(stray_creds, "Qobuz: укажите токен или выполните вход");
+
+        let bad_token = block_on(sources_configure(
+            "bad token".into(),
+            "user@example.com".into(),
+            TEST_QOBUZ_APP_ID.into(),
+            TEST_QOBUZ_SECRET.into(),
+            "".into(),
+            "".into(),
+            "".into(),
+        ))
+        .unwrap_err();
+        assert!(bad_token.starts_with("Qobuz: "), "{bad_token}");
+
+        let bad_app_id = block_on(sources_configure(
+            "token-value".into(),
+            "".into(),
+            "12345".into(),
+            TEST_QOBUZ_SECRET.into(),
+            "".into(),
+            "".into(),
+            "".into(),
+        ))
+        .unwrap_err();
+        assert!(bad_app_id.starts_with("Qobuz: "), "{bad_app_id}");
+        assert!(bad_app_id.contains("app_id"), "{bad_app_id}");
+
+        let bad_secret = block_on(sources_configure(
+            "token-value".into(),
+            "".into(),
+            TEST_QOBUZ_APP_ID.into(),
+            "ABCDEF0123456789ABCDEF0123456789".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+        ))
+        .unwrap_err();
+        assert!(bad_secret.starts_with("Qobuz: "), "{bad_secret}");
+        assert!(bad_secret.contains("app_secret"), "{bad_secret}");
+
+        let bad_session = block_on(sources_configure(
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            "not-a-session".into(),
+            "".into(),
+            "".into(),
+        ))
+        .unwrap_err();
+        assert!(bad_session.starts_with("Monochrome: "), "{bad_session}");
+        assert!(
+            !bad_session.starts_with("Monochrome: Monochrome:"),
+            "{bad_session}"
+        );
+
+        let bad_json = block_on(sources_configure(
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            "{not json".into(),
+            "".into(),
+        ))
+        .unwrap_err();
+        assert!(bad_json.starts_with("Monochrome: "), "{bad_json}");
+
+        let non_array = block_on(sources_configure(
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            r#"{"servers": []}"#.into(),
+            "".into(),
+        ))
+        .unwrap_err();
+        assert!(non_array.starts_with("Monochrome: "), "{non_array}");
+
+        let non_string_item = block_on(sources_configure(
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            r#"["https://relay.example.org", 7]"#.into(),
+            "".into(),
+        ))
+        .unwrap_err();
+        assert!(
+            non_string_item.starts_with("Monochrome: "),
+            "{non_string_item}"
+        );
+
+        // A later invalid field must not let earlier valid fields apply partially.
+        let partial = block_on(sources_configure(
+            "token-value".into(),
+            "user@example.com".into(),
+            TEST_QOBUZ_APP_ID.into(),
+            TEST_QOBUZ_SECRET.into(),
+            "bad-session".into(),
+            "".into(),
+            "".into(),
+        ))
+        .unwrap_err();
+        assert!(partial.starts_with("Monochrome: "), "{partial}");
+        let after_partial: Value = serde_json::from_str(&sources_status_json()).unwrap();
+        assert_eq!(after_partial["qobuz"]["configured"], false);
+
+        // A valid configuration is normalized and reported.
+        let configured = block_on(sources_configure(
+            " token-value ".into(),
+            " user@example.com ".into(),
+            TEST_QOBUZ_APP_ID.into(),
+            TEST_QOBUZ_SECRET.into(),
+            format!(" {TEST_MONOCHROME_SESSION} "),
+            r#"["https://relay.example.org/", "https://relay.example.org", "relay2.example.net"]"#
+                .into(),
+            " arl-cookie-value ".into(),
+        ))
+        .expect("valid sources configuration");
+        let status: Value = serde_json::from_str(&configured).unwrap();
+        assert_eq!(status["qobuz"]["configured"], true);
+        assert_eq!(status["qobuz"]["email"], "user@example.com");
+        assert_eq!(status["monochrome"]["session_configured"], true);
+        assert_eq!(status["monochrome"]["configured"], true);
+        assert_eq!(
+            status["monochrome"]["servers"],
+            serde_json::json!(["https://relay.example.org", "https://relay2.example.net"])
+        );
+        // Configured ARL alone does not log in: the user still has to call `deezer_login`.
+        assert_eq!(status["deezer"]["logged_in"], false);
+        assert_eq!(status["deezer"]["error"], Value::Null);
+        assert_eq!(
+            sources_runtime()
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .deezer_arl
+                .as_deref(),
+            Some("arl-cookie-value")
+        );
+
+        // An injected session survives while the ARL is unchanged ("same keeps session").
+        set_sources_runtime(|runtime| {
+            runtime.deezer_session = Some(test_deezer_session());
+            runtime.deezer_account = Some(test_deezer_account());
+            runtime.deezer_error = Some("старая ошибка".into());
+        });
+        let same = block_on(sources_configure(
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            TEST_MONOCHROME_SESSION.into(),
+            r#"["https://relay.example.org"]"#.into(),
+            "arl-cookie-value".into(),
+        ))
+        .unwrap();
+        let same_status: Value = serde_json::from_str(&same).unwrap();
+        assert_eq!(same_status["deezer"]["logged_in"], true);
+        assert_eq!(same_status["deezer"]["name"], "Tester");
+        assert_eq!(same_status["deezer"]["offer"], "premium");
+        assert_eq!(same_status["deezer"]["premium"], true);
+        assert_eq!(same_status["deezer"]["error"], "старая ошибка");
+        // Empty Qobuz token with no stray app credentials clears stored Qobuz credentials.
+        assert_eq!(same_status["qobuz"]["configured"], false);
+
+        // A different ARL invalidates the stored session/account/error but keeps the new ARL.
+        let changed = block_on(sources_configure(
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            "arl-cookie-other".into(),
+        ))
+        .unwrap();
+        let changed_status: Value = serde_json::from_str(&changed).unwrap();
+        assert_eq!(changed_status["deezer"]["logged_in"], false);
+        assert_eq!(changed_status["deezer"]["name"], Value::Null);
+        assert_eq!(changed_status["deezer"]["offer"], Value::Null);
+        assert_eq!(changed_status["deezer"]["premium"], false);
+        assert_eq!(changed_status["deezer"]["error"], Value::Null);
+        assert_eq!(changed_status["monochrome"]["configured"], false);
+        assert_eq!(changed_status["monochrome"]["session_configured"], false);
+        assert_eq!(
+            sources_runtime()
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .deezer_arl
+                .as_deref(),
+            Some("arl-cookie-other")
+        );
+
+        // An empty ARL clears everything Deezer-related.
+        set_sources_runtime(|runtime| runtime.deezer_error = Some("ошибка входа".into()));
+        let cleared = block_on(sources_configure(
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            "   ".into(),
+        ))
+        .unwrap();
+        let cleared_status: Value = serde_json::from_str(&cleared).unwrap();
+        assert_eq!(cleared_status["deezer"]["error"], Value::Null);
+        assert_eq!(cleared_status["deezer"]["logged_in"], false);
+        assert_eq!(
+            sources_runtime()
+                .read()
+                .unwrap_or_else(|e| e.into_inner())
+                .deezer_arl,
+            None
+        );
+
+        // Logout helpers clear state and return fresh status JSON.
+        set_sources_runtime(|runtime| {
+            runtime.qobuz = Some(QobuzCredentials {
+                token: "token-value".into(),
+                email: Some("user@example.com".into()),
+                app_id: TEST_QOBUZ_APP_ID.into(),
+                app_secret: TEST_QOBUZ_SECRET.into(),
+            });
+        });
+        let qobuz_out: Value = serde_json::from_str(&qobuz_logout()).unwrap();
+        assert_eq!(qobuz_out["qobuz"]["configured"], false);
+        let deezer_out: Value = serde_json::from_str(&deezer_logout()).unwrap();
+        assert_eq!(deezer_out["deezer"]["logged_in"], false);
+    }
+
+    #[test]
+    fn deezer_flow_and_login_require_inputs_without_network() {
+        let _guard = runtime_test_lock();
+        reset_sources_runtime();
+        let flow_err = block_on(deezer_flow_tracks(10, VpnMode::DirectOnly, None)).unwrap_err();
+        assert_eq!(
+            flow_err,
+            "Deezer: войдите в аккаунт в настройках источников"
+        );
+        let login_err =
+            block_on(deezer_login("   ".into(), VpnMode::DirectOnly, None)).unwrap_err();
+        assert!(login_err.starts_with("Deezer: "), "{login_err}");
+    }
+
+    #[test]
+    fn cascade_order_places_configured_sources_before_keyless_fallbacks() {
+        let empty = SourcesRuntime::default();
+        assert_eq!(
+            cascade_source_ids(&empty, false),
+            vec!["youtube", "soundcloud", "bandcamp", "jiosaavn", "preview"]
+        );
+        assert_eq!(
+            cascade_source_ids(&empty, true),
+            vec![
+                "youtube",
+                "youtube_video",
+                "soundcloud",
+                "bandcamp",
+                "jiosaavn",
+                "preview"
+            ]
+        );
+
+        let runtime = SourcesRuntime {
+            deezer_session: Some(test_deezer_session()),
+            qobuz: Some(QobuzCredentials {
+                token: "token-value".into(),
+                email: Some("user@example.com".into()),
+                app_id: TEST_QOBUZ_APP_ID.into(),
+                app_secret: TEST_QOBUZ_SECRET.into(),
+            }),
+            monochrome_session: Some(TEST_MONOCHROME_SESSION.into()),
+            monochrome_servers: vec!["https://relay.example.org".into()],
+            ..SourcesRuntime::default()
+        };
+        assert_eq!(
+            cascade_source_ids(&runtime, false),
+            vec![
+                "deezer",
+                "qobuz",
+                "monochrome",
+                "youtube",
+                "soundcloud",
+                "bandcamp",
+                "jiosaavn",
+                "preview"
+            ]
+        );
+        assert_eq!(
+            cascade_source_ids(&runtime, true),
+            vec![
+                "deezer",
+                "qobuz",
+                "monochrome",
+                "youtube",
+                "youtube_video",
+                "soundcloud",
+                "bandcamp",
+                "jiosaavn",
+                "preview"
+            ]
+        );
+
+        // Relay servers alone also count as a configured Monochrome source.
+        let relay_only = SourcesRuntime {
+            monochrome_servers: vec!["https://relay.example.org".into()],
+            ..SourcesRuntime::default()
+        };
+        assert_eq!(
+            cascade_source_ids(&relay_only, false),
+            vec![
+                "monochrome",
+                "youtube",
+                "soundcloud",
+                "bandcamp",
+                "jiosaavn",
+                "preview"
+            ]
+        );
+    }
+
+    #[test]
+    fn monochrome_relay_hosts_are_routed_direct_by_scoped_client() {
+        let auto = test_network_client(VpnMode::Auto, Some(10808));
+        // Unknown foreign hosts need the proxy in Auto mode.
+        let before = auto
+            .client_for_url("https://relay.example.org/search")
+            .unwrap()
+            .1;
+        assert!(before.via_proxy, "{before:?}");
+        let scoped = auto.with_extra_rf_suffixes(&["https://relay.example.org".into()]);
+        let after = scoped
+            .client_for_url("https://relay.example.org/search")
+            .unwrap()
+            .1;
+        assert_eq!(after.route_class, RouteClass::RfDirect);
+        assert!(!after.via_proxy);
+        assert!(scoped
+            .router()
+            .rf_suffixes()
+            .contains(&"relay.example.org".to_string()));
+        // Unrelated EU routes still go through the proxy.
+        let ytm = scoped
+            .client_for_url("https://music.youtube.com/watch")
+            .unwrap()
+            .1;
+        assert!(ytm.via_proxy);
+    }
+
+    #[test]
+    fn catalog_search_empty_query_skips_extra_sources() {
+        let _guard = runtime_test_lock();
+        reset_sources_runtime();
+        // Configure every extra source to ensure empty queries still short-circuit offline.
+        set_sources_runtime(|runtime| {
+            runtime.qobuz = Some(QobuzCredentials {
+                token: "token-value".into(),
+                email: None,
+                app_id: TEST_QOBUZ_APP_ID.into(),
+                app_secret: TEST_QOBUZ_SECRET.into(),
+            });
+            runtime.monochrome_session = Some(TEST_MONOCHROME_SESSION.into());
+        });
+        let response = block_on(catalog_search(
+            "   ".into(),
+            10,
+            VpnMode::DirectOnly,
+            None,
+            false,
+        ))
+        .expect("empty query must not fail");
+        assert!(response.tracks.is_empty());
+        assert!(
+            response.providers_ok.is_empty(),
+            "{:?}",
+            response.providers_ok
+        );
+        assert!(
+            response
+                .provider_errors
+                .iter()
+                .any(|error| error.contains("empty query")),
+            "{:?}",
+            response.provider_errors
+        );
+    }
+
+    fn test_cached_stream() -> AudioStreamResult {
+        AudioStreamResult {
+            url_or_path: "https://example.invalid/audio".into(),
+            codec: AudioCodec::Aac,
+            container: "mp4".into(),
+            bitrate_kbps: 128,
+            sample_rate_hz: 48_000,
+            bit_depth: None,
+            replay_gain_db: None,
+            source_id: "deezer".into(),
+            is_lossless: false,
+            expires_at_ms: Some(core_models::now_ms() + 3_600_000),
+            sponsorblock_skip_ranges: Vec::new(),
+            headers: HashMap::new(),
+        }
+    }
+
+    #[test]
+    fn runtime_changes_invalidate_resolved_stream_cache() {
+        use core_models::stream_cache;
+        let _guard = runtime_test_lock();
+        reset_sources_runtime();
+        let stream = test_cached_stream();
+        let key = "unit-test:source-cache";
+
+        // sources_configure clears cached resolutions even when the new config is empty.
+        stream_cache::put(key.to_string(), &stream);
+        assert!(stream_cache::get(key).is_some());
+        block_on(sources_configure(
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+            "".into(),
+        ))
+        .expect("empty configuration is valid");
+        assert!(
+            stream_cache::get(key).is_none(),
+            "sources_configure must drop cached resolved streams"
+        );
+
+        // deezer_logout drops cached resolutions and decrypt routes.
+        stream_cache::put(key.to_string(), &stream);
+        let _ = deezer_logout();
+        assert!(
+            stream_cache::get(key).is_none(),
+            "deezer_logout must drop cached resolved streams"
+        );
+
+        // qobuz_logout drops cached resolutions as well.
+        stream_cache::put(key.to_string(), &stream);
+        let _ = qobuz_logout();
+        assert!(
+            stream_cache::get(key).is_none(),
+            "qobuz_logout must drop cached resolved streams"
+        );
+    }
+
+    #[test]
+    fn extra_source_cooldown_skips_repeated_failures_until_expiry() {
+        let name = "unit-test-cooldown-source";
+        mark_extra_source_up(name);
+        assert!(extra_source_available(name, 1_000));
+        assert!(extra_source_cooldown_message(name, 1_000).is_none());
+
+        mark_extra_source_down(name, 1_000, "сетевая ошибка");
+        assert!(!extra_source_available(name, 1_000));
+        assert!(!extra_source_available(
+            name,
+            1_000 + EXTRA_SOURCE_COOLDOWN_MS - 1
+        ));
+        assert!(extra_source_available(
+            name,
+            1_000 + EXTRA_SOURCE_COOLDOWN_MS
+        ));
+        let message = extra_source_cooldown_message(name, 2_000).expect("cooldown message");
+        assert!(message.contains("cooldown"), "{message}");
+        assert!(message.contains("сетевая ошибка"), "{message}");
+        assert!(extra_source_cooldown_message(name, 1_000 + EXTRA_SOURCE_COOLDOWN_MS).is_none());
+
+        // A recovered source clears the cooldown immediately.
+        mark_extra_source_up(name);
+        assert!(extra_source_available(name, 1_000));
+        assert!(extra_source_cooldown_message(name, 2_000).is_none());
+    }
+
+    #[test]
+    fn merge_catalog_tracks_dedups_filters_sorts_and_truncates() {
+        let mut deezer = CanonicalTrack::new("Around the World", vec!["Daft Punk".into()]);
+        deezer
+            .source_hints
+            .insert("deezer".into(), "3135556".into());
+        deezer.duration_ms = 429_000;
+        let mut jiosaavn = CanonicalTrack::new("Around the World", vec!["Daft Punk".into()]);
+        jiosaavn
+            .source_hints
+            .insert("jiosaavn".into(), "xyz".into());
+        jiosaavn.cover_url = Some("https://example.invalid/cover.jpg".into());
+        let karaoke = CanonicalTrack::new(
+            "Around the World (Karaoke Version)",
+            vec!["Daft Punk".into()],
+        );
+        let title_only = CanonicalTrack::new("Daft Punk Megamix", vec!["DJ Other".into()]);
+        let no_match = CanonicalTrack::new("Homework", vec!["Someone Else".into()]);
+
+        let merged = merge_catalog_tracks(
+            vec![deezer.clone(), karaoke, no_match],
+            vec![jiosaavn, title_only],
+            "Daft Punk",
+            10,
+        );
+        // Same title+artist from two providers collapses into one track with both hints.
+        assert_eq!(
+            merged.len(),
+            3,
+            "{:?}",
+            merged.iter().map(|t| &t.title).collect::<Vec<_>>()
+        );
+        let around = merged
+            .iter()
+            .find(|t| t.title == "Around the World")
+            .expect("deduped Deezer/JioSaavn track");
+        assert_eq!(
+            around.source_hints.get("deezer").map(String::as_str),
+            Some("3135556")
+        );
+        assert_eq!(
+            around.source_hints.get("jiosaavn").map(String::as_str),
+            Some("xyz")
+        );
+        assert_eq!(
+            around.cover_url.as_deref(),
+            Some("https://example.invalid/cover.jpg")
+        );
+        assert_eq!(around.duration_ms, 429_000);
+        // Parasite karaoke hit is dropped; exact-ish matches rank first.
+        assert!(!merged.iter().any(|t| t.title.contains("Karaoke")));
+        assert_eq!(merged[0].title, "Around the World");
+        assert_eq!(merged[1].title, "Daft Punk Megamix");
+        assert_eq!(merged[2].title, "Homework");
+
+        // Truncation respects the limit and limit=0 clamps to one result.
+        let limited = merge_catalog_tracks(vec![deezer.clone()], vec![], "Around the World", 1);
+        assert_eq!(limited.len(), 1);
+        let zero = merge_catalog_tracks(vec![deezer], vec![], "Around the World", 0);
+        assert_eq!(zero.len(), 1);
     }
 }

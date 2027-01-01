@@ -550,6 +550,50 @@ RAM/fps на устройстве (экран/скрипт готовы); дос
    тесты, Flutter analyze/test+golden, native ndk/gradle, Windows smoke.
 5. Документация → релиз 0.5.0 → CI/Release → хеши/подпись → финальный отчёт R1…R16.
 
+## 9.3. Статус выполнения 0.9.0 (2027-01-01)
+
+Цель: встроенные полнотрековые источники (не 30-сек превью), максимум функций/настроек из
+OpenDeezer, ReFreezer, Spotui, Free-Music-Player (Muzify), NouTube, свежего Metrolist и каталога
+Open-Source-Music-Streaming-Apps.
+
+Реализовано:
+
+- **JioSaavn** (`sources/jiosaavn.rs`): keyless поиск/детали, DES-ECB расшифровка
+  `encrypted_media_url`, полные 320/160/96 kbps AAC, DES-ключ и фикстуры в тестах.
+- **Deezer full** (`crates/deezer_full`): ARL-вход (`deezer.getUserData`), полные треки
+  MP3_128 (Free), MP3_320/FLAC (Premium/HiFi), `media.deezer.com/v1/get_url`, fallback-цепочка
+  замен, Blowfish `BF_CBC_STRIPE` дешифрование, локальный loopback-прокси с HTTP Range,
+  `radio.getUserRadio` Flow-радио.
+- **Qobuz (QBDLX)** (`sources/qobuz.rs`): ключи веб-приложения `open.qobuz.com`, вход по
+  email/паролю и токену, MD5-подпись `track/getFileUrl`, FLAC/Hi-Res (format_id 6/7/27) и
+  MP3-ветка, проверка подписки/региона.
+- **Monochrome** (`sources/monochrome.rs`): поиск на `tracks.monochrome.st`, потоковый резолв
+  FLAC с сессией `?s=`, пользовательские relay-серверы (`/search`, `/s/{id}`, `X-Relay-Stream`,
+  Range 0–41), разбор FLAC STREAMINFO, валидация сессии/серверов.
+- **Каскад и поиск:** `relays → deezer → qobuz → monochrome → ytm → yt_video → soundcloud →
+bandcamp → jiosaavn → preview`; превью 30 с осталось только последним fallback; единый
+  `catalog_search` объединяет новые источники с дедупликацией подсказок; `catalog_charts`
+  (Deezer top-30).
+- **Настройки источников:** Flutter Settings → «Источники» (Deezer ARL, Qobuz email/пароль/токен,
+  Monochrome сессия/relay-серверы, статусы и порядок каскада) и native Android Tools → «Источники»;
+  секреты только в secure storage; автоконфигурация при старте; UniFFI-обёртки.
+- **Волна/главная/поиск:** кнопка «Flow Deezer» в «Моей волне» (ARL → `radio.getUserRadio`),
+  полка «Чарты Deezer» на главной, подписи источников JioSaavn/Monochrome/Qobuz/Deezer в поиске.
+- **Заимствованные идеи/код:** см. `THIRD_PARTY_NOTICES.md` (YumaPlayer 690f932, OpenDeezer
+  0e89f86, ReFreezer 2bb8009, Spotui 1ce548d, Free-Music-Player 91ba0c2, NouTube 3922b38,
+  Metrolist 5df6158, Open-Source-Music-Streaming-Apps 833d25d).
+- **Проверки:** `cargo xtask check-all` — 20/20 PASS (Rust 626 тестов в 68 сьютах/бинарниках,
+  Flutter 262 теста, analyze чисто); native `gradlew :app:testDebugUnitTest` — 81 JVM-тест
+  (11 сьютов); `cargo xtask health-smoke` (live) — JioSaavn OK, Monochrome OK, YTM BLOCK
+  (ожидаемо без VPN); детали — `docs/VERIFICATION.md` §18.
+
+Остаётся из изученных репозиториев (честный backlog, не скрыто): встроенный WebView-логин Deezer
+вместо ручного ARL, серверные Flow-тюнеры (discovery tuner) и Deezer-плейлисты/лайки через ARL,
+Spotify-аккаунт (метаданные/рекомендации/плейлисты/Canvas), синхронизация лайков/плейлистов
+YouTube-аккаунта, Apple Music RSS-чарты, автосдвиг лирики при пропуске интро, RSS YouTube-каналов,
+расширенный импорт плейлистов Spotify/Apple/Deezer/Tidal, полный i18n ru/en (ARB), микрофонное
+распознавание.
+
 ## 9.2. Статус выполнения 0.8.1 (2027-01-01)
 
 Закрыто дополнительно к 0.8.0: реальная отмена активных загрузок в Rust с уникальным ключом
@@ -605,3 +649,43 @@ Cast DIAL, распознавание с микрофона, native-виджет
   честно перечислены в `PROGRESS.md` и `docs/VERIFICATION.md` §15.3.
 - Внешние ограничения: нет Android-устройства/DHU/AVRCP; живой YouTube/SoundCloud из РФ недоступен
   (проверка фикстурами/mock); локальный native `assembleDebug` не запускался (CI job).
+
+## 10. План 0.9.0+ — заимствования из OpenDeezer/ReFreezer/Spotui/Muzify/NouTube/Metrolist
+
+Источники изучения (локально, read-only в `reference/`, не в Git): OpenDeezer `0e89f86`,
+ReFreezer `2bb8009`, Spotui `1ce548d`, Free-Music-Player (Muzify) `91ba0c2`, NouTube `3922b38`,
+Metrolist `5df6158`, каталог Open-Source-Music-Streaming-Apps `833d25d`; доноры YumaPlayer
+`690f932`, BloomeeTunes `f341a03`, Metrolist `6304377`.
+
+**Взято в 0.9.0 (реализовано):** Deezer ARL + полные MP3/FLAC + Blowfish-дешифрование +
+loopback-прокси + Flow-радио (OpenDeezer), ARL-настройки/качество/Flow-идеи (ReFreezer),
+Deezer-чарты и Home-полка (Free-Music-Player), настройки источников и каталог ориентиров
+(Open-Source-Music-Streaming-Apps), Monochrome/Qobuz lossless (YumaPlayer), JioSaavn полные треки
+(публичный web API, ориентир BloomeeTunes), идеи метаданных/рекомендаций (Metrolist/Spotui),
+бан-лист/SponsorBlock/таймер сна уже были (NouTube).
+
+**Следующие шаги (backlog, приоритет по убыванию):**
+
+1. WebView-логин Deezer (получение ARL без ручного копирования) и сохранение аккаунта; Qobuz
+   браузерный OAuth; серверные Flow-тюнеры и Deezer-плейлисты/лайки/история через ARL.
+2. Spotify-аккаунт (web-token): рекомендации, плейлисты, лайки, Canvas-обложки; синхронизация
+   YouTube-аккаунта (лайки/плейлисты/история) по явной кнопке; Apple Music RSS-чарты.
+3. Автосдвиг таймингов лирики при пропуске интро (SponsorBlock), выбор строки тапом, караоке-
+   улучшения; расширенный импорт плейлистов Spotify/Apple/Deezer/Tidal/Amazon.
+4. UI/UX-полировка по Muzify/Metrolist: Apple Music-подобные адаптивные раскладки, плавающий
+   мини-плеер, ленточные полки, настройки волны (порог новизны/жанры/настроение/история) с
+   объяснением алгоритма; RSS YouTube-каналов.
+5. Flutter-локализация ru/en (ARB) и микрофонное распознавание (ранее отложены).
+
+**Матрица приёмки 0.9.0:**
+
+| R#  | Критерий                                                        | Статус  | Доказательство                                                  |
+| --- | --------------------------------------------------------------- | ------- | --------------------------------------------------------------- |
+| R1  | JioSaavn: keyless поиск и полные 320/160 AAC                    | сделано | `sources` тесты (102 + 17 mock), health-smoke JioSaavn OK       |
+| R2  | Deezer full: ARL, MP3/FLAC, Blowfish-прокси, Flow               | сделано | `deezer_full` 50 тестов, Flutter Flow-тест                      |
+| R3  | Qobuz: вход email/пароль/токен, подпись, FLAC/Hi-Res            | сделано | `sources` тесты, валидации `core_api`                           |
+| R4  | Monochrome: сессия/relay, FLAC, поиск                           | сделано | `sources` тесты, health-smoke Monochrome OK                     |
+| R5  | Каскад с превью последним, единый поиск, чарты                  | сделано | `core_api` тесты (19), `catalog_charts`                         |
+| R6  | Настройки источников Flutter + native, секреты в secure storage | сделано | 24+ Flutter-теста, 81 JVM-тест                                  |
+| R7  | Flow Deezer в «Моей волне», чарты на главной, подписи поиска    | сделано | `deezer_flow_charts_test.dart`, analyze                         |
+| R8  | Обновлённый план и provenance, релиз 0.9.0                      | сделано | этот файл, `THIRD_PARTY_NOTICES.md`, `docs/VERIFICATION.md` §18 |

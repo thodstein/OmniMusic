@@ -1,0 +1,13 @@
+{
+  "data": [
+    {
+      "media": [],
+      "errors": [
+        {
+          "code": 2002,
+          "message": "Track not entitled"
+        }
+      ]
+    }
+  ]
+}

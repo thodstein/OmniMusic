@@ -290,6 +290,29 @@ impl SplitRouter {
         false
     }
 
+    /// Returns a clone whose RF-DIRECT suffix list additionally contains the hosts derived from
+    /// `entries`. Entries may be bare host names/suffixes or absolute URLs (their host is used).
+    /// Empty entries are ignored and duplicates are not repeated; a host that was listed for the
+    /// EU proxy is moved to the RF-DIRECT list so the scoped router stays consistent.
+    pub fn with_extra_rf_hosts(&self, entries: &[String]) -> Self {
+        let mut next = self.clone();
+        for raw in entries {
+            let host = if raw.contains("://") {
+                Self::host_from_url(raw).unwrap_or_default()
+            } else {
+                normalize_suffix(raw)
+            };
+            if host.is_empty() {
+                continue;
+            }
+            next.eu_suffixes.retain(|suffix| suffix != &host);
+            if !next.rf_suffixes.contains(&host) {
+                next.rf_suffixes.push(host);
+            }
+        }
+        next
+    }
+
     pub fn rf_suffixes(&self) -> &[String] {
         &self.rf_suffixes
     }
@@ -523,6 +546,16 @@ impl NetworkClient {
 
     pub fn router(&self) -> &SplitRouter {
         &self.router
+    }
+
+    /// Returns a clone of this client that routes the given hosts (bare hosts or URLs) DIRECT
+    /// even when the global split router would send unknown hosts through the proxy. Mode, SOCKS
+    /// port, user agent, timeouts and the shared circuit breaker are preserved.
+    pub fn with_extra_rf_suffixes(&self, hosts: &[String]) -> Self {
+        Self {
+            router: self.router.with_extra_rf_hosts(hosts),
+            ..self.clone()
+        }
     }
 
     pub fn breaker(&self) -> &CircuitBreaker {
@@ -968,6 +1001,69 @@ mod tests {
             .client_for_url("https://music.youtube.com")
             .unwrap();
         assert!(proxied.1.via_proxy);
+    }
+
+    #[test]
+    fn extra_rf_suffixes_route_custom_relay_hosts_direct() {
+        let cfg = sample_config();
+        let router = SplitRouter::from_config(&cfg);
+        let client =
+            NetworkClient::new(VpnMode::Auto, Some(10808), router, "OmniMusic/test").unwrap();
+        // Unknown foreign hosts need the proxy in Auto mode.
+        assert!(
+            client
+                .client_for_url("https://relay.example.org/s/abc")
+                .unwrap()
+                .1
+                .via_proxy
+        );
+        let scoped = client.with_extra_rf_suffixes(&[
+            "https://relay.example.org/prefix".to_string(),
+            "relay2.example.net".to_string(),
+            "   ".to_string(),
+        ]);
+        assert_eq!(scoped.mode(), VpnMode::Auto);
+        let direct = scoped
+            .client_for_url("https://relay.example.org/s/abc")
+            .unwrap()
+            .1;
+        assert_eq!(direct.route_class, RouteClass::RfDirect);
+        assert!(!direct.via_proxy);
+        let relay2 = scoped
+            .client_for_url("https://relay2.example.net/search")
+            .unwrap()
+            .1;
+        assert_eq!(relay2.route_class, RouteClass::RfDirect);
+        assert!(scoped
+            .router()
+            .rf_suffixes()
+            .contains(&"relay.example.org".to_string()));
+        assert!(scoped
+            .router()
+            .rf_suffixes()
+            .contains(&"relay2.example.net".to_string()));
+        // The original client must not be mutated by the scoped clone.
+        assert!(!client
+            .router()
+            .rf_suffixes()
+            .contains(&"relay.example.org".to_string()));
+        // EU-proxy hosts stay proxied in the scoped client.
+        let youtube = scoped
+            .client_for_url("https://music.youtube.com/youtubei/v1/search")
+            .unwrap()
+            .1;
+        assert_eq!(youtube.route_class, RouteClass::EuProxy);
+        assert!(youtube.via_proxy);
+        // A host that was explicitly in the EU list moves to RF-DIRECT for the scoped clone.
+        let moved = client.with_extra_rf_suffixes(&["api.deezer.com".to_string()]);
+        assert_eq!(
+            moved.router().classify_host("api.deezer.com"),
+            RouteClass::RfDirect
+        );
+        assert!(!moved
+            .router()
+            .eu_suffixes()
+            .contains(&"api.deezer.com".to_string()));
     }
 
     #[test]

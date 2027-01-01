@@ -128,6 +128,7 @@ internal data class ImportedTrack(
     val localPath: String? = null,
     val isExplicit: Boolean = false,
     val score: Int = 0,
+    val sourceHints: Map<String, String> = emptyMap(),
 )
 
 internal data class ImportReportData(
@@ -209,8 +210,13 @@ internal fun parseCanonicalTrack(obj: JSONObject): ImportedTrack? {
             if (artist.isNotEmpty()) artists.add(artist)
         }
     }
-    val hints = obj.optJSONObject("source_hints")
+    val hints = obj.optJSONObject("source_hints") ?: obj.optJSONObject("sourceHints")
     val youtubeId = hints?.optStringOrNull("youtube") ?: obj.optStringOrNull("youtube_id")
+    val sourceHints = LinkedHashMap<String, String>()
+    hints?.let { sourceHints.putAll(parseSourceHints(it.toString())) }
+    youtubeId?.trim()?.takeIf { it.isNotEmpty() && !it.contains("://") }?.let {
+        sourceHints["youtube"] = it
+    }
     return ImportedTrack(
         id = obj.optStringOrNull("id"),
         title = title,
@@ -221,6 +227,7 @@ internal fun parseCanonicalTrack(obj: JSONObject): ImportedTrack? {
         youtubeId = youtubeId,
         localPath = obj.optStringOrNull("local_path"),
         isExplicit = obj.optBoolean("is_explicit", false),
+        sourceHints = sourceHints,
     )
 }
 
@@ -268,7 +275,19 @@ internal fun buildCanonicalTracksJson(tracks: List<ImportedTrack>): String {
         obj.put("added_at_ms", 0L)
         obj.put(
             "source_hints",
-            JSONObject().apply { track.youtubeId?.takeIf { it.isNotBlank() }?.let { put("youtube", it) } },
+            JSONObject().apply {
+                for ((key, value) in track.sourceHints) {
+                    val cleanKey = key.trim()
+                    val cleanValue = value.trim()
+                    if (cleanKey.isNotEmpty() && cleanValue.isNotEmpty() && !cleanValue.contains("://")) {
+                        put(cleanKey, cleanValue)
+                    }
+                }
+                track.youtubeId
+                    ?.trim()
+                    ?.takeIf { it.isNotBlank() && !it.contains("://") }
+                    ?.let { put("youtube", it) }
+            },
         )
         obj.put("cue", JSONObject.NULL)
         array.put(obj)

@@ -7,6 +7,7 @@ license.workspace = true
 [dependencies]
 async-trait.workspace = true
 core_models = { path = "../core_models" }
+des.workspace = true
 hex.workspace = true
 lofty.workspace = true
 md-5.workspace = true
@@ -14,6 +15,7 @@ network = { path = "../network" }
 percent-encoding.workspace = true
 plugin_traits = { path = "../plugin_traits" }
 quick-xml.workspace = true
+regex.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true

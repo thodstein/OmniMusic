@@ -4,19 +4,17 @@
 Одно Rust-ядро (`rust_core/`) и два клиента: основной Flutter-клиент (`app/`) и резервный нативный
 Android-клиент (`app_android_native/`, Kotlin + Compose + Media3 + UniFFI).
 
-> Статус: **0.8.1** — закрытие оставшихся хвостов 0.8.0: реальная отмена активных загрузок
-> (уникальный ключ, не конфликтует с прекэшем), MPD `consume` в плеере, авто-синхронизация по
-> расписанию/возобновлению с реальным снимком живых таблиц, офлайн-очередью и LWW-применением
-> remote-изменений, визуальный редактор Smart-плейлистов (v1) с совместимостью legacy Wave,
-> Cast DIAL (список приложений и запуск), native Android TLS/LAN auth UI (UniFFI), LAN-адрес в
-> Handoff (не loopback), виджет на главном экране. Экосистема 0.8.0: плагины на JS-песочнице
-> (Boa, подпись ed25519, репозиторий), экран «Расширения», Cast/DLNA (SSDP, UPnP AVTransport,
-> локальный Range-сервер), Discord RPC (opt-in), MPD-сервер, read-only Clash API в «Диагностике»,
-> mDNS-анонс LAN и отзыв устройств, лирика 2.0 (TTML/YRC word-level, караоке, романизация, сдвиг,
-> AI-перевод opt-in), очередь загрузок 2.0, полки «В этот день»/«На репите»/«Забытые», бан-лист,
-> маркеры глав, импорт M3U/PLS, живые ICY-титры, Canvas-арт, Share Card, онбординг, плотный
-> desktop, темы, трей/медиа-клавиши Windows, AlarmManager/QS Tile/TV/native en. Подробности и
-> доказательства — [docs/VERIFICATION.md](docs/VERIFICATION.md),
+> Статус: **0.9.0** — больше источников и полных треков: **JioSaavn** (keyless, полные
+> 320/160 kbps AAC), **Deezer full** (ARL-вход, MP3 128 free / 320 / FLAC, Blowfish-дешифрование
+> через локальный loopback-прокси с HTTP Range, Flow-радио), **Qobuz** (вход email/пароль или
+> токен, подписанные FLAC/Hi-Res), **Monochrome** (lossless FLAC через сессию или relay-серверы),
+> каскад `relays → deezer → qobuz → monochrome → YTM → video → SoundCloud → Bandcamp → jiosaavn →
+preview` (30-сек превью — только последний fallback), единый поиск с объединением подсказок,
+> «Чарты Deezer», кнопка «Flow Deezer» в «Моей волне», экран «Источники» в настройках Flutter и
+> native Android (секреты только в secure storage). Заимствования и provenance —
+> [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Ранее: 0.8.x (плагины, Cast/DLNA/Discord/MPD,
+> лирика 2.0, загрузки 2.0, MPD consume, авто-синхронизация, Smart-редактор, DIAL, native
+> TLS/LAN/виджет). Подробности — [docs/VERIFICATION.md](docs/VERIFICATION.md),
 > [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md), [docs/PERFORMANCE.md](docs/PERFORMANCE.md),
 > [docs/PLAN_0_5.md](docs/PLAN_0_5.md); честный список ограничений — в [PROGRESS.md](PROGRESS.md).
 

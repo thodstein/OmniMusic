@@ -1,0 +1,8 @@
+{
+  "url": "https://cdns-preview.h.qobuz.com/stream/abc123.flac",
+  "format_id": 27,
+  "bit_depth": 24,
+  "sampling_rate": 96.0,
+  "sample": false,
+  "restrictions": []
+}

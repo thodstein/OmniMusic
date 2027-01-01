@@ -26,6 +26,7 @@ import '../player/player_controller.dart';
 import '../radio/radio_page.dart';
 import '../radio/radio_tools_controller.dart';
 import '../search/search_page.dart';
+import '../settings/sources_controller.dart';
 import '../sync/sync_controller.dart';
 import '../trackers/tracker_controller.dart';
 import '../updater/update_controller.dart';
@@ -403,6 +404,14 @@ class _AppShellState extends ConsumerState<AppShell>
         unawaited(trackers.flushQueue());
       } catch (error) {
         debugPrint('OmniMusic: tracker queue refresh failed: $error');
+      }
+      if (!mounted) return;
+      try {
+        await ref.read(sourcesControllerProvider.notifier).ensureLoaded();
+      } catch (error) {
+        debugPrint(
+          'OmniMusic: sources startup load failed (${error.runtimeType})',
+        );
       }
       if (!mounted) return;
       _runStartupIntents();

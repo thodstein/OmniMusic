@@ -163,6 +163,7 @@ internal object LibraryStore {
             uri = item.localConfiguration?.uri?.toString(),
             youtubeId = meta.extras?.getString(EXTRA_YOUTUBE_ID),
             isrc = meta.extras?.getString(EXTRA_ISRC),
+            sourceHints = sourceHintsFromBundle(meta.extras),
         )
     }
 
@@ -181,6 +182,7 @@ internal object LibraryStore {
             uri = item.localConfiguration?.uri?.toString(),
             youtubeId = meta.extras?.getString(EXTRA_YOUTUBE_ID),
             isrc = meta.extras?.getString(EXTRA_ISRC),
+            sourceHints = sourceHintsFromBundle(meta.extras),
         )
     }
 
@@ -198,6 +200,7 @@ internal object LibraryStore {
                         putBoolean(EXTRA_IS_EXPLICIT, stored.explicit)
                         stored.youtubeId?.let { putString(EXTRA_YOUTUBE_ID, it) }
                         stored.isrc?.let { putString(EXTRA_ISRC, it) }
+                        encodeSourceHints(stored.sourceHints)?.let { putString(EXTRA_SOURCE_HINTS, it) }
                     },
                 )
         if (stored.durationMs > 0L) {

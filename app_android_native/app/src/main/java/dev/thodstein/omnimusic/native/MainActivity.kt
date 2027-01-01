@@ -250,11 +250,32 @@ private fun NativeApp() {
                 !savedSubscription.isNullOrBlank() -> core.vpnRefreshNodes(savedSubscription)
             }
         }
-        vpnStatus = core.vpnStatus().getOrNull()
+        var lastSourceRouteKey: String? = null
+
+        suspend fun retrySourcesOnRoute(status: NativeVpnStatus?) {
+            if (status?.state != OmniCore.VPN_STATE_RUNNING) return
+            val key = "${status.proxyHost}:${status.proxyPort}"
+            if (key == lastSourceRouteKey) return
+            lastSourceRouteKey = key
+            val (mode, socksPort) = core.currentRouteForSources()
+            NativeSourcesCodec.restoreDeezerIfStored(context, core, mode, socksPort)
+        }
+        val initialStatus = core.vpnStatus().getOrNull()
+        vpnStatus = initialStatus
+        retrySourcesOnRoute(initialStatus)
         while (true) {
             delay(2_000)
-            core.vpnStatus().getOrNull()?.let { vpnStatus = it }
+            val status = core.vpnStatus().getOrNull()
+            status?.let { vpnStatus = it }
+            retrySourcesOnRoute(status)
         }
+    }
+
+    // ---- Saved source credentials (Deezer ARL, Qobuz, Monochrome) --------------------------
+    LaunchedEffect(Unit) {
+        val (mode, socksPort) = core.currentRouteForSources()
+        // Best-effort: saved credentials configure the Rust source registry before search/playback.
+        NativeSourcesCodec.loadStoredSources(context, core, mode, socksPort)
     }
 
     fun toggleVpn() {
@@ -393,6 +414,33 @@ private fun NativeApp() {
 
     fun playRadioStation(station: RadioStation) {
         playItems(listOf(station.toMediaItem()))
+    }
+
+    fun playTrackQueue(
+        tracks: List<NativeTrack>,
+        startIndex: Int = 0,
+    ) {
+        val active = controller
+        if (active == null) {
+            showMessage(context.getString(R.string.player_not_connected))
+            return
+        }
+        val playable =
+            tracks.mapNotNull { track ->
+                val item =
+                    track.toPlayableMediaItem(
+                        CoverArtProvider.cachedCoverUri(context, track.id),
+                    )
+                item?.let { track to it }
+            }
+        if (playable.isEmpty()) return
+        val items = playable.map { it.second }
+        val requestedId = tracks.getOrNull(startIndex)?.id
+        val resolvedStart =
+            playable.indexOfFirst { it.first.id == requestedId }.takeIf { it >= 0 } ?: 0
+        active.setMediaItems(items, resolvedStart, 0L)
+        active.prepare()
+        active.play()
     }
 
     // ---- Notifications permission ---------------------------------------------------------
@@ -600,6 +648,7 @@ private fun NativeApp() {
                 durationMs = track.durationMs,
                 youtubeId = track.youtubeId,
                 format = "auto",
+                sourceHints = track.sourceHints,
             ).fold(
                 onSuccess = { raw ->
                     val path = parseDownloadOutcome(raw)?.outputPath
@@ -843,6 +892,7 @@ private fun NativeApp() {
                 when (selectedTab) {
                     0 ->
                         WaveTab(
+                            core = core,
                             path = localPath,
                             onPathChange = { localPath = it },
                             scanning = scanning,
@@ -852,6 +902,7 @@ private fun NativeApp() {
                             onScan = { requestScan(localPath) },
                             controllerReady = controller != null,
                             onPlayLocal = { playLocalTrack(it) },
+                            onPlayTracks = { tracks, index -> playTrackQueue(tracks, index) },
                             wavePlan = wavePlan,
                             waveGenerating = waveGenerating,
                             onGenerateWave = { generateWave() },
@@ -1006,6 +1057,7 @@ private fun VpnStatusRow(
 
 @Composable
 private fun WaveTab(
+    core: OmniCore,
     path: String,
     onPathChange: (String) -> Unit,
     scanning: Boolean,
@@ -1015,10 +1067,55 @@ private fun WaveTab(
     onScan: () -> Unit,
     controllerReady: Boolean,
     onPlayLocal: (NativeTrack) -> Unit,
+    onPlayTracks: (List<NativeTrack>, Int) -> Unit,
     wavePlan: NativeWavePlan?,
     waveGenerating: Boolean,
     onGenerateWave: () -> Unit,
 ) {
+    val scope = rememberCoroutineScope()
+    var flowTracks by remember { mutableStateOf<List<NativeTrack>>(emptyList()) }
+    var flowLoading by remember { mutableStateOf(false) }
+    var flowError by remember { mutableStateOf<String?>(null) }
+    var chartsTracks by remember { mutableStateOf<List<NativeTrack>>(emptyList()) }
+    var chartsLoading by remember { mutableStateOf(false) }
+    var chartsError by remember { mutableStateOf<String?>(null) }
+
+    suspend fun loadFlow() {
+        if (flowLoading) return
+        flowLoading = true
+        flowError = null
+        core.deezerFlowTracksJson(25u).fold(
+            onSuccess = { raw ->
+                flowTracks = parseNativeTracksJson(raw)
+                if (flowTracks.isEmpty()) flowError = "Deezer Flow пуст"
+            },
+            onFailure = {
+                flowTracks = emptyList()
+                flowError = it.message ?: "Deezer Flow недоступен"
+            },
+        )
+        flowLoading = false
+    }
+
+    suspend fun loadCharts() {
+        if (chartsLoading) return
+        chartsLoading = true
+        chartsError = null
+        core.catalogChartsJson().fold(
+            onSuccess = { raw ->
+                chartsTracks = parseNativeTracksJson(raw)
+                if (chartsTracks.isEmpty()) chartsError = "Чарты Deezer пусты"
+            },
+            onFailure = {
+                chartsTracks = emptyList()
+                chartsError = it.message ?: "Чарты Deezer недоступны"
+            },
+        )
+        chartsLoading = false
+    }
+
+    LaunchedEffect(Unit) { loadCharts() }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -1131,6 +1228,82 @@ private fun WaveTab(
                         }
                     }
                 }
+            }
+        }
+        item(key = "deezer-flow-header") {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = "Flow Deezer",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                Button(
+                    onClick = { scope.launch { loadFlow() } },
+                    enabled = !flowLoading,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (flowLoading) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    Text(if (flowLoading) "Загрузка Flow…" else "Flow Deezer")
+                }
+                flowError?.let { ErrorText(it) }
+            }
+        }
+        if (flowTracks.isNotEmpty()) {
+            itemsIndexed(
+                items = flowTracks,
+                key = { index, track -> "flow:$index:${track.id}" },
+            ) { index, track ->
+                val artists =
+                    track.artists.joinToString(", ").ifBlank {
+                        stringResource(R.string.unknown_artist)
+                    }
+                TrackRow(
+                    title = track.title,
+                    subtitle = artists,
+                    trailing = formatDurationMs(track.durationMs.toLong()),
+                    explicit = track.isExplicit,
+                    enabled = controllerReady,
+                    onClick = { onPlayTracks(flowTracks, index) },
+                )
+            }
+        }
+        item(key = "deezer-charts-header") {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Чарты Deezer",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                if (chartsLoading) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                }
+                chartsError?.let { ErrorText(it) }
+            }
+        }
+        if (chartsTracks.isNotEmpty()) {
+            itemsIndexed(
+                items = chartsTracks,
+                key = { index, track -> "chart:$index:${track.id}" },
+            ) { index, track ->
+                val artists =
+                    track.artists.joinToString(", ").ifBlank {
+                        stringResource(R.string.unknown_artist)
+                    }
+                TrackRow(
+                    title = track.title,
+                    subtitle = artists,
+                    trailing = formatDurationMs(track.durationMs.toLong()),
+                    explicit = track.isExplicit,
+                    enabled = controllerReady,
+                    onClick = { onPlayTracks(chartsTracks, index) },
+                )
             }
         }
         if (report != null && report.tracks.isNotEmpty()) {
@@ -1606,6 +1779,9 @@ private fun ToolsTab(
         }
         item(key = "tools-trackers") {
             TrackerSettingsSection(core = core, onMessage = onMessage)
+        }
+        item(key = "tools-sources") {
+            SourcesSettingsSection(core = core, onMessage = onMessage)
         }
         item(key = "tools-podcasts") {
             PodcastsSection(core = core, controller = controller, onMessage = onMessage)

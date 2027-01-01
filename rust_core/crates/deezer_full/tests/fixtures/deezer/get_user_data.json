@@ -1,0 +1,23 @@
+{
+  "error": [],
+  "results": {
+    "checkForm": "synthetic-check-form-token",
+    "USER": {
+      "USER_ID": 1000001,
+      "BLOG_NAME": "Test Listener",
+      "FIRSTNAME": "Test",
+      "OPTIONS": {
+        "license_token": "synthetic-license-token",
+        "web_hq": true,
+        "web_lossless": true,
+        "mobile_hq": false,
+        "mobile_lossless": false
+      }
+    },
+    "OFFERS": [
+      {
+        "title": "Deezer Premium"
+      }
+    ]
+  }
+}

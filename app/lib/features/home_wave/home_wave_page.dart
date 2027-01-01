@@ -16,6 +16,7 @@ import '../../widgets/section_shelf.dart';
 import '../library/local_library_controller.dart';
 import '../player/player_controller.dart';
 import '../radio/radio_catalog.dart';
+import '../settings/sources_controller.dart';
 import '../wave/wave_controller.dart';
 
 /// Poster cards on the home shelves (Yandex Music / Spotify 2026 scale).
@@ -381,6 +382,7 @@ class HomeWavePage extends ConsumerWidget {
                           );
                         },
                       ),
+                      const _ChartsShelf(),
                       _DbTrackShelf(
                         title: 'На репите',
                         subtitle: 'Самые частые треки за последние 7 дней',
@@ -1440,6 +1442,104 @@ class _DbTrackShelfState extends ConsumerState<_DbTrackShelf> {
               title: track.title,
               subtitle: artists,
               fallbackIcon: widget.fallbackIcon,
+              onTap: () => _play(tracks, index),
+              onPlay: () => _play(tracks, index),
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+/// Deezer charts shelf backed by the built-in catalog; hidden while empty or on error.
+class _ChartsShelf extends ConsumerStatefulWidget {
+  const _ChartsShelf();
+
+  @override
+  ConsumerState<_ChartsShelf> createState() => _ChartsShelfState();
+}
+
+class _ChartsShelfState extends ConsumerState<_ChartsShelf> {
+  late Future<List<rust.CanonicalTrack>> _charts;
+  String? _sourceSignature;
+
+  @override
+  void initState() {
+    super.initState();
+    _charts = _load();
+  }
+
+  static String _signature(SourcesState state) => [
+    state.deezerLoggedIn,
+    state.qobuzConfigured,
+    state.monochromeConfigured,
+    state.monochromeSessionConfigured,
+    state.jiosaavnEnabled,
+    state.relaysCount,
+    state.previewEnabled,
+    state.soundcloudEnabled,
+    state.bandcampEnabled,
+    state.cascadeOrder.join(','),
+  ].join('|');
+
+  Future<List<rust.CanonicalTrack>> _load() async {
+    _sourceSignature = _signature(ref.read(sourcesControllerProvider));
+    try {
+      return await ref.read(sourcesControllerProvider.notifier).loadCharts();
+    } catch (error) {
+      debugPrint('OmniMusic: charts shelf load skipped (${error.runtimeType})');
+      return const [];
+    }
+  }
+
+  void _reloadIfSourcesChanged(SourcesState state) {
+    final nextSignature = _signature(state);
+    if (nextSignature == _sourceSignature) return;
+    _sourceSignature = nextSignature;
+    if (!mounted) return;
+    setState(() {
+      _charts = _load();
+    });
+  }
+
+  void _play(List<rust.CanonicalTrack> tracks, int index) {
+    if (index < 0 || index >= tracks.length) return;
+    ref.read(playerControllerProvider.notifier).playQueue([
+      for (final t in tracks)
+        PlayerQueueItem.fromCatalogTrack(t, context: 'charts'),
+    ], startIndex: index);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.listen<SourcesState>(sourcesControllerProvider, (previous, next) {
+      _reloadIfSourcesChanged(next);
+    });
+    return FutureBuilder<List<rust.CanonicalTrack>>(
+      future: _charts,
+      builder: (context, snapshot) {
+        if (snapshot.hasError) return const SizedBox.shrink();
+        final tracks = snapshot.data;
+        if (tracks == null || tracks.isEmpty) return const SizedBox.shrink();
+        return OmniSectionShelf(
+          key: const ValueKey('home-charts-shelf'),
+          title: 'Чарты Deezer',
+          subtitle: '${tracks.length} треков',
+          height: _shelfHeight,
+          itemCount: tracks.length,
+          itemBuilder: (context, index) {
+            final track = tracks[index];
+            final artists = track.artists.isEmpty
+                ? 'Неизвестный исполнитель'
+                : track.artists.join(', ');
+            return CoverCard(
+              key: ValueKey('home-charts-tile-$index'),
+              size: _shelfCardSize,
+              coverUrl: HomeWavePage._trackCover(track),
+              title: track.title,
+              subtitle: artists,
+              fallbackIcon: Icons.trending_up_rounded,
               onTap: () => _play(tracks, index),
               onPlay: () => _play(tracks, index),
             );

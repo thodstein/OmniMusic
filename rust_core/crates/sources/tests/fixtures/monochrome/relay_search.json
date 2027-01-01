@@ -1,0 +1,20 @@
+{
+  "data": [
+    {
+      "id": "relay-1",
+      "title": "Around the World",
+      "artist": "Daft Punk",
+      "album": "Homework",
+      "duration": 429,
+      "isrc": "GBDUW0600009"
+    },
+    {
+      "id": "relay-2",
+      "title": "Rock Medley",
+      "artist": "AC&DC & Friends",
+      "album": "",
+      "duration": 429000,
+      "isrc": ""
+    }
+  ]
+}

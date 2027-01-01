@@ -21,6 +21,7 @@ internal data class StoredMediaItem(
     val uri: String? = null,
     val youtubeId: String? = null,
     val isrc: String? = null,
+    val sourceHints: Map<String, String> = emptyMap(),
 )
 
 internal object LibraryItemCodec {
@@ -68,6 +69,7 @@ internal object LibraryItemCodec {
             ?.trim()
             ?.takeIf { it.isNotEmpty() }
             ?.let { obj.put("isrc", it) }
+        encodeSourceHints(item.sourceHints)?.let { obj.put("sourceHints", it) }
         return obj
     }
 
@@ -92,6 +94,10 @@ internal object LibraryItemCodec {
             uri = safeUri,
             youtubeId = youtubeId,
             isrc = obj.optStringOrNull("isrc"),
+            sourceHints =
+                parseSourceHints(
+                    obj.optStringOrNull("sourceHints") ?: obj.optStringOrNull("source_hints"),
+                ),
         )
     }
 
@@ -143,6 +149,7 @@ internal fun trackRecordFromMediaFields(
     uri: String?,
     youtubeId: String? = null,
     isrc: String? = null,
+    sourceHints: Map<String, String> = emptyMap(),
 ): TrackRecord {
     val artists =
         artist
@@ -154,12 +161,17 @@ internal fun trackRecordFromMediaFields(
     val resolvedYoutubeId =
         youtubeId?.trim()?.takeIf { it.isNotEmpty() }
             ?: MediaIds.ytmVideoId(mediaId)?.trim()?.takeIf { it.isNotEmpty() }
-    val sourceHints =
-        if (resolvedYoutubeId != null && !resolvedYoutubeId.contains("://")) {
-            mapOf("youtube" to resolvedYoutubeId)
-        } else {
-            emptyMap()
+    val mergedHints = LinkedHashMap<String, String>()
+    for ((key, value) in sourceHints) {
+        val cleanKey = key.trim()
+        val cleanValue = value.trim()
+        if (cleanKey.isNotEmpty() && cleanValue.isNotEmpty() && !cleanValue.contains("://")) {
+            mergedHints[cleanKey] = cleanValue
         }
+    }
+    if (resolvedYoutubeId != null && !resolvedYoutubeId.contains("://")) {
+        mergedHints["youtube"] = resolvedYoutubeId
+    }
     return TrackRecord(
         id = mediaId,
         title = title?.trim().orEmpty().ifEmpty { mediaId },
@@ -169,6 +181,6 @@ internal fun trackRecordFromMediaFields(
         isrc = isrc?.trim()?.takeIf { it.isNotEmpty() },
         isExplicit = explicit,
         localPath = localPath,
-        sourceHints = sourceHints,
+        sourceHints = mergedHints,
     )
 }

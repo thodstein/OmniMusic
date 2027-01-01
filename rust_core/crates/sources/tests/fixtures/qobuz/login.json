@@ -1,0 +1,15 @@
+{
+  "user_auth_token": "token-placeholder",
+  "user": {
+    "email": "user@example.test",
+    "credential": {
+      "parameters": {
+        "lossless_streaming": true,
+        "hires_streaming": true
+      }
+    },
+    "subscription": {
+      "offer": "studio"
+    }
+  }
+}

@@ -74,6 +74,34 @@ Metrolist, Namida, SimpMusic, OuterTune, MusicPod):
   (tag `v0.3.0`). Внешние ограничения: устройство/DHU/AVRCP, `ffmpeg`/`fpcalc`/AcoustID key,
   бенчмарки 10k, пользовательские ключи Last.fm, упрощённый native OPML/плейлисты.
 
+## 0.9.0 — источники полных треков: JioSaavn, Deezer full (ARL/Blowfish/Flow), Qobuz FLAC, Monochrome FLAC; максимум из OpenDeezer/ReFreezer/Spotui/Muzify/NouTube/Metrolist (2027-01-01)
+
+Цель: убрать зависимость от 30-сек превью и взять максимум функций/настроек из перечисленных
+репозиториев.
+
+- **Новые источники:** `sources/jiosaavn.rs` (keyless полные 320/160 AAC DESC-дешифрование),
+  `crates/deezer_full` (ARL-вход, MP3 128/320/FLAC, Blowfish BF_CBC_STRIPE, loopback-прокси с
+  Range, Flow-радио, обновление сессии), `sources/qobuz.rs` (вход email/пароль/токен, MD5-подпись
+  getFileUrl, FLAC/Hi-Res/MP3), `sources/monochrome.rs` (сессия/relay-серверы, FLAC STREAMINFO).
+- **Каскад/поиск/чарты:** порядок `relays → deezer → qobuz → monochrome → ytm → yt_video →
+soundcloud → bandcamp → jiosaavn → preview`; единый `catalog_search` с дедупликацией подсказок
+  и cooldown; `catalog_charts` (Deezer top-30); инвалидация `stream_cache` и очистка
+  proxy-маршрутов при смене источников.
+- **UI/настройки:** Flutter Settings → «Источники» и native Tools → «Источники» (ARL, Qobuz
+  email/пароль/токен, Monochrome сессия/relay, статусы, порядок каскада), автоконфигурация при
+  старте и повтор при VPN; секреты только в secure storage; «Flow Deezer» в «Моей волне»;
+  полка «Чарты Deezer» на главной; детерминированные подписи источников в поиске; native
+  поиск/резолв/загрузка через общий core_api-каскад с `source_hints`.
+- **Проверки 0.9.0:** `cargo xtask check-all` — 20/20 PASS (Rust 626 тестов в 68 сьютах,
+  Flutter 262 теста, analyze чисто); native JVM 81 тест (11 сьютов); `cargo xtask health-smoke`
+  (live): JioSaavn OK, Monochrome OK, YTM BLOCK (ожидаемо без VPN); релиз `0.9.0`
+  (tag `v0.9.0`); доказательства — `docs/VERIFICATION.md` §18. Provenance —
+  `THIRD_PARTY_NOTICES.md`.
+- **Остаётся из репозиториев (честный backlog, см. `docs/PLAN_0_5.md` §10):** WebView-логин
+  Deezer/Qobuz, серверные Flow-тюнеры, Spotify/YouTube-аккаунты, Apple Music RSS-чарты,
+  автосдвиг лирики при пропуске интро, импорт Spotify/Apple/Deezer/Tidal, ARB-локализация ru/en,
+  микрофонное распознавание; внешние ограничения — устройство/DHU/AVRCP, живой YouTube из РФ.
+
 ## 0.8.1 — закрытие хвостов 0.8.0: авто-синхронизация, Smart-редактор, отмена загрузок, DIAL, native TLS/LAN и виджет (2027-01-01)
 
 Цель: закрыть честный список ограничений 0.8.0, кроме Flutter-локализации ARB и распознавания с

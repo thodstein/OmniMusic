@@ -1,0 +1,14 @@
+{
+  "user": {
+    "email": "user@example.test",
+    "credential": {
+      "parameters": {
+        "lossless_streaming": true,
+        "hires_streaming": false
+      }
+    },
+    "subscription": {
+      "offer": "studio"
+    }
+  }
+}

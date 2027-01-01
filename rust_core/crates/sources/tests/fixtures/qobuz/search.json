@@ -1,0 +1,39 @@
+{
+  "tracks": {
+    "items": [
+      {
+        "id": 123456789,
+        "title": "Around the World",
+        "isrc": "GBDUW0600009",
+        "duration": 429,
+        "streamable": true,
+        "performer": { "name": "Daft Punk" },
+        "maximum_bit_depth": 24,
+        "maximum_sampling_rate": 96.0,
+        "parental_warning": false,
+        "album": {
+          "title": "Homework",
+          "image": {
+            "large": "https://static.qobuz.com/images/covers/large.jpg",
+            "thumbnail": "https://static.qobuz.com/images/covers/thumb.jpg",
+            "small": "https://static.qobuz.com/images/covers/small.jpg"
+          }
+        }
+      },
+      {
+        "id": 987654321,
+        "title": "Unstreamable Track",
+        "duration": 100,
+        "streamable": false,
+        "performer": { "name": "Unknown" },
+        "parental_warning": true,
+        "album": {
+          "title": "Hidden",
+          "image": {
+            "small": "https://static.qobuz.com/images/covers/hidden-small.jpg"
+          }
+        }
+      }
+    ]
+  }
+}

@@ -10,10 +10,8 @@ use core_models::{
 };
 use network::{EndpointsConfig, NetworkClient, SplitRouter};
 use plugin_traits::MusicSource;
-use resolver::CascadeResolver;
 use sources::{
-    export_opml, export_playlist, export_radio_m3u, parse_opml, LosslessRelaySource, PodcastClient,
-    SoundCloudSource, YoutubeVideoFallback, YtmSource,
+    export_opml, export_playlist, export_radio_m3u, parse_opml, PodcastClient, YtmSource,
 };
 use trackers::{LastFmClient, ListenBrainzClient, ScrobbleTrack};
 use vpn_engine::{resolve_singbox_binary, validate_loopback_only_config, VpnEngine, VpnSettings};
@@ -51,6 +49,9 @@ pub struct NativeTrack {
     pub youtube_id: Option<String>,
     pub cue_start_ms: Option<u64>,
     pub cue_end_ms: Option<u64>,
+    /// Source identifiers from the Rust cascade (for example `youtube`, `deezer`, `qobuz`,
+    /// `monochrome`, `jiosaavn`). Never contains stream URLs.
+    pub source_hints: std::collections::HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, uniffi::Record)]
@@ -295,7 +296,8 @@ impl NativeCore {
         Ok(node.map(map_node))
     }
 
-    /// Aggregated keyless catalog search (Deezer + iTunes + MusicBrainz + YTM).
+    /// Aggregated catalog search through the shared core cascade (Deezer/iTunes/MusicBrainz,
+    /// configured full-track sources and YTM) with deduplication, ranking and result limit.
     pub fn search_catalog(
         &self,
         query: String,
@@ -304,31 +306,19 @@ impl NativeCore {
         socks_port: Option<u16>,
     ) -> Result<NativeCatalogResult, BridgeError> {
         let mode = parse_mode(&mode)?;
-        let client = make_client(mode, socks_port)?;
-        let cfg = endpoints();
-        let aggregator = meta_aggregator::MetaAggregator::new(client, cfg);
-        let result = block_on(aggregator.search(&query, limit));
-        let trimmed = query.trim();
-        let needle = trimmed.to_lowercase();
-        let mut tracks: Vec<_> = result
-            .tracks
-            .into_iter()
-            .filter(|t| !sources::is_parasite_title(trimmed, &t.title))
-            .collect();
-        tracks.sort_by_key(|t| {
-            let title_match = t.title.to_lowercase().contains(&needle);
-            let artist_match = t.artists.iter().any(|a| a.to_lowercase().contains(&needle));
-            (!artist_match, !title_match)
-        });
+        let response = block_on(core_api::api::catalog_search(
+            query, limit, mode, socks_port, true,
+        ))
+        .map_err(bridge_err)?;
         Ok(NativeCatalogResult {
-            tracks: tracks.into_iter().map(map_track).collect(),
-            providers_ok: result.providers_ok,
-            provider_errors: result.provider_errors,
+            tracks: response.tracks.into_iter().map(map_track).collect(),
+            providers_ok: response.providers_ok,
+            provider_errors: response.provider_errors,
         })
     }
 
-    /// Resolves a canonical track through the audio cascade (relays, YTM, video fallback,
-    /// SoundCloud, Bandcamp) with Smart Replace.
+    /// Resolves a canonical track through the shared audio cascade (configured full-track
+    /// sources, relays, YTM, video fallback, SoundCloud, Bandcamp, JioSaavn, preview).
     #[allow(clippy::too_many_arguments)]
     pub fn resolve_catalog_track(
         &self,
@@ -341,81 +331,37 @@ impl NativeCore {
         mode: String,
         socks_port: Option<u16>,
         max_bitrate_kbps: Option<u32>,
+        source_hints: std::collections::HashMap<String, String>,
     ) -> Result<NativeStreamResult, BridgeError> {
         let mode = parse_mode(&mode)?;
-        let client = make_client(mode, socks_port)?;
-        let cfg = endpoints();
-        let ytm_base = ytm_base_url();
-        let mut cascade_sources: Vec<Arc<dyn MusicSource>> = Vec::new();
-        for relay in sources::parse_relay_endpoints(cfg) {
-            cascade_sources.push(Arc::new(LosslessRelaySource::new(client.clone(), relay)));
-        }
-        cascade_sources.push(Arc::new(sources::ytm::CachingYtmSource::new(
-            YtmSource::with_base_url(client.clone(), ytm_base.clone()),
-            format!("{mode:?}:{socks_port:?}"),
-        )));
-        let sb_base = cfg
-            .meta
-            .get("sponsorblock")
-            .map(|g| g.base_url.clone())
-            .filter(|s| !s.is_empty());
-        cascade_sources.push(Arc::new(YoutubeVideoFallback::new(
-            client.clone(),
-            ytm_base,
-            sb_base,
-            vec!["music_offtopic".into(), "intro".into(), "outro".into()],
-        )));
-        cascade_sources.push(Arc::new(SoundCloudSource::new(client.clone())));
-        let deezer = base_for("deezer", "https://api.deezer.com");
-        let itunes = base_for("itunes", "https://itunes.apple.com");
-        cascade_sources.push(Arc::new(sources::PreviewSource::new(
-            client.clone(),
-            deezer,
-            itunes,
-        )));
-        let bc = cfg
-            .audio
-            .pointer("/ru_sources/bandcamp/base_url")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("https://bandcamp.com");
-        let validator = HttpStreamValidator {
-            client: client.clone(),
-        };
-        cascade_sources.push(Arc::new(sources::BandcampSource::new(client, bc)));
-        let cascade = CascadeResolver::new(cascade_sources);
         let mut track = CanonicalTrack::new(title, artists);
         track.album = album;
         track.duration_ms = duration_ms;
         track.isrc = isrc;
-        if let Some(id) = youtube_id.filter(|s| !s.trim().is_empty()) {
-            track.source_hints.insert("youtube".into(), id);
+        for (key, value) in source_hints {
+            let key = key.trim();
+            let value = value.trim();
+            if !key.is_empty() && !value.is_empty() && !value.contains("://") {
+                track
+                    .source_hints
+                    .insert(key.to_string(), value.to_string());
+            }
         }
-        let quality = QualityProfile {
-            prefer_lossless: true,
-            max_bitrate_kbps,
-            allow_video_fallback: true,
-        };
-        let cache_key = format!(
-            "cascade:{}:{}:{}:true:{max_bitrate_kbps:?}:true:{mode:?}:{socks_port:?}",
-            track.artists.first().cloned().unwrap_or_default(),
-            track.title,
+        if let Some(id) = youtube_id.filter(|s| !s.trim().is_empty()) {
             track
                 .source_hints
-                .get("youtube")
-                .cloned()
-                .unwrap_or_else(|| track.id.clone()),
-        );
-        if let Some(hit) = core_models::stream_cache::get(&cache_key) {
-            return Ok(map_stream(hit));
+                .insert("youtube".into(), id.trim().to_string());
         }
-        let resolved = block_on(cascade.resolve_with_smart_replace_validated(
-            &track,
-            &quality,
-            Some(&validator),
+        let stream = block_on(core_api::api::resolve_track(
+            track,
+            mode,
+            socks_port,
+            true,
+            max_bitrate_kbps,
+            true,
         ))
-        .map_err(|e| bridge_err(e.to_string()))?;
-        core_models::stream_cache::put(cache_key, &resolved.stream);
-        Ok(map_stream(resolved.stream))
+        .map_err(bridge_err)?;
+        Ok(map_stream(stream))
     }
 
     /// Searches the bundled AutoEQ 5000+ model index.
@@ -1022,7 +968,8 @@ impl NativeCore {
         serde_json::to_string(&status).unwrap_or_else(|_| "null".to_string())
     }
 
-    /// Resolves a catalog query and downloads the first match into `output_directory`.
+    /// Downloads a catalog track through the shared cascade (including configured full-track
+    /// sources) into `output_directory` and returns the `DownloadOutcome` JSON.
     #[allow(clippy::too_many_arguments)]
     pub fn download_catalog_track(
         &self,
@@ -1036,26 +983,27 @@ impl NativeCore {
         max_bitrate_kbps: Option<u32>,
         mode: String,
         socks_port: Option<u16>,
+        source_hints: std::collections::HashMap<String, String>,
     ) -> Result<String, BridgeError> {
         let mode = parse_mode(&mode)?;
-        let client = make_client(mode, socks_port)?;
-        let cfg = endpoints();
         let normalized_format = format.trim().to_ascii_lowercase();
-        let allow_video = !matches!(normalized_format.as_str(), "opus" | "mp3" | "aac" | "m4a");
-        let cascade = build_cascade(client.clone(), cfg, allow_video);
         let mut track = CanonicalTrack::new(title, artists);
         track.album = album;
         track.duration_ms = duration_ms;
-        if let Some(id) = youtube_id.filter(|s| !s.trim().is_empty()) {
-            track.source_hints.insert("youtube".into(), id);
+        for (key, value) in source_hints {
+            let key = key.trim();
+            let value = value.trim();
+            if !key.is_empty() && !value.is_empty() && !value.contains("://") {
+                track
+                    .source_hints
+                    .insert(key.to_string(), value.to_string());
+            }
         }
-        let quality = QualityProfile {
-            prefer_lossless: matches!(normalized_format.as_str(), "" | "auto" | "flac"),
-            max_bitrate_kbps,
-            allow_video_fallback: allow_video,
-        };
-        let resolved = block_on(cascade.resolve_with_smart_replace(&track, &quality))
-            .map_err(|e| bridge_err(e.to_string()))?;
+        if let Some(id) = youtube_id.filter(|s| !s.trim().is_empty()) {
+            track
+                .source_hints
+                .insert("youtube".into(), id.trim().to_string());
+        }
         let request = core_models::DownloadRequest {
             track,
             output_directory,
@@ -1066,9 +1014,8 @@ impl NativeCore {
             lrc_text: None,
             index: 0,
         };
-        let downloader = downloader::Downloader::new(client);
-        let outcome = block_on(downloader.download(&request, &resolved.stream))
-            .map_err(|e| bridge_err(e.to_string()))?;
+        let outcome = block_on(core_api::api::download_track(request, mode, socks_port))
+            .map_err(bridge_err)?;
         serde_json::to_string(&outcome).map_err(|e| bridge_err(e.to_string()))
     }
 
@@ -1979,6 +1926,114 @@ impl NativeCore {
         })
         .map_err(bridge_err)
     }
+
+    // ---- Built-in full-track sources (Deezer ARL, Qobuz, Monochrome, JioSaavn) -------------
+
+    /// Pushes stored source credentials/session/servers into the Rust registry and returns the
+    /// resulting status JSON (cascade order, login flags, relays count).
+    #[allow(clippy::too_many_arguments)]
+    pub fn sources_configure(
+        &self,
+        qobuz_token: String,
+        qobuz_email: String,
+        qobuz_app_id: String,
+        qobuz_app_secret: String,
+        monochrome_session: String,
+        monochrome_servers_json: String,
+        deezer_arl: String,
+    ) -> Result<String, BridgeError> {
+        block_on(core_api::api::sources_configure(
+            qobuz_token,
+            qobuz_email,
+            qobuz_app_id,
+            qobuz_app_secret,
+            monochrome_session,
+            monochrome_servers_json,
+            deezer_arl,
+        ))
+        .map_err(bridge_err)
+    }
+
+    /// Serialized status of all built-in sources.
+    pub fn sources_status_json(&self) -> String {
+        core_api::api::sources_status_json()
+    }
+
+    /// Validates a Deezer ARL cookie and returns the account JSON (`name`, `offer`, ...).
+    pub fn deezer_login(
+        &self,
+        arl: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        block_on(core_api::api::deezer_login(arl, mode, socks_port)).map_err(bridge_err)
+    }
+
+    /// Drops the active Deezer session and returns the updated status JSON.
+    pub fn deezer_logout(&self) -> String {
+        core_api::api::deezer_logout()
+    }
+
+    /// Logs into Qobuz with email/password and returns credentials JSON
+    /// `{token, email, app_id, app_secret}`.
+    pub fn qobuz_login(
+        &self,
+        email: String,
+        password: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        block_on(core_api::api::qobuz_login(
+            email, password, mode, socks_port,
+        ))
+        .map_err(bridge_err)
+    }
+
+    /// Validates a Qobuz user token and returns credentials JSON
+    /// `{token, email, app_id, app_secret}`.
+    pub fn qobuz_login_token(
+        &self,
+        token: String,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        block_on(core_api::api::qobuz_login_token(token, mode, socks_port)).map_err(bridge_err)
+    }
+
+    /// Drops the active Qobuz session and returns the updated status JSON.
+    pub fn qobuz_logout(&self) -> String {
+        core_api::api::qobuz_logout()
+    }
+
+    /// Personalized Deezer Flow tracks serialized as `Vec<NativeTrack>` JSON.
+    pub fn deezer_flow_tracks_json(
+        &self,
+        limit: u32,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let tracks = block_on(core_api::api::deezer_flow_tracks(limit, mode, socks_port))
+            .map_err(bridge_err)?;
+        let native: Vec<NativeTrack> = tracks.into_iter().map(map_track).collect();
+        serde_json::to_string(&native).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    /// Charts shelf tracks serialized as `Vec<NativeTrack>` JSON.
+    pub fn catalog_charts_json(
+        &self,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let tracks =
+            block_on(core_api::api::catalog_charts(mode, socks_port)).map_err(bridge_err)?;
+        let native: Vec<NativeTrack> = tracks.into_iter().map(map_track).collect();
+        serde_json::to_string(&native).map_err(|e| bridge_err(e.to_string()))
+    }
 }
 
 fn which_binary(name: &str) -> Option<PathBuf> {
@@ -2044,6 +2099,7 @@ fn native_to_canonical(track: NativeTrack) -> CanonicalTrack {
     canonical.is_explicit = track.is_explicit;
     canonical.cover_url = track.cover_url;
     canonical.local_path = track.local_path;
+    canonical.source_hints = track.source_hints;
     if let Some(id) = track.youtube_id.filter(|s| !s.trim().is_empty()) {
         canonical.source_hints.insert("youtube".into(), id);
     }
@@ -2058,88 +2114,6 @@ fn native_to_canonical(track: NativeTrack) -> CanonicalTrack {
         });
     }
     canonical
-}
-
-fn build_cascade(
-    client: NetworkClient,
-    cfg: &EndpointsConfig,
-    allow_video: bool,
-) -> CascadeResolver {
-    let mut cascade_sources: Vec<Arc<dyn MusicSource>> = Vec::new();
-    for relay in sources::parse_relay_endpoints(cfg) {
-        cascade_sources.push(Arc::new(LosslessRelaySource::new(client.clone(), relay)));
-    }
-    let ytm_base = base_for("ytm", "https://music.youtube.com");
-    cascade_sources.push(Arc::new(YtmSource::with_base_url(
-        client.clone(),
-        ytm_base.clone(),
-    )));
-    if allow_video {
-        let video_enabled = cfg
-            .audio
-            .pointer("/yt_video_fallback/enabled")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(true);
-        if video_enabled {
-            let sb_base = cfg
-                .meta
-                .get("sponsorblock")
-                .map(|g| g.base_url.clone())
-                .filter(|s| !s.is_empty());
-            cascade_sources.push(Arc::new(YoutubeVideoFallback::new(
-                client.clone(),
-                ytm_base,
-                sb_base,
-                vec!["music_offtopic".into(), "intro".into(), "outro".into()],
-            )));
-        }
-    }
-    cascade_sources.push(Arc::new(SoundCloudSource::new(client.clone())));
-    let deezer = base_for("deezer", "https://api.deezer.com");
-    let itunes = base_for("itunes", "https://itunes.apple.com");
-    cascade_sources.push(Arc::new(sources::PreviewSource::new(
-        client.clone(),
-        deezer,
-        itunes,
-    )));
-    let bc = cfg
-        .audio
-        .pointer("/ru_sources/bandcamp/base_url")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("https://bandcamp.com");
-    cascade_sources.push(Arc::new(sources::BandcampSource::new(client, bc)));
-    CascadeResolver::new(cascade_sources)
-}
-
-/// Verifies that a resolved remote stream URL answers an HTTP Range request before the cascade
-/// accepts it (a 403/410 URL falls through to the next provider).
-struct HttpStreamValidator {
-    client: NetworkClient,
-}
-
-impl resolver::StreamValidator for HttpStreamValidator {
-    fn validate<'a>(&'a self, stream: &'a AudioStreamResult) -> resolver::BoxFuture<'a, bool> {
-        Box::pin(async move {
-            let url = stream.url_or_path.as_str();
-            if !(url.starts_with("http://") || url.starts_with("https://")) {
-                return true;
-            }
-            let Ok((client, _)) = self.client.streaming_client_for_url(url) else {
-                return false;
-            };
-            let mut request = client
-                .get(url)
-                .header("Range", "bytes=0-1")
-                .timeout(std::time::Duration::from_secs(6));
-            for (name, value) in &stream.headers {
-                request = request.header(name.as_str(), value.as_str());
-            }
-            match request.send().await {
-                Ok(response) => response.status().is_success(),
-                Err(_) => false,
-            }
-        })
-    }
 }
 
 fn recording_engines(
@@ -2389,6 +2363,7 @@ fn map_track(t: CanonicalTrack) -> NativeTrack {
         youtube_id,
         cue_start_ms,
         cue_end_ms,
+        source_hints: t.source_hints,
     }
 }
 
@@ -2943,5 +2918,203 @@ mod tests {
             assert!(!core.lan_server_stop());
             assert!(core.lan_server_pairing().is_none());
         }
+    }
+
+    /// The source registry is process-global, so tests that mutate it must not overlap.
+    fn sources_test_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn reset_sources(core: &NativeCore) {
+        let _ = core.sources_configure(
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            "[]".to_string(),
+            String::new(),
+        );
+        let _ = core.deezer_logout();
+        let _ = core.qobuz_logout();
+    }
+
+    /// Serializes source-registry tests and resets the global registry before and after.
+    struct SourcesTestGuard {
+        _lock: std::sync::MutexGuard<'static, ()>,
+        core: NativeCore,
+    }
+
+    impl SourcesTestGuard {
+        fn new() -> Self {
+            let lock = sources_test_lock();
+            let core = NativeCore::new();
+            reset_sources(&core);
+            Self { _lock: lock, core }
+        }
+    }
+
+    impl Drop for SourcesTestGuard {
+        fn drop(&mut self) {
+            reset_sources(&self.core);
+        }
+    }
+
+    fn assert_status_payload(raw: &str) {
+        let value: serde_json::Value =
+            serde_json::from_str(raw).unwrap_or_else(|e| panic!("status must be JSON: {e}: {raw}"));
+        let cascade = value["cascade_order"]
+            .as_array()
+            .unwrap_or_else(|| panic!("cascade_order must be an array: {raw}"));
+        assert!(
+            !cascade.is_empty(),
+            "cascade_order must not be empty: {raw}"
+        );
+        assert_eq!(
+            cascade.last().and_then(serde_json::Value::as_str),
+            Some("preview"),
+            "preview must be the last cascade stage: {raw}"
+        );
+        for key in [
+            "deezer",
+            "qobuz",
+            "monochrome",
+            "jiosaavn",
+            "soundcloud",
+            "bandcamp",
+            "relays",
+            "preview",
+        ] {
+            assert!(value.get(key).is_some(), "status is missing '{key}': {raw}");
+        }
+        assert!(value["deezer"]["logged_in"].is_boolean(), "{raw}");
+        assert!(value["qobuz"]["configured"].is_boolean(), "{raw}");
+        assert!(value["monochrome"]["configured"].is_boolean(), "{raw}");
+        assert!(value["monochrome"]["servers"].is_array(), "{raw}");
+        assert!(value["relays"]["count"].is_number(), "{raw}");
+        assert_eq!(value["preview"]["enabled"].as_bool(), Some(true), "{raw}");
+    }
+
+    #[test]
+    fn sources_configure_and_status_expose_cascade_order_with_preview_last() {
+        let guard = SourcesTestGuard::new();
+        let core = &guard.core;
+        assert_status_payload(&core.sources_status_json());
+        let configured = core
+            .sources_configure(
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                "[]".to_string(),
+                String::new(),
+            )
+            .unwrap();
+        assert_status_payload(&configured);
+    }
+
+    #[test]
+    fn sources_configure_rejects_malformed_monochrome_servers() {
+        let guard = SourcesTestGuard::new();
+        let core = &guard.core;
+        assert!(core
+            .sources_configure(
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                String::new(),
+                "not-json".to_string(),
+                String::new(),
+            )
+            .is_err());
+        // A rejected configuration must leave the registry in a valid, readable state.
+        assert_status_payload(&core.sources_status_json());
+    }
+
+    #[test]
+    fn sources_logout_returns_status_payload_and_rejects_invalid_inputs_without_network() {
+        let guard = SourcesTestGuard::new();
+        let core = &guard.core;
+        assert_status_payload(&core.deezer_logout());
+        assert_status_payload(&core.qobuz_logout());
+
+        assert!(core.deezer_login("x".into(), "bogus".into(), None).is_err());
+        assert!(core
+            .deezer_login(String::new(), "direct_only".into(), None)
+            .is_err());
+        assert!(core
+            .qobuz_login(String::new(), String::new(), "direct_only".into(), None,)
+            .is_err());
+        assert!(core
+            .qobuz_login_token(String::new(), "direct_only".into(), None)
+            .is_err());
+        assert!(core
+            .deezer_flow_tracks_json(10, "bogus".into(), None)
+            .is_err());
+        assert!(core.catalog_charts_json("bogus".into(), None).is_err());
+    }
+
+    #[test]
+    fn native_track_mapping_preserves_source_hints() {
+        let mut track = CanonicalTrack::new("Song", vec!["Artist".into()]);
+        track.source_hints.insert("deezer".into(), "12345".into());
+        track.source_hints.insert("qobuz".into(), "67890".into());
+        track.source_hints.insert("youtube".into(), "vid123".into());
+        let mapped = map_track(track);
+        assert_eq!(mapped.youtube_id.as_deref(), Some("vid123"));
+        assert_eq!(
+            mapped.source_hints.get("deezer").map(String::as_str),
+            Some("12345")
+        );
+        assert_eq!(
+            mapped.source_hints.get("qobuz").map(String::as_str),
+            Some("67890")
+        );
+        assert_eq!(
+            mapped.source_hints.get("youtube").map(String::as_str),
+            Some("vid123")
+        );
+        let value = serde_json::to_value(&mapped).unwrap();
+        assert_eq!(value["source_hints"]["deezer"], "12345");
+    }
+
+    #[test]
+    fn resolve_and_download_reject_invalid_mode_with_source_hints() {
+        let core = NativeCore::new();
+        let mut hints = std::collections::HashMap::new();
+        hints.insert("deezer".to_string(), "12345".to_string());
+        hints.insert("youtube".to_string(), "vid123".to_string());
+        assert!(core
+            .resolve_catalog_track(
+                "Song".into(),
+                vec!["Artist".into()],
+                None,
+                0,
+                None,
+                None,
+                "bogus".into(),
+                None,
+                None,
+                hints.clone(),
+            )
+            .is_err());
+        assert!(core
+            .download_catalog_track(
+                "Song".into(),
+                vec!["Artist".into()],
+                None,
+                0,
+                None,
+                "missing-dir".into(),
+                "auto".into(),
+                None,
+                "bogus".into(),
+                None,
+                hints,
+            )
+            .is_err());
     }
 }

@@ -7,9 +7,9 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `base_for`, `build_cascade_scoped`, `cast_http_client`, `cast_media_slot`, `clear`, `crash_log_dir`, `current_config`, `discord_slot`, `download_cancel_registry`, `endpoint_base`, `endpoints_lock`, `endpoints`, `ensure_vpn_engine`, `extra_str`, `file_modified_ms`, `get`, `insert`, `lan_client_for`, `lan_server_slot`, `lastfm_base_url`, `lastfm_client`, `listenbrainz_base_url`, `looks_like_playable_prefix`, `mpd_slot`, `network_client`, `new`, `new`, `plugin_manager`, `plugin_slot`, `push`, `recording_engines`, `router`, `run_download`, `sanitize_diagnostics_text`, `snapshot`, `spectrum_cache`, `sync_tls_config`, `timed_probe`, `track_index_by_id`, `validate_dial_location`, `vpn_settings`, `vpn_slot`, `with_state`, `ytm_base_url`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AutoEqPreset`, `CoreMpdBackend`, `DownloadCancelGuard`, `DownloadStatus`, `EqPreset`, `HttpStreamValidator`, `IcyStreamMetadata`, `MpdRuntime`, `SpectrumPcmCache`, `SpectrumPcmEntry`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `add`, `clear`, `drop`, `move_pos`, `next`, `pause`, `play_id`, `play_index`, `previous`, `remove_id`, `remove`, `scan`, `seek_id`, `seek`, `set_flags`, `set_volume`, `shuffle`, `state`, `stop`, `swap`, `validate`
+// These functions are ignored because they are not marked as `pub`: `audio_enabled`, `base_for`, `build_cascade_scoped`, `build_cascade_with_sources`, `cast_http_client`, `cast_media_slot`, `clear`, `crash_log_dir`, `current_config`, `deezer_clear_decrypt_routes`, `deezer_full_source`, `discord_slot`, `download_cancel_registry`, `endpoint_base`, `endpoints_lock`, `endpoints`, `ensure_vpn_engine`, `extra_source_available`, `extra_source_cooldown_message`, `extra_source_health`, `extra_str`, `file_modified_ms`, `get`, `insert`, `jiosaavn_source`, `lan_client_for`, `lan_server_slot`, `lastfm_base_url`, `lastfm_client`, `listenbrainz_base_url`, `looks_like_playable_prefix`, `mark_extra_source_down`, `mark_extra_source_up`, `merge_catalog_tracks`, `monochrome_base`, `monochrome_error`, `monochrome_source`, `mpd_slot`, `network_client`, `new`, `new`, `parse_deezer_chart`, `parse_monochrome_servers`, `parse_monochrome_session`, `parse_qobuz_credentials`, `plugin_manager`, `plugin_slot`, `push`, `qobuz_credentials_json`, `qobuz_source`, `recording_engines`, `router`, `run_download`, `sanitize_diagnostics_text`, `search_extra_sources`, `set_sources_runtime`, `snapshot`, `sources_runtime_snapshot`, `sources_runtime`, `spectrum_cache`, `sync_tls_config`, `timed_probe`, `track_index_by_id`, `validate_dial_location`, `vpn_settings`, `vpn_slot`, `with_state`, `ytm_base_url`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AutoEqPreset`, `CoreMpdBackend`, `DownloadCancelGuard`, `DownloadStatus`, `EqPreset`, `ExtraSourceHealth`, `HttpStreamValidator`, `IcyStreamMetadata`, `MpdRuntime`, `SpectrumPcmCache`, `SpectrumPcmEntry`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `add`, `clear`, `clone`, `drop`, `move_pos`, `next`, `pause`, `play_id`, `play_index`, `previous`, `remove_id`, `remove`, `scan`, `seek_id`, `seek`, `set_flags`, `set_volume`, `shuffle`, `state`, `stop`, `swap`, `validate`
 
 /// Returns the Rust core version string shown on the diagnostics screen.
 String coreVersion() => RustLib.instance.api.crateApiCoreVersion();
@@ -461,7 +461,97 @@ Future<VpnNodeSummary?> vpnSelectFastestNode() =>
 void vpnValidateConfig({required String jsonConfig}) =>
     RustLib.instance.api.crateApiVpnValidateConfig(jsonConfig: jsonConfig);
 
-/// Aggregated keyless catalog search (Deezer + iTunes + MusicBrainz + optional YTM).
+/// Validates and stores the runtime configuration for Qobuz, Monochrome and Deezer (pure
+/// validation, no network). Invalid input leaves the previous runtime untouched. Returns the
+/// same JSON as [`sources_status_json`].
+Future<String> sourcesConfigure({
+  required String qobuzToken,
+  required String qobuzEmail,
+  required String qobuzAppId,
+  required String qobuzAppSecret,
+  required String monochromeSession,
+  required String monochromeServersJson,
+  required String deezerArl,
+}) => RustLib.instance.api.crateApiSourcesConfigure(
+  qobuzToken: qobuzToken,
+  qobuzEmail: qobuzEmail,
+  qobuzAppId: qobuzAppId,
+  qobuzAppSecret: qobuzAppSecret,
+  monochromeSession: monochromeSession,
+  monochromeServersJson: monochromeServersJson,
+  deezerArl: deezerArl,
+);
+
+/// Current configuration state of the configurable sources as JSON. Never fails.
+String sourcesStatusJson() => RustLib.instance.api.crateApiSourcesStatusJson();
+
+/// Logs in to Deezer with an ARL cookie, stores the session and returns the account JSON
+/// (`{user_id,name,offer,can_hq,can_hifi,premium,logged_in}`).
+Future<String> deezerLogin({
+  required String arl,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiDeezerLogin(
+  arl: arl,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Clears the Deezer ARL, session and stored error; returns [`sources_status_json`].
+String deezerLogout() => RustLib.instance.api.crateApiDeezerLogout();
+
+/// Logs in to Qobuz with email + password, stores the credentials and returns their JSON
+/// (`{"token","email","app_id","app_secret"}`). A failed login keeps existing credentials.
+Future<String> qobuzLogin({
+  required String email,
+  required String password,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiQobuzLogin(
+  email: email,
+  password: password,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Validates a pasted Qobuz user token, stores the credentials and returns their JSON.
+Future<String> qobuzLoginToken({
+  required String token,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiQobuzLoginToken(
+  token: token,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Clears the stored Qobuz credentials; returns [`sources_status_json`].
+String qobuzLogout() => RustLib.instance.api.crateApiQobuzLogout();
+
+/// Fetches the stored Deezer Flow radio tracks (`limit` is clamped to 1..=50).
+Future<List<CanonicalTrack>> deezerFlowTracks({
+  required int limit,
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiDeezerFlowTracks(
+  limit: limit,
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Deezer global top-30 tracks chart for the Discover screen.
+Future<List<CanonicalTrack>> catalogCharts({
+  required VpnMode mode,
+  int? socksPort,
+}) => RustLib.instance.api.crateApiCatalogCharts(
+  mode: mode,
+  socksPort: socksPort,
+);
+
+/// Aggregated catalog search: keyless aggregator (Deezer + iTunes + MusicBrainz + optional YTM)
+/// plus enabled JioSaavn / Monochrome / Qobuz sources, deduplicated with merged source hints.
+/// The aggregator and the extra sources run concurrently; each extra source has its own 4 s
+/// budget and a cooldown after network failures so an unreachable provider cannot stall queries.
 Future<CatalogSearchResponse> catalogSearch({
   required String query,
   required int limit,

@@ -1,0 +1,34 @@
+{
+  "artists": [],
+  "playlists": [],
+  "releases": [],
+  "topResults": [],
+  "tracks": [
+    {
+      "artistIds": ["153542153123926016"],
+      "artistNames": ["Daft Punk"],
+      "artwork": "https://apiv2.monochrome.st/default/proxy/mi/155143793526444032-1A01.jpg",
+      "duration": 429533,
+      "explicit": false,
+      "id": "155143832910958592",
+      "isrc": "GBDUW0600009",
+      "playable": true,
+      "releaseId": "155143793526444032",
+      "title": "Around the World",
+      "trackId": "155143832910958592"
+    },
+    {
+      "artistIds": ["153542153123926016"],
+      "artistNames": ["Daft Punk"],
+      "artwork": "https://apiv2.monochrome.st/default/proxy/mi/155102920692469760-1A01.jpg",
+      "duration": 342626,
+      "explicit": false,
+      "id": "155102958588006400",
+      "isrc": "GBDUW0700005",
+      "playable": true,
+      "releaseId": "155102920692469760",
+      "title": "Around the World / Harder, Better, Faster, Stronger",
+      "trackId": "155102958588006400"
+    }
+  ]
+}

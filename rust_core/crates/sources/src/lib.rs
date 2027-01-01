@@ -7,10 +7,13 @@
 pub mod bandcamp;
 pub mod bridges;
 pub mod cue;
+pub mod jiosaavn;
 pub mod local_fs;
+pub mod monochrome;
 pub mod playlist_import;
 pub mod podcasts;
 pub mod preview;
+pub mod qobuz;
 pub mod relay;
 pub mod soundcloud;
 pub mod sponsorblock;
@@ -20,13 +23,16 @@ pub mod ytm_mirrors;
 
 pub use bandcamp::BandcampSource;
 pub use bridges::{parse_bridge_availability, OpenSubsonicSource};
+pub use jiosaavn::JioSaavnSource;
 pub use local_fs::{is_audio_path, scan_directory};
+pub use monochrome::{MonochromeConfig, MonochromeSource};
 pub use playlist_import::{
     export_csv, export_json, export_m3u, export_playlist, export_radio_m3u, parse_deep_link,
     parse_import_input, DeepLink,
 };
 pub use podcasts::{export_opml, parse_opml, parse_podcast_feed, PodcastClient};
 pub use preview::PreviewSource;
+pub use qobuz::{QobuzCredentials, QobuzSource};
 pub use relay::{parse_relay_endpoints, LosslessRelaySource, RelayEndpoint};
 pub use soundcloud::SoundCloudSource;
 pub use sponsorblock::SponsorBlockClient;

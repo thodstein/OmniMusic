@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.media3.common.MediaItem
@@ -64,6 +65,7 @@ import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import dev.thodstein.omnimusic.core.NativeTrack
 import dev.thodstein.omnimusic.nativeclient.R
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -108,6 +110,7 @@ internal suspend fun performCatalogDownload(
     durationMs: ULong,
     youtubeId: String?,
     format: String,
+    sourceHints: Map<String, String> = emptyMap(),
 ): Result<String> {
     val appContext = context.applicationContext
     val db = OmniDatabase.get(appContext)
@@ -134,6 +137,7 @@ internal suspend fun performCatalogDownload(
             youtubeId = youtubeId,
             outputDirectory = outputDir,
             format = format,
+            sourceHints = sourceHints,
         )
     withContext(Dispatchers.IO) {
         result.fold(
@@ -155,8 +159,14 @@ internal suspend fun performCatalogDownload(
     return result
 }
 
-internal fun importedToNativeTrack(track: ImportedTrack): NativeTrack =
-    NativeTrack(
+internal fun importedToNativeTrack(track: ImportedTrack): NativeTrack {
+    val hints = LinkedHashMap<String, String>()
+    hints.putAll(track.sourceHints)
+    track.youtubeId
+        ?.trim()
+        ?.takeIf { it.isNotEmpty() && !it.contains("://") }
+        ?.let { hints["youtube"] = it }
+    return NativeTrack(
         id = track.id ?: track.title,
         title = track.title,
         artists = track.artists,
@@ -169,7 +179,9 @@ internal fun importedToNativeTrack(track: ImportedTrack): NativeTrack =
         youtubeId = track.youtubeId,
         cueStartMs = null,
         cueEndMs = null,
+        sourceHints = hints,
     )
+}
 
 // ---------------------------------------------------------------------------------------------
 // DSP tab
@@ -631,6 +643,7 @@ internal fun DownloadsTab(
                                     youtubeId = track.youtubeId,
                                     localPath = track.localPath,
                                     isExplicit = track.isExplicit,
+                                    sourceHints = track.sourceHints,
                                 )
                             }
                         scope.launch {
@@ -3817,5 +3830,374 @@ internal fun PodcastsSection(
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun SourcesSettingsSection(
+    core: OmniCore,
+    onMessage: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var status by remember { mutableStateOf(SourcesStatus()) }
+    var busy by remember { mutableStateOf(false) }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    var deezerArl by remember { mutableStateOf("") }
+    var qobuzEmail by rememberSaveable { mutableStateOf("") }
+    var qobuzPassword by remember { mutableStateOf("") }
+    var qobuzToken by remember { mutableStateOf("") }
+    var monoSession by remember { mutableStateOf("") }
+    var monoServers by rememberSaveable { mutableStateOf("") }
+
+    suspend fun refreshStatus() {
+        core.sourcesStatusJson().fold(
+            onSuccess = { raw -> status = parseStatus(raw) },
+            onFailure = { errorText = it.message ?: "Статус источников недоступен" },
+        )
+    }
+
+    suspend fun retryStoredDeezer(force: Boolean) {
+        val (mode, socksPort) = core.currentRouteForSources()
+        NativeSourcesCodec.restoreDeezerIfStored(
+            context = context,
+            core = core,
+            mode = mode,
+            socksPort = socksPort,
+            force = force,
+        )
+        refreshStatus()
+    }
+
+    LaunchedEffect(Unit) {
+        qobuzEmail =
+            runCatching { SecureSecretStore.get(context, SourceSecrets.QOBUZ_EMAIL) }
+                .getOrNull()
+                .orEmpty()
+        monoSession =
+            runCatching { SecureSecretStore.get(context, SourceSecrets.MONOCHROME_SESSION) }
+                .getOrNull()
+                .orEmpty()
+        val storedServers =
+            runCatching { SecureSecretStore.get(context, SourceSecrets.MONOCHROME_SERVERS) }.getOrNull()
+        monoServers = parseStoredServers(storedServers).joinToString("\n")
+        refreshStatus()
+        // Retry a saved Deezer session once per route if a previous startup restore failed.
+        retryStoredDeezer(force = false)
+    }
+
+    fun runAction(block: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        errorText = null
+        scope.launch {
+            try {
+                block()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                val message = t.message?.takeIf { it.isNotBlank() } ?: "Ошибка источника"
+                errorText = message
+                onMessage(message)
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun reportFailure(
+        fallback: String,
+        error: Throwable,
+    ) {
+        val message = error.message?.takeIf { it.isNotBlank() } ?: fallback
+        errorText = message
+        onMessage(message)
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        HorizontalDivider()
+        Text("Источники полных треков", style = MaterialTheme.typography.titleMedium)
+        Text(
+            "Deezer ARL, Qobuz, Monochrome и keyless-источники. Секреты хранятся только в " +
+                "Android Keystore (SecureSecretStore).",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (busy) {
+            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+        }
+
+        // Deezer ARL
+        Text("Deezer (полные треки по ARL)", style = MaterialTheme.typography.titleSmall)
+        OutlinedTextField(
+            value = deezerArl,
+            onValueChange = { deezerArl = it },
+            label = { Text("ARL cookie") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Button(
+                onClick = {
+                    val arl = deezerArl.trim()
+                    if (arl.isEmpty()) {
+                        errorText = "Укажите ARL cookie Deezer"
+                        return@Button
+                    }
+                    runAction {
+                        val (mode, socksPort) = core.currentRouteForSources()
+                        core.deezerLogin(arl, mode, socksPort).fold(
+                            onSuccess = {
+                                SecureSecretStore.put(context, SourceSecrets.DEEZER_ARL, arl)
+                                deezerArl = ""
+                                refreshStatus()
+                                onMessage(deezerStatusLabel(status))
+                            },
+                            onFailure = { reportFailure("Deezer: ошибка входа", it) },
+                        )
+                    }
+                },
+                enabled = !busy && deezerArl.isNotBlank(),
+                modifier = Modifier.weight(1f),
+            ) { Text("Войти в Deezer") }
+            OutlinedButton(
+                onClick = {
+                    runAction {
+                        core.deezerLogout().fold(
+                            onSuccess = { raw ->
+                                SecureSecretStore.remove(context, SourceSecrets.DEEZER_ARL)
+                                deezerArl = ""
+                                status = parseStatus(raw)
+                                onMessage("Deezer: выход выполнен")
+                            },
+                            onFailure = { reportFailure("Deezer: ошибка выхода", it) },
+                        )
+                    }
+                },
+                enabled = !busy && status.deezerLoggedIn,
+                modifier = Modifier.weight(1f),
+            ) { Text("Выйти") }
+        }
+        Text(deezerStatusLabel(status), style = MaterialTheme.typography.bodySmall)
+
+        // Qobuz
+        Text("Qobuz (lossless)", style = MaterialTheme.typography.titleSmall)
+        OutlinedTextField(
+            value = qobuzEmail,
+            onValueChange = { qobuzEmail = it },
+            label = { Text("Email") },
+            singleLine = true,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = qobuzPassword,
+            onValueChange = { qobuzPassword = it },
+            label = { Text("Пароль") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = qobuzToken,
+            onValueChange = { qobuzToken = it },
+            label = { Text("Токен входа (альтернатива паролю)") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Button(
+            onClick = {
+                val email = qobuzEmail.trim()
+                val password = qobuzPassword.trim()
+                if (email.isEmpty() || password.isEmpty()) {
+                    errorText = "Укажите email и пароль Qobuz"
+                    return@Button
+                }
+                runAction {
+                    val (mode, socksPort) = core.currentRouteForSources()
+                    core.qobuzLogin(email, password, mode, socksPort).fold(
+                        onSuccess = { raw ->
+                            val credentials = parseQobuzCredentials(raw)
+                            if (credentials == null) {
+                                val message = "Qobuz: некорректный ответ входа"
+                                errorText = message
+                                onMessage(message)
+                            } else {
+                                NativeSourcesCodec.persistQobuzCredentials(context, credentials, email)
+                                qobuzEmail = credentials.email.ifBlank { email }
+                                qobuzPassword = ""
+                                refreshStatus()
+                                onMessage("Qobuz: вход выполнен")
+                            }
+                        },
+                        onFailure = { reportFailure("Qobuz: ошибка входа", it) },
+                    )
+                }
+            },
+            enabled = !busy && qobuzEmail.isNotBlank() && qobuzPassword.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Войти в Qobuz") }
+        Button(
+            onClick = {
+                val token = qobuzToken.trim()
+                if (token.isEmpty()) {
+                    errorText = "Укажите токен Qobuz"
+                    return@Button
+                }
+                runAction {
+                    val (mode, socksPort) = core.currentRouteForSources()
+                    core.qobuzLoginToken(token, mode, socksPort).fold(
+                        onSuccess = { raw ->
+                            val credentials = parseQobuzCredentials(raw)
+                            if (credentials == null) {
+                                val message = "Qobuz: некорректный ответ входа"
+                                errorText = message
+                                onMessage(message)
+                            } else {
+                                NativeSourcesCodec.persistQobuzCredentials(context, credentials, qobuzEmail)
+                                qobuzEmail = credentials.email.ifBlank { qobuzEmail.trim() }
+                                qobuzToken = ""
+                                refreshStatus()
+                                onMessage("Qobuz: вход по токену выполнен")
+                            }
+                        },
+                        onFailure = { reportFailure("Qobuz: ошибка входа по токену", it) },
+                    )
+                }
+            },
+            enabled = !busy && qobuzToken.isNotBlank(),
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Войти по токену") }
+        OutlinedButton(
+            onClick = {
+                runAction {
+                    core.qobuzLogout().fold(
+                        onSuccess = { raw ->
+                            SourceSecrets.QOBUZ_KEYS.forEach { SecureSecretStore.remove(context, it) }
+                            qobuzEmail = ""
+                            qobuzPassword = ""
+                            qobuzToken = ""
+                            status = parseStatus(raw)
+                            onMessage("Qobuz: выход выполнен")
+                        },
+                        onFailure = { reportFailure("Qobuz: ошибка выхода", it) },
+                    )
+                }
+            },
+            enabled = !busy && status.qobuzConfigured,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Выйти") }
+        Text(qobuzStatusLabel(status), style = MaterialTheme.typography.bodySmall)
+
+        // Monochrome
+        Text("Monochrome (FLAC стример + relay-серверы)", style = MaterialTheme.typography.titleSmall)
+        OutlinedTextField(
+            value = monoSession,
+            onValueChange = { monoSession = it },
+            label = { Text("Сессия Monochrome") },
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        OutlinedTextField(
+            value = monoServers,
+            onValueChange = { monoServers = it },
+            label = { Text("Relay-серверы (по одному URL в строке)") },
+            minLines = 2,
+            maxLines = 5,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Button(
+            onClick = {
+                val session = monoSession.trim()
+                val serversJson = toServersJson(parseServersText(monoServers))
+                runAction {
+                    NativeSourcesCodec
+                        .configureStoredSources(
+                            context = context,
+                            core = core,
+                            monochromeSession = session,
+                            monochromeServersJson = serversJson,
+                        ).fold(
+                            onSuccess = { sanitized ->
+                                if (sanitized.monochromeSession.isEmpty()) {
+                                    SecureSecretStore.remove(context, SourceSecrets.MONOCHROME_SESSION)
+                                } else {
+                                    SecureSecretStore.put(
+                                        context,
+                                        SourceSecrets.MONOCHROME_SESSION,
+                                        sanitized.monochromeSession,
+                                    )
+                                }
+                                SecureSecretStore.put(
+                                    context,
+                                    SourceSecrets.MONOCHROME_SERVERS,
+                                    sanitized.monochromeServersJson,
+                                )
+                                refreshStatus()
+                                monoServers =
+                                    parseStoredServers(sanitized.monochromeServersJson)
+                                        .joinToString("\n")
+                                val suffix =
+                                    if (sanitized.warnings.isEmpty()) {
+                                        ""
+                                    } else {
+                                        " · " + sanitized.warnings.joinToString("; ")
+                                    }
+                                onMessage("Monochrome: настройки сохранены$suffix")
+                            },
+                            onFailure = { reportFailure("Monochrome: ошибка сохранения", it) },
+                        )
+                }
+            },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Сохранить Monochrome") }
+        Text(monochromeStatusLabel(status), style = MaterialTheme.typography.bodySmall)
+
+        // Cascade and keyless sources
+        Text("Порядок каскада", style = MaterialTheme.typography.titleSmall)
+        val cascade = cascadeLabels(status.cascadeOrder)
+        Text(
+            cascade.joinToString(" → ") { it.second }.ifEmpty { "—" },
+            style = MaterialTheme.typography.bodySmall,
+        )
+        if (cascade.isNotEmpty()) {
+            Text(
+                "Последний уровень: ${cascade.last().second}",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text("Keyless-источники", style = MaterialTheme.typography.titleSmall)
+        val jiosaavnLine =
+            buildString {
+                append("JioSaavn: ")
+                append(if (status.jiosaavnEnabled) "вкл" else "выкл")
+                status.jiosaavnBaseUrl.takeIf { it.isNotBlank() }?.let { append(" · $it") }
+            }
+        Text(jiosaavnLine, style = MaterialTheme.typography.bodySmall)
+        Text(
+            "SoundCloud: ${if (status.soundcloudEnabled) "вкл" else "выкл"} · " +
+                "Bandcamp: ${if (status.bandcampEnabled) "вкл" else "выкл"} · " +
+                "Релеев: ${status.relaysCount} · " +
+                "Превью 30 с: ${if (status.previewEnabled) "вкл" else "выкл"}",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        OutlinedButton(
+            onClick = { runAction { retryStoredDeezer(force = true) } },
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth(),
+        ) { Text("Обновить статус") }
+        errorText?.let { ScreenErrorText(it) }
     }
 }

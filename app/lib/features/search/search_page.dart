@@ -12,6 +12,7 @@ import '../../core/database/app_database_repo.dart';
 import '../../core/omni_tokens.dart';
 import '../../core/providers.dart';
 import '../../core/secret_store.dart';
+import '../../core/source_labels.dart';
 import '../../src/rust/api.dart' as rust;
 import '../../widgets/media_tile.dart';
 import '../../widgets/omni_artwork.dart';
@@ -63,8 +64,11 @@ class RecentSearchesController extends Notifier<List<String>> {
           .take(_limit)
           .toList();
       state = items;
-    } catch (_) {
+    } catch (error) {
       // Corrupt or unavailable recent-search cache is ignored.
+      debugPrint(
+        'OmniMusic: recent search load skipped (${error.runtimeType})',
+      );
     }
   }
 
@@ -90,8 +94,11 @@ class RecentSearchesController extends Notifier<List<String>> {
       await ref
           .read(appDatabaseProvider)
           .setSetting(storageKey, jsonEncode(state));
-    } catch (_) {
+    } catch (error) {
       // Persistence is best-effort; the in-memory list still applies.
+      debugPrint(
+        'OmniMusic: recent search persist skipped (${error.runtimeType})',
+      );
     }
   }
 }
@@ -153,8 +160,11 @@ class _SearchPageState extends ConsumerState<SearchPage> {
       _subsonicBase = base;
       _subsonicUser = user;
       _subsonicPassword = pass;
-    } catch (_) {
+    } catch (error) {
       // Secure storage may be unavailable before the platform channel is ready.
+      debugPrint(
+        'OmniMusic: subsonic credentials load skipped (${error.runtimeType})',
+      );
     }
   }
 
@@ -263,7 +273,10 @@ class _SearchPageState extends ConsumerState<SearchPage> {
         );
         anyProviderOk = true;
         addTracks(tracks, subsonic: true);
-      } catch (_) {
+      } catch (error) {
+        debugPrint(
+          'OmniMusic: OpenSubsonic search failed (${error.runtimeType})',
+        );
         notes.add(
           'OpenSubsonic сейчас недоступен — показаны результаты остальных источников.',
         );
@@ -378,23 +391,8 @@ class _SearchPageState extends ConsumerState<SearchPage> {
     }
   }
 
-  static String _sourceLabel(rust.CanonicalTrack track) {
-    for (final raw in track.sourceHints.keys) {
-      final key = raw.toLowerCase();
-      if (key == 'youtube' || key == 'ytm' || key.contains('youtube')) {
-        return 'YouTube Music';
-      }
-      if (key.contains('deezer')) return 'Deezer';
-      if (key.contains('itunes')) return 'iTunes';
-      if (key.contains('musicbrainz')) return 'MusicBrainz';
-      if (key.contains('soundcloud')) return 'SoundCloud';
-      if (key.contains('bandcamp')) return 'Bandcamp';
-    }
-    if (track.localPath != null && track.localPath!.isNotEmpty) {
-      return 'Локально';
-    }
-    return 'Каталог';
-  }
+  static String _sourceLabel(rust.CanonicalTrack track) =>
+      sourceLabelForHints(track.sourceHints, localPath: track.localPath);
 
   String _sourceFor(_SearchHit hit) =>
       hit.isSubsonic ? 'OpenSubsonic' : _sourceLabel(hit.track);

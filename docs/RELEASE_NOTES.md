@@ -1,8 +1,51 @@
-# OmniMusic 0.8.1 — релизные заметки
+# OmniMusic 0.9.0 — релизные заметки
 
-Дата подготовки: 2027-01-01. Версия: `0.8.1` (schema SQLite v5).
+Дата подготовки: 2027-01-01. Версия: `0.9.0` (schema SQLite v5).
+
+## 0.9.0 — источники полных треков и максимум функций из OpenDeezer/ReFreezer/Spotui/Muzify/NouTube/Metrolist
+
+- **JioSaavn (keyless):** поиск `search.getResults`, детали `song.getDetails`, DES-ECB
+  расшифровка `encrypted_media_url`, полные 320/160/96 kbps AAC, учёт лимита битрейта; без
+  аккаунта и ключей.
+- **Deezer full (ARL):** вход по cookie `arl` (`gw-light deezer.getUserData`), полные треки
+  MP3_128 (Free), MP3_320 и FLAC (Premium/HiFi), `media.deezer.com/v1/get_url`, цепочка
+  fallback-замен, Blowfish `BF_CBC_STRIPE` дешифрование и локальный loopback-прокси с
+  корректным HTTP Range/HEAD/Content-Range, переиспользование сессии, Flow-радио
+  (`radio.getUserRadio`), авто-обновление сессии при ротации токена.
+- **Qobuz (QBDLX):** получение ключей веб-приложения `open.qobuz.com`, вход по email/паролю и
+  токену, MD5-подпись `track/getFileUrl`, FLAC/Hi-Res (format_id 27/7/6) и MP3-ветка, проверка
+  подписки/региона, учёт лимита битрейта.
+- **Monochrome:** поиск `tracks.monochrome.st`, FLAC-поток с сессией `?s=`, пользовательские
+  relay-серверы (`/search`, `/s/{id}`, `X-Relay-Stream`, Range 0–41), разбор FLAC STREAMINFO,
+  валидация сессии/серверов, таймауты и ранний выход без сессии/relay.
+- **Каскад и поиск:** `relays → deezer → qobuz → monochrome → ytm → yt_video → soundcloud →
+bandcamp → jiosaavn → preview`; 30-сек превью осталось только последним fallback. Единый
+  `catalog_search` объединяет новые источники (параллельно, с cooldown и дедупликацией
+  подсказок), `catalog_charts` — топ-30 Deezer. Инвалидация кэша резолва при смене
+  настроек/входе/выходе источников.
+- **Настройки «Источники»:** Flutter Settings и native Android Tools — Deezer ARL, Qobuz
+  email/пароль/токен, Monochrome сессия/relay-серверы, статусы, порядок каскада; секреты только
+  в `flutter_secure_storage` / `SecureSecretStore`; автоконфигурация при старте и повтор при
+  появлении VPN-маршрута; устойчивость к повреждённым сохранённым секретам (один битый
+  источник не блокирует остальные).
+- **Волна/главная/поиск (Flutter и native):** кнопка «Flow Deezer» в «Моей волне» по ARL,
+  полка «Чарты Deezer» на главной (native — секции в Wave), детерминированные подписи
+  источников в поиске; на native поиск/воспроизведение/загрузка теперь использует общий
+  `core_api`-каскад и сохраняет `source_hints`.
+- **Из репозиториев:** OpenDeezer (ARL, Blowfish-дешифрование, прокси, Flow, чарты), ReFreezer
+  (идеи ARL/Flow/Mood), Spotui (идеи метаданных/рекомендаций), Free-Music-Player/Muzify
+  (Deezer-чарты, Home-полка), NouTube (идеи бан-листа/SponsorBlock/таймера уже были), Metrolist
+  (InnerTube, идеи UI/синхронизации), Open-Source-Music-Streaming-Apps (каталог ориентиров);
+  provenance — `THIRD_PARTY_NOTICES.md`.
+- **Честные ограничения 0.9.0:** для Deezer full нужен ARL пользователя (Free — 128 kbps,
+  Premium/HiFi — 320/FLAC), для Qobuz — подписка, для Monochrome — сессия или свой relay;
+  встроенный WebView-логин Deezer/Qobuz, серверные Flow-тюнеры, Spotify/YouTube-аккаунты,
+  Apple Music RSS-чарты, ARB-локализация Flutter и микрофонное распознавание — в плане
+  `docs/PLAN_0_5.md` §10 (не в этом релизе).
 
 ## 0.8.1 — закрытие оставшихся хвостов 0.8.0
+
+Дата подготовки: 2027-01-01. Версия: `0.8.1` (schema SQLite v5).
 
 - **MPD `consume`:** плеер реально удаляет завершённый трек из очереди (`PlayerState.consume`),
   корректно обрабатывает `repeat all` (переход на начало), `repeat one` (удаление и следующий),

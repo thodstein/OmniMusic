@@ -14,6 +14,7 @@ path = "src/bin/uniffi-bindgen.rs"
 
 [dependencies]
 chords_provider = { path = "../chords_provider" }
+core_api = { path = "../core_api" }
 core_models = { path = "../core_models" }
 downloader = { path = "../downloader" }
 dsp = { path = "../dsp" }

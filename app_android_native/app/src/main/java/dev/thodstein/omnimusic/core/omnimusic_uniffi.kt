@@ -749,6 +749,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_build_dsp_filter(
     ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_catalog_charts_json(
+    ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_chords_fetch_amdm_json(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_chords_parse_json(
@@ -760,6 +762,12 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_core_version(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_deep_link_parse_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_flow_tracks_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_login(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_logout(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_download_catalog_track(
     ): Int
@@ -835,6 +843,12 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_public_keys_json(
     ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_qobuz_login(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_qobuz_login_token(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_qobuz_logout(
+    ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_qr_decode_gray(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_qr_encode_json(
@@ -872,6 +886,10 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_search_radio(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_search_ytm(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_sources_configure(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_sources_status_json(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_spectrum_frame(
     ): Int
@@ -988,6 +1006,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_build_dsp_filter(`ptr`: Long,`configJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_catalog_charts_json(`ptr`: Long,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_chords_fetch_amdm_json(`ptr`: Long,`query`: RustBuffer.ByValue,`baseUrl`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_chords_parse_json(`ptr`: Long,`input`: RustBuffer.ByValue,`source`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1000,7 +1020,13 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_deep_link_parse_json(`ptr`: Long,`url`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_download_catalog_track(`ptr`: Long,`title`: RustBuffer.ByValue,`artists`: RustBuffer.ByValue,`album`: RustBuffer.ByValue,`durationMs`: Long,`youtubeId`: RustBuffer.ByValue,`outputDirectory`: RustBuffer.ByValue,`format`: RustBuffer.ByValue,`maxBitrateKbps`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_flow_tracks_json(`ptr`: Long,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_login(`ptr`: Long,`arl`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_logout(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_download_catalog_track(`ptr`: Long,`title`: RustBuffer.ByValue,`artists`: RustBuffer.ByValue,`album`: RustBuffer.ByValue,`durationMs`: Long,`youtubeId`: RustBuffer.ByValue,`outputDirectory`: RustBuffer.ByValue,`format`: RustBuffer.ByValue,`maxBitrateKbps`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,`sourceHints`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_dsp_build_properties_json(`ptr`: Long,`configJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1074,6 +1100,12 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_public_keys_json(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_qobuz_login(`ptr`: Long,`email`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_qobuz_login_token(`ptr`: Long,`token`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_qobuz_logout(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_qr_decode_gray(`ptr`: Long,`gray`: RustBuffer.ByValue,`width`: Int,`height`: Int,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_qr_encode_json(`ptr`: Long,`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1094,7 +1126,7 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_radio_resolve_playlist(`ptr`: Long,`url`: RustBuffer.ByValue,`regionRoute`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
-    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_resolve_catalog_track(`ptr`: Long,`title`: RustBuffer.ByValue,`artists`: RustBuffer.ByValue,`album`: RustBuffer.ByValue,`durationMs`: Long,`isrc`: RustBuffer.ByValue,`youtubeId`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,`maxBitrateKbps`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_resolve_catalog_track(`ptr`: Long,`title`: RustBuffer.ByValue,`artists`: RustBuffer.ByValue,`album`: RustBuffer.ByValue,`durationMs`: Long,`isrc`: RustBuffer.ByValue,`youtubeId`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,`maxBitrateKbps`: RustBuffer.ByValue,`sourceHints`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_resolve_ytm(`ptr`: Long,`videoId`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,`maxBitrateKbps`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1111,6 +1143,10 @@ internal object UniffiLib {
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_search_radio(`ptr`: Long,`query`: RustBuffer.ByValue,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_search_ytm(`ptr`: Long,`query`: RustBuffer.ByValue,`limit`: Int,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_sources_configure(`ptr`: Long,`qobuzToken`: RustBuffer.ByValue,`qobuzEmail`: RustBuffer.ByValue,`qobuzAppId`: RustBuffer.ByValue,`qobuzAppSecret`: RustBuffer.ByValue,`monochromeSession`: RustBuffer.ByValue,`monochromeServersJson`: RustBuffer.ByValue,`deezerArl`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_sources_status_json(`ptr`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_spectrum_frame(`ptr`: Long,`path`: RustBuffer.ByValue,`positionMs`: Long,`windowMs`: Int,`bands`: Int,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -1325,6 +1361,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_build_dsp_filter() and 0xFFFF) != 58642) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_catalog_charts_json() and 0xFFFF) != 14607) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_chords_fetch_amdm_json() and 0xFFFF) != 47098) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1343,7 +1382,16 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_deep_link_parse_json() and 0xFFFF) != 20027) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_download_catalog_track() and 0xFFFF) != 2585) {
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_flow_tracks_json() and 0xFFFF) != 63778) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_login() and 0xFFFF) != 642) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_deezer_logout() and 0xFFFF) != 51648) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_download_catalog_track() and 0xFFFF) != 17861) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_dsp_build_properties_json() and 0xFFFF) != 29588) {
@@ -1454,6 +1502,15 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_public_keys_json() and 0xFFFF) != 27088) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_qobuz_login() and 0xFFFF) != 39810) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_qobuz_login_token() and 0xFFFF) != 42222) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_qobuz_logout() and 0xFFFF) != 32666) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_qr_decode_gray() and 0xFFFF) != 8692) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1484,7 +1541,7 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_radio_resolve_playlist() and 0xFFFF) != 36390) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_resolve_catalog_track() and 0xFFFF) != 24715) {
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_resolve_catalog_track() and 0xFFFF) != 56008) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_resolve_ytm() and 0xFFFF) != 2986) {
@@ -1502,13 +1559,19 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_scrobble_clean_metadata() and 0xFFFF) != 43184) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
-    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_search_catalog() and 0xFFFF) != 51153) {
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_search_catalog() and 0xFFFF) != 53882) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_search_radio() and 0xFFFF) != 46056) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_search_ytm() and 0xFFFF) != 56137) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_sources_configure() and 0xFFFF) != 10143) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_sources_status_json() and 0xFFFF) != 17428) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_spectrum_frame() and 0xFFFF) != 52084) {
@@ -2153,6 +2216,11 @@ public interface NativeCoreInterface {
     fun `buildDspFilter`(`configJson`: kotlin.String): kotlin.String
     
     /**
+     * Charts shelf tracks serialized as `Vec<NativeTrack>` JSON.
+     */
+    fun `catalogChartsJson`(`mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
      * Fetches an AmDm chord sheet via search and returns JSON.
      */
     fun `chordsFetchAmdmJson`(`query`: kotlin.String, `baseUrl`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
@@ -2177,9 +2245,25 @@ public interface NativeCoreInterface {
     fun `deepLinkParseJson`(`url`: kotlin.String): kotlin.String?
     
     /**
-     * Resolves a catalog query and downloads the first match into `output_directory`.
+     * Personalized Deezer Flow tracks serialized as `Vec<NativeTrack>` JSON.
      */
-    fun `downloadCatalogTrack`(`title`: kotlin.String, `artists`: List<kotlin.String>, `album`: kotlin.String?, `durationMs`: kotlin.ULong, `youtubeId`: kotlin.String?, `outputDirectory`: kotlin.String, `format`: kotlin.String, `maxBitrateKbps`: kotlin.UInt?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    fun `deezerFlowTracksJson`(`limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Validates a Deezer ARL cookie and returns the account JSON (`name`, `offer`, ...).
+     */
+    fun `deezerLogin`(`arl`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Drops the active Deezer session and returns the updated status JSON.
+     */
+    fun `deezerLogout`(): kotlin.String
+    
+    /**
+     * Downloads a catalog track through the shared cascade (including configured full-track
+     * sources) into `output_directory` and returns the `DownloadOutcome` JSON.
+     */
+    fun `downloadCatalogTrack`(`title`: kotlin.String, `artists`: List<kotlin.String>, `album`: kotlin.String?, `durationMs`: kotlin.ULong, `youtubeId`: kotlin.String?, `outputDirectory`: kotlin.String, `format`: kotlin.String, `maxBitrateKbps`: kotlin.UInt?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?, `sourceHints`: Map<kotlin.String, kotlin.String>): kotlin.String
     
     /**
      * Builds mpv key=value properties from a JSON-serialized DSP configuration.
@@ -2331,6 +2415,23 @@ public interface NativeCoreInterface {
      */
     fun `publicKeysJson`(): kotlin.String
     
+    /**
+     * Logs into Qobuz with email/password and returns credentials JSON
+     * `{token, email, app_id, app_secret}`.
+     */
+    fun `qobuzLogin`(`email`: kotlin.String, `password`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Validates a Qobuz user token and returns credentials JSON
+     * `{token, email, app_id, app_secret}`.
+     */
+    fun `qobuzLoginToken`(`token`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
+    /**
+     * Drops the active Qobuz session and returns the updated status JSON.
+     */
+    fun `qobuzLogout`(): kotlin.String
+    
     fun `qrDecodeGray`(`gray`: kotlin.ByteArray, `width`: kotlin.UInt, `height`: kotlin.UInt): kotlin.String
     
     fun `qrEncodeJson`(`text`: kotlin.String): kotlin.String
@@ -2373,10 +2474,10 @@ public interface NativeCoreInterface {
     fun `radioResolvePlaylist`(`url`: kotlin.String, `regionRoute`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
     
     /**
-     * Resolves a canonical track through the audio cascade (relays, YTM, video fallback,
-     * SoundCloud, Bandcamp) with Smart Replace.
+     * Resolves a canonical track through the shared audio cascade (configured full-track
+     * sources, relays, YTM, video fallback, SoundCloud, Bandcamp, JioSaavn, preview).
      */
-    fun `resolveCatalogTrack`(`title`: kotlin.String, `artists`: List<kotlin.String>, `album`: kotlin.String?, `durationMs`: kotlin.ULong, `isrc`: kotlin.String?, `youtubeId`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?, `maxBitrateKbps`: kotlin.UInt?): NativeStreamResult
+    fun `resolveCatalogTrack`(`title`: kotlin.String, `artists`: List<kotlin.String>, `album`: kotlin.String?, `durationMs`: kotlin.ULong, `isrc`: kotlin.String?, `youtubeId`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?, `maxBitrateKbps`: kotlin.UInt?, `sourceHints`: Map<kotlin.String, kotlin.String>): NativeStreamResult
     
     fun `resolveYtm`(`videoId`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?, `maxBitrateKbps`: kotlin.UInt?): NativeStreamResult
     
@@ -2392,7 +2493,8 @@ public interface NativeCoreInterface {
     fun `scrobbleCleanMetadata`(`artist`: kotlin.String, `title`: kotlin.String, `rulesJson`: kotlin.String): kotlin.String
     
     /**
-     * Aggregated keyless catalog search (Deezer + iTunes + MusicBrainz + YTM).
+     * Aggregated catalog search through the shared core cascade (Deezer/iTunes/MusicBrainz,
+     * configured full-track sources and YTM) with deduplication, ranking and result limit.
      */
     fun `searchCatalog`(`query`: kotlin.String, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): NativeCatalogResult
     
@@ -2402,6 +2504,17 @@ public interface NativeCoreInterface {
     fun `searchRadio`(`query`: kotlin.String, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): List<NativeRadioStation>
     
     fun `searchYtm`(`query`: kotlin.String, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): List<NativeTrack>
+    
+    /**
+     * Pushes stored source credentials/session/servers into the Rust registry and returns the
+     * resulting status JSON (cascade order, login flags, relays count).
+     */
+    fun `sourcesConfigure`(`qobuzToken`: kotlin.String, `qobuzEmail`: kotlin.String, `qobuzAppId`: kotlin.String, `qobuzAppSecret`: kotlin.String, `monochromeSession`: kotlin.String, `monochromeServersJson`: kotlin.String, `deezerArl`: kotlin.String): kotlin.String
+    
+    /**
+     * Serialized status of all built-in sources.
+     */
+    fun `sourcesStatusJson`(): kotlin.String
     
     /**
      * Returns normalized FFT bands at `position_ms` for the given audio file.
@@ -2780,6 +2893,25 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
 
     
     /**
+     * Charts shelf tracks serialized as `Vec<NativeTrack>` JSON.
+     */
+    @Throws(BridgeException::class)override fun `catalogChartsJson`(`mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_catalog_charts_json(
+        it,
+        
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Fetches an AmDm chord sheet via search and returns JSON.
      */
     @Throws(BridgeException::class)override fun `chordsFetchAmdmJson`(`query`: kotlin.String, `baseUrl`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
@@ -2883,9 +3015,66 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
 
     
     /**
-     * Resolves a catalog query and downloads the first match into `output_directory`.
+     * Personalized Deezer Flow tracks serialized as `Vec<NativeTrack>` JSON.
      */
-    @Throws(BridgeException::class)override fun `downloadCatalogTrack`(`title`: kotlin.String, `artists`: List<kotlin.String>, `album`: kotlin.String?, `durationMs`: kotlin.ULong, `youtubeId`: kotlin.String?, `outputDirectory`: kotlin.String, `format`: kotlin.String, `maxBitrateKbps`: kotlin.UInt?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+    @Throws(BridgeException::class)override fun `deezerFlowTracksJson`(`limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_flow_tracks_json(
+        it,
+        
+        FfiConverterUInt.lower(`limit`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Validates a Deezer ARL cookie and returns the account JSON (`name`, `offer`, ...).
+     */
+    @Throws(BridgeException::class)override fun `deezerLogin`(`arl`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_login(
+        it,
+        
+        FfiConverterString.lower(`arl`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Drops the active Deezer session and returns the updated status JSON.
+     */override fun `deezerLogout`(): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_deezer_logout(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Downloads a catalog track through the shared cascade (including configured full-track
+     * sources) into `output_directory` and returns the `DownloadOutcome` JSON.
+     */
+    @Throws(BridgeException::class)override fun `downloadCatalogTrack`(`title`: kotlin.String, `artists`: List<kotlin.String>, `album`: kotlin.String?, `durationMs`: kotlin.ULong, `youtubeId`: kotlin.String?, `outputDirectory`: kotlin.String, `format`: kotlin.String, `maxBitrateKbps`: kotlin.UInt?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?, `sourceHints`: Map<kotlin.String, kotlin.String>): kotlin.String {
             return FfiConverterString.lift(
     callWithHandle {
     uniffiRustCallWithError(BridgeException) { _status ->
@@ -2901,7 +3090,8 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
         FfiConverterString.lower(`format`),
         FfiConverterOptionalUInt.lower(`maxBitrateKbps`),
         FfiConverterString.lower(`mode`),
-        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+        FfiConverterOptionalUShort.lower(`socksPort`),
+        FfiConverterMapStringString.lower(`sourceHints`),_status)
 }
     }
     )
@@ -3605,6 +3795,65 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
     
 
     
+    /**
+     * Logs into Qobuz with email/password and returns credentials JSON
+     * `{token, email, app_id, app_secret}`.
+     */
+    @Throws(BridgeException::class)override fun `qobuzLogin`(`email`: kotlin.String, `password`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_qobuz_login(
+        it,
+        
+        FfiConverterString.lower(`email`),
+        FfiConverterString.lower(`password`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Validates a Qobuz user token and returns credentials JSON
+     * `{token, email, app_id, app_secret}`.
+     */
+    @Throws(BridgeException::class)override fun `qobuzLoginToken`(`token`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_qobuz_login_token(
+        it,
+        
+        FfiConverterString.lower(`token`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Drops the active Qobuz session and returns the updated status JSON.
+     */override fun `qobuzLogout`(): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_qobuz_logout(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(BridgeException::class)override fun `qrDecodeGray`(`gray`: kotlin.ByteArray, `width`: kotlin.UInt, `height`: kotlin.UInt): kotlin.String {
             return FfiConverterString.lift(
     callWithHandle {
@@ -3788,10 +4037,10 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
 
     
     /**
-     * Resolves a canonical track through the audio cascade (relays, YTM, video fallback,
-     * SoundCloud, Bandcamp) with Smart Replace.
+     * Resolves a canonical track through the shared audio cascade (configured full-track
+     * sources, relays, YTM, video fallback, SoundCloud, Bandcamp, JioSaavn, preview).
      */
-    @Throws(BridgeException::class)override fun `resolveCatalogTrack`(`title`: kotlin.String, `artists`: List<kotlin.String>, `album`: kotlin.String?, `durationMs`: kotlin.ULong, `isrc`: kotlin.String?, `youtubeId`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?, `maxBitrateKbps`: kotlin.UInt?): NativeStreamResult {
+    @Throws(BridgeException::class)override fun `resolveCatalogTrack`(`title`: kotlin.String, `artists`: List<kotlin.String>, `album`: kotlin.String?, `durationMs`: kotlin.ULong, `isrc`: kotlin.String?, `youtubeId`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?, `maxBitrateKbps`: kotlin.UInt?, `sourceHints`: Map<kotlin.String, kotlin.String>): NativeStreamResult {
             return FfiConverterTypeNativeStreamResult.lift(
     callWithHandle {
     uniffiRustCallWithError(BridgeException) { _status ->
@@ -3806,7 +4055,8 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
         FfiConverterOptionalString.lower(`youtubeId`),
         FfiConverterString.lower(`mode`),
         FfiConverterOptionalUShort.lower(`socksPort`),
-        FfiConverterOptionalUInt.lower(`maxBitrateKbps`),_status)
+        FfiConverterOptionalUInt.lower(`maxBitrateKbps`),
+        FfiConverterMapStringString.lower(`sourceHints`),_status)
 }
     }
     )
@@ -3904,7 +4154,8 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
 
     
     /**
-     * Aggregated keyless catalog search (Deezer + iTunes + MusicBrainz + YTM).
+     * Aggregated catalog search through the shared core cascade (Deezer/iTunes/MusicBrainz,
+     * configured full-track sources and YTM) with deduplication, ranking and result limit.
      */
     @Throws(BridgeException::class)override fun `searchCatalog`(`query`: kotlin.String, `limit`: kotlin.UInt, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): NativeCatalogResult {
             return FfiConverterTypeNativeCatalogResult.lift(
@@ -3956,6 +4207,47 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
         FfiConverterUInt.lower(`limit`),
         FfiConverterString.lower(`mode`),
         FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Pushes stored source credentials/session/servers into the Rust registry and returns the
+     * resulting status JSON (cascade order, login flags, relays count).
+     */
+    @Throws(BridgeException::class)override fun `sourcesConfigure`(`qobuzToken`: kotlin.String, `qobuzEmail`: kotlin.String, `qobuzAppId`: kotlin.String, `qobuzAppSecret`: kotlin.String, `monochromeSession`: kotlin.String, `monochromeServersJson`: kotlin.String, `deezerArl`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_sources_configure(
+        it,
+        
+        FfiConverterString.lower(`qobuzToken`),
+        FfiConverterString.lower(`qobuzEmail`),
+        FfiConverterString.lower(`qobuzAppId`),
+        FfiConverterString.lower(`qobuzAppSecret`),
+        FfiConverterString.lower(`monochromeSession`),
+        FfiConverterString.lower(`monochromeServersJson`),
+        FfiConverterString.lower(`deezerArl`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Serialized status of all built-in sources.
+     */override fun `sourcesStatusJson`(): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_sources_status_json(
+        it,
+        _status)
 }
     }
     )
@@ -5065,6 +5357,12 @@ data class NativeTrack (
     var `cueStartMs`: kotlin.ULong?
     , 
     var `cueEndMs`: kotlin.ULong?
+    , 
+    /**
+     * Source identifiers from the Rust cascade (for example `youtube`, `deezer`, `qobuz`,
+     * `monochrome`, `jiosaavn`). Never contains stream URLs.
+     */
+    var `sourceHints`: Map<kotlin.String, kotlin.String>
     
 ){
     
@@ -5093,6 +5391,7 @@ public object FfiConverterTypeNativeTrack: FfiConverterRustBuffer<NativeTrack> {
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalULong.read(buf),
             FfiConverterOptionalULong.read(buf),
+            FfiConverterMapStringString.read(buf),
         )
     }
 
@@ -5108,7 +5407,8 @@ public object FfiConverterTypeNativeTrack: FfiConverterRustBuffer<NativeTrack> {
             FfiConverterOptionalString.allocationSize(value.`localPath`) +
             FfiConverterOptionalString.allocationSize(value.`youtubeId`) +
             FfiConverterOptionalULong.allocationSize(value.`cueStartMs`) +
-            FfiConverterOptionalULong.allocationSize(value.`cueEndMs`)
+            FfiConverterOptionalULong.allocationSize(value.`cueEndMs`) +
+            FfiConverterMapStringString.allocationSize(value.`sourceHints`)
     )
 
     override fun write(value: NativeTrack, buf: ByteBuffer) {
@@ -5124,6 +5424,7 @@ public object FfiConverterTypeNativeTrack: FfiConverterRustBuffer<NativeTrack> {
             FfiConverterOptionalString.write(value.`youtubeId`, buf)
             FfiConverterOptionalULong.write(value.`cueStartMs`, buf)
             FfiConverterOptionalULong.write(value.`cueEndMs`, buf)
+            FfiConverterMapStringString.write(value.`sourceHints`, buf)
     }
 }
 

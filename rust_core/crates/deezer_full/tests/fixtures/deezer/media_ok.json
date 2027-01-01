@@ -1,0 +1,17 @@
+{
+  "data": [
+    {
+      "media": [
+        {
+          "format": "FLAC",
+          "sources": [
+            {
+              "url": "https://cdn.example.invalid/media/3135556.flac"
+            }
+          ]
+        }
+      ],
+      "errors": []
+    }
+  ]
+}

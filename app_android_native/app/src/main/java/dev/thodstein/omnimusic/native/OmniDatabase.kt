@@ -56,6 +56,7 @@ internal data class PlaylistTrackRecord(
     val durationMs: Long,
     val localPath: String?,
     val youtubeId: String?,
+    val sourceHints: Map<String, String> = emptyMap(),
 )
 
 internal data class RadioRecordingRecord(
@@ -643,6 +644,23 @@ internal class OmniDatabase private constructor(
     fun playlistTracks(playlistId: String): List<PlaylistTrackRecord> =
         synchronized(lock) {
             val out = ArrayList<PlaylistTrackRecord>()
+            val hintsByTrack = HashMap<String, MutableMap<String, String>>()
+            helper.readableDatabase
+                .rawQuery(
+                    "SELECT ts.track_id, ts.source_id, ts.remote_id FROM track_sources ts " +
+                        "JOIN playlist_tracks pt ON pt.track_id = ts.track_id " +
+                        "WHERE pt.playlist_id = ?",
+                    arrayOf(playlistId),
+                ).use { hc ->
+                    while (hc.moveToNext()) {
+                        val trackId = hc.getString(0)?.trim().orEmpty()
+                        val sourceId = hc.getString(1)?.trim().orEmpty()
+                        val remoteId = hc.getString(2)?.trim().orEmpty()
+                        if (trackId.isEmpty() || sourceId.isEmpty() || remoteId.isEmpty()) continue
+                        if (remoteId.contains("://")) continue
+                        hintsByTrack.getOrPut(trackId) { LinkedHashMap() }[sourceId] = remoteId
+                    }
+                }
             helper.readableDatabase
                 .rawQuery(
                     "SELECT t.id, t.title, t.artists_json, t.album, t.duration_ms, t.local_path, " +
@@ -653,6 +671,7 @@ internal class OmniDatabase private constructor(
                     arrayOf(playlistId),
                 ).use { c ->
                     while (c.moveToNext()) {
+                        val trackId = c.getString(0)
                         val artists = ArrayList<String>()
                         runCatching {
                             val array = JSONArray(c.getString(2) ?: "[]")
@@ -662,13 +681,14 @@ internal class OmniDatabase private constructor(
                         }
                         out.add(
                             PlaylistTrackRecord(
-                                id = c.getString(0),
+                                id = trackId,
                                 title = c.getString(1) ?: "",
                                 artists = artists,
                                 album = if (c.isNull(3)) null else c.getString(3),
                                 durationMs = c.getLong(4),
                                 localPath = if (c.isNull(5)) null else c.getString(5),
                                 youtubeId = if (c.isNull(6)) null else c.getString(6),
+                                sourceHints = hintsByTrack[trackId].orEmpty(),
                             ),
                         )
                     }

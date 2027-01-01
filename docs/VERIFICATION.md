@@ -1068,3 +1068,95 @@ signature ... ED25519 SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`), по
   чанков), `yield_now`-цикл с дедлайном 15 c; локально `cargo test -p core_api --lib` — 13
   passed ×8 прогонов, `clippy -D warnings` — чисто. Финальный коммит `9d5568eb0cc1a5167b4a6b0f00ae658e200ef9c5`,
   CI run `53078378835` — **success** (check-all, native-android, bench); рабочее дерево чистое.
+
+## 18. Релиз 0.9.0 — источники полных треков и заимствования из OpenDeezer/ReFreezer/Spotui/Muzify/NouTube/Metrolist (2027-01-01)
+
+### 18.1. Что сделано
+
+- **JioSaavn** (`rust_core/crates/sources/src/jiosaavn.rs`): keyless поиск `search.getResults`,
+  детали `song.getDetails`, DES-ECB/PKCS7 (ключ `38346591`) расшифровка `encrypted_media_url`,
+  полные 320/160/96 kbps AAC с учётом `max_bitrate_kbps` (матрица cap 320/128/96/64, запрет
+  320 при `kbps_320=false`, ошибка при cap<96), HTML-decode без NUL, clamp лимита 1..100,
+  защита от неоднозначных/ошибочных ответов деталей; фикстуры и mock-сервер.
+- **Deezer full** (`rust_core/crates/deezer_full`): ARL-вход (`deezer.getUserData`, ручной
+  разбор `Set-Cookie: sid`), полные MP3_128 (Free)/MP3_320/FLAC (Premium/HiFi) через
+  `media.deezer.com/v1/get_url` с цепочкой FALLBACK-замен, Blowfish `BF_CBC_STRIPE` (2048-байтные
+  чанки, IV 0..7, каждый 3-й чанк), loopback-прокси `127.0.0.1:0` с Range/HEAD/206/416 и
+  корректной обработкой upstream 200 (206 с Content-Range при известной длине, иначе полный
+  ресурс), TTL маршрутов 30 мин + лимит 256 + `clear_decrypt_routes()`, `prepare_stream_with_cap`
+  (лимит битрейта), перелогин при auth-ротации токена, сохранение root cause ошибок, redacted
+  Debug, Flow-радио (`radio.getUserRadio`).
+- **Qobuz** (`rust_core/crates/sources/src/qobuz.rs`): ключи веб-приложения `open.qobuz.com`,
+  вход по email/паролю (MD5) и токену, защита `user/get` от error-конвертов, MD5-подпись
+  `track/getFileUrl` (проверена donor-векторами QbdlxSignerTest), форматы FLAC/Hi-Res 27/7/6 и
+  MP3 320 с учётом `max_bitrate_kbps`, redacted Debug.
+- **Monochrome** (`rust_core/crates/sources/src/monochrome.rs`): поиск
+  `tracks.monochrome.st/search/tracks`, FLAC-поток `/track/{id}` с сессией `?s=`, relay-серверы
+  `/search` + `/s/{id}` (`X-Relay-Stream`, Range 0–41, проверка префикса base-path), разбор
+  STREAMINFO, валидация сессии (`^\d{10}\.[\w-]{8,}\.[\w-]{8,}$`) и серверов, таймауты 8 с на
+  сервер, ранний выход/пропуск streamer без сессии, redacted Debug.
+- **Каскад/поиск/чарты** (`core_api/src/api.rs`, `sources_state.rs`, `config/endpoints_override.json`):
+  `relays → deezer → qobuz → monochrome → ytm → yt_video → soundcloud → bandcamp → jiosaavn →
+preview`; `sources_configure/status/json`, `deezer_login/logout`, `qobuz_login/login_token/logout`,
+  `deezer_flow_tracks`, `catalog_charts`; инвалидация `stream_cache` и очистка proxy-маршрутов
+  при смене источников; параллельный `catalog_search` с per-source timeout 4 с, cooldown 60 с и
+  чистой `merge_catalog_tracks` (дедуп/слияние hints/паразитный фильтр/лимит); конфиг
+  `meta.{jiosaavn,monochrome,qobuz,deezer_media}`, `audio.{deezer,qobuz,monochrome,jiosaavn}`,
+  split-routing суффиксы; health-smoke валидирует новые группы и live-проверяет JioSaavn и
+  Monochrome.
+- **Flutter:** Settings → «Источники» (`sources_controller.dart`, `sources_settings_section.dart`)
+  — Deezer ARL, Qobuz email/пароль (без trim)/токен, Monochrome сессия/relay-серверы, статусы,
+  порядок каскада; санитизация повреждённых секретов по источникам (один битый не блокирует
+  остальные); автоконфигурация при старте, повтор Deezer-логина при появлении VPN, перезагрузка
+  чартов при смене статуса; секреты только в `flutter_secure_storage`; «Flow Deezer» в «Моей
+  волне»; полка «Чарты Deezer» на главной; детерминированные подписи источников
+  (`core/source_labels.dart`, поиск и бейдж плеера); убраны пустые `catch`.
+- **Native Android + UniFFI:** `sources_configure/status`, `deezer_login/logout`,
+  `qobuz_login/login_token/logout`, `deezer_flow_tracks_json`, `catalog_charts_json`;
+  `NativeTrack.source_hints` и `resolveCatalogTrack/downloadCatalogTrack` с подсказками,
+  делегирование в общий `core_api`-каскад (search/resolve/download); `NativeSourcesCodec`
+  (парсинг статуса/треков, санитизация, 60-с cooldown restore Deezer); секции Flow/Чарты в
+  Wave, «Источники» в Tools, сохранение hints в MediaItems/очереди/плейлистах/БД, тесты кодеков.
+- **Документы:** `THIRD_PARTY_NOTICES.md` (provenance доноров и reference-репозиториев с
+  коммитами и лицензиями), `docs/PLAN_0_5.md` §9.3/§10 (план 0.9.0+, backlog из
+  OpenDeezer/ReFreezer/Spotui/Muzify/NouTube/Metrolist), `README.md`, `PROGRESS.md`,
+  `docs/RELEASE_NOTES.md`.
+- **Версии:** Flutter `0.9.0+14`, native `14`/`0.9.0`, Rust workspace `0.9.0`,
+  `kBackupAppVersion='0.9.0'`.
+
+### 18.2. Проверки
+
+- `RUSTC_BOOTSTRAP=1 cargo xtask codegen` — `codegen: OK` (FRB `api.dart`/`frb_generated.*`,
+  UniFFI `omnimusic_uniffi.kt` с `sourceHints`, `sourcesConfigure`, Flow/charts).
+- `cargo fmt` (`rust_core`) — чисто; `dart format app/lib app/test` — `Formatted 127 files
+(0 changed)`.
+- `flutter analyze --no-pub` — `No issues found!`.
+- `flutter test --no-pub --concurrency=1` — `+262: All tests passed!` (включая новые
+  `sources_settings_test` 24+, `deezer_flow_charts_test` 4, `source_labels_test` 2).
+- `cargo xtask check-all` — **20/20 PASS** (`check-all: ALL PASSED`), Rust — **626 тестов** в 68
+  сьютах/бинарниках, 0 failed (`sources` 107+23, `deezer_full` 63, `core_api` 22, `network` 11,
+  `uniffi_bridge` 21, `xtask` 23 и существующие); `audit:empty-catch`, `audit:secrets`,
+  `audit:gms-free`, `audit:no-python`, `audit:url-policy`, `audit:structure`, `db:migrations` —
+  PASS.
+- Native Android: `gradlew :app:testDebugUnitTest --offline` — `BUILD SUCCESSFUL`, 11 сьютов,
+  **81 JVM-тест**, 0 failures/errors (`NativeSourcesCodecTest` 11, `LibraryStoreCodecTest` 7).
+- `cargo xtask health-smoke` (live): `JioSaavn Search API OK`, `Monochrome Search API OK`,
+  `YTM BLOCK` (ожидаемо без VPN), итог `live checks passed; 1 source(s) unreachable directly`;
+  `--skip-live` — `local validation: endpoints_override.json + radio_stations_fallback.json OK`.
+- Ревью-фиксы подтверждены тестами: cap-матрицы JioSaavn/Qobuz/Deezer, proxy Range/upstream 200,
+  TTL/лимит/очистка маршрутов, cooldown/merge поиска, инвалидация кэша, санитизация секретов,
+  VPN-retry, donor-векторы подписи Qobuz.
+
+### 18.3. Честные ограничения 0.9.0
+
+- **Deezer full** требует ARL пользователя (ручное копирование cookie `arl`); Free-аккаунт
+  получает полные MP3 128 kbps, Premium/HiFi — 320/FLAC; встроенный WebView-логин не сделан.
+- **Qobuz** требует подписку (Studio/Sublime) и вход email/пароль или токен; ключи веб-приложения
+  извлекаются из `open.qobuz.com` (может измениться при обновлении сайта).
+- **Monochrome** по умолчанию требует сессию браузера (Turnstile) или свой relay-сервер.
+- **JioSaavn** — неофициальный публичный web API; возможны изменения/ограничения по регионам.
+- Из репозиториев не вошли (зафиксировано в `docs/PLAN_0_5.md` §10): WebView-логин Deezer/Qobuz,
+  серверные Flow-тюнеры (discovery tuner), Spotify/YouTube-аккаунты, Apple Music RSS-чарты,
+  автосдвиг лирики при пропуске интро, RSS YouTube-каналов, импорт Spotify/Apple/Deezer/Tidal,
+  Flutter-локализация ARB ru/en, микрофонное распознавание; внешние ограничения — устройство/
+  DHU/AVRCP и живой YouTube из РФ.

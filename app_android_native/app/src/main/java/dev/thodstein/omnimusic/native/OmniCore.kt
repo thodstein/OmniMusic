@@ -76,6 +76,16 @@ class OmniCore private constructor(
         return Route(route.mode, route.socksPort)
     }
 
+    /**
+     * Current route (mode + loopback SOCKS port) for source login calls made outside
+     * [OmniCore], for example restoring saved credentials at app start. Falls back to a
+     * direct route when the VPN status is unavailable.
+     */
+    internal fun currentRouteForSources(): Pair<String, UShort?> =
+        runCatching { currentRoute() }
+            .map { it.mode to it.socksPort }
+            .getOrElse { VPN_MODE_DIRECT_ONLY to null }
+
     /** Synchronous VPN status snapshot for ExoPlayer's data-source factory (called off main). */
     fun vpnStatusSnapshot(): NativeVpnStatus? = runCatching { nativeCore().vpnStatus() }.getOrNull()
 
@@ -112,6 +122,7 @@ class OmniCore private constructor(
         isrc: String? = null,
         youtubeId: String? = null,
         maxBitrateKbps: UInt? = null,
+        sourceHints: Map<String, String> = emptyMap(),
     ): Result<NativeStreamResult> =
         call {
             val route = currentRoute()
@@ -125,6 +136,7 @@ class OmniCore private constructor(
                 route.mode,
                 route.socksPort,
                 maxBitrateKbps,
+                sourceHints,
             )
         }
 
@@ -440,6 +452,7 @@ class OmniCore private constructor(
         youtubeId: String?,
         outputDirectory: String,
         format: String = "auto",
+        sourceHints: Map<String, String> = emptyMap(),
     ): Result<String> =
         call {
             val route = currentRoute()
@@ -455,6 +468,7 @@ class OmniCore private constructor(
                     null,
                     route.mode,
                     route.socksPort,
+                    sourceHints,
                 )
         }
 
@@ -801,6 +815,82 @@ class OmniCore private constructor(
         call {
             val route = currentRoute()
             nativeCore().searchCatalog(query, limit, route.mode, route.socksPort)
+        }
+
+    // ---- Built-in full-track sources (Deezer ARL, Qobuz, Monochrome) -----------------------
+
+    suspend fun sourcesConfigure(
+        qobuzToken: String,
+        qobuzEmail: String,
+        qobuzAppId: String,
+        qobuzAppSecret: String,
+        monochromeSession: String,
+        monochromeServersJson: String,
+        deezerArl: String,
+    ): Result<String> =
+        call {
+            nativeCore().sourcesConfigure(
+                qobuzToken,
+                qobuzEmail,
+                qobuzAppId,
+                qobuzAppSecret,
+                monochromeSession,
+                monochromeServersJson,
+                deezerArl,
+            )
+        }
+
+    suspend fun sourcesStatusJson(): Result<String> = call { nativeCore().sourcesStatusJson() }
+
+    suspend fun deezerLogin(
+        arl: String,
+        mode: String,
+        socksPort: UShort?,
+    ): Result<String> = call { nativeCore().deezerLogin(arl, mode, socksPort) }
+
+    suspend fun deezerLogout(): Result<String> = call { nativeCore().deezerLogout() }
+
+    suspend fun qobuzLogin(
+        email: String,
+        password: String,
+        mode: String,
+        socksPort: UShort?,
+    ): Result<String> = call { nativeCore().qobuzLogin(email, password, mode, socksPort) }
+
+    suspend fun qobuzLoginToken(
+        token: String,
+        mode: String,
+        socksPort: UShort?,
+    ): Result<String> = call { nativeCore().qobuzLoginToken(token, mode, socksPort) }
+
+    suspend fun qobuzLogout(): Result<String> = call { nativeCore().qobuzLogout() }
+
+    suspend fun deezerFlowTracksJson(
+        limit: UInt = 25u,
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            val route = currentRoute()
+            val cleanMode = mode.trim()
+            nativeCore().deezerFlowTracksJson(
+                limit,
+                cleanMode.ifEmpty { route.mode },
+                if (cleanMode.isEmpty()) route.socksPort else socksPort,
+            )
+        }
+
+    suspend fun catalogChartsJson(
+        mode: String = "",
+        socksPort: UShort? = null,
+    ): Result<String> =
+        call {
+            val route = currentRoute()
+            val cleanMode = mode.trim()
+            nativeCore().catalogChartsJson(
+                cleanMode.ifEmpty { route.mode },
+                if (cleanMode.isEmpty()) route.socksPort else socksPort,
+            )
         }
 
     suspend fun storagePruneLru(

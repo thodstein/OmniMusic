@@ -1,0 +1,51 @@
+{
+  "total": 4598,
+  "start": 1,
+  "results": [
+    {
+      "id": "QcfFd62t",
+      "title": "Tu Mil Jaaye (From &quot;KING&quot;)",
+      "type": "song",
+      "image": "https://c.saavncdn.com/320/Tu-Mil-Jaaye-From-KING-Hindi-2026-20261031131042-150x150.jpg",
+      "language": "hindi",
+      "year": "2026",
+      "explicit_content": "0",
+      "more_info": {
+        "album": "Tu Mil Jaaye (From &quot;KING&quot;)",
+        "320kbps": "true",
+        "encrypted_media_url": "ID2ieOjCrwfgWvL5sXl4B1ImC5QfbsDyj4ZDyRkajGN2q4KeBCxtREh4spXbqfrBgV8FtvB9QO2H160XU/sCaBw7tS9a8Gtq",
+        "duration": "315",
+        "artistMap": {
+          "primary_artists": [
+            { "id": "461968", "name": "Sachin-Jigar", "role": "primary_artists" },
+            { "id": "578407", "name": "Ed Sheeran", "role": "primary_artists" },
+            { "id": "459320", "name": "Arijit Singh", "role": "primary_artists" }
+          ],
+          "featured_artists": []
+        }
+      }
+    },
+    {
+      "id": "viCzovX9",
+      "title": "Tu Mil Jaaye",
+      "type": "song",
+      "image": "https://c.saavncdn.com/105/KING-Hindi-2026-20261223091003-150x150.jpg",
+      "language": "hindi",
+      "year": "2026",
+      "explicit_content": "0",
+      "more_info": {
+        "album": "KING",
+        "320kbps": "true",
+        "encrypted_media_url": "ID2ieOjCrwfgWvL5sXl4B1ImC5QfbsDy8ds2XeGYeyS6M4nrWHXzIPvnrmfTh2ZAMPFP3H/TjwNW3eWhKyTP3Bw7tS9a8Gtq",
+        "duration": "315",
+        "artistMap": {
+          "primary_artists": [
+            { "id": "461968", "name": "Sachin-Jigar", "role": "primary_artists" },
+            { "id": "459320", "name": "Arijit Singh", "role": "primary_artists" }
+          ],
+          "featured_artists": []
+        }
+      }
+    }
+  ]
+}

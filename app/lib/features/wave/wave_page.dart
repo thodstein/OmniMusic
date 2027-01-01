@@ -16,6 +16,7 @@ import '../../widgets/section_shelf.dart';
 import '../dsp/dsp_controller.dart';
 import '../player/player_controller.dart';
 import '../playlists/smart_rules.dart';
+import '../settings/sources_controller.dart';
 import 'wave_controller.dart';
 
 String _smartPlaylistSummary(String? raw) {
@@ -242,6 +243,7 @@ class _WavePageState extends ConsumerState<WavePage> {
   @override
   Widget build(BuildContext context) {
     final wave = ref.watch(waveControllerProvider);
+    final sources = ref.watch(sourcesControllerProvider);
     final controller = ref.read(waveControllerProvider.notifier);
     final player = ref.watch(playerControllerProvider);
     final scheme = Theme.of(context).colorScheme;
@@ -278,6 +280,57 @@ class _WavePageState extends ConsumerState<WavePage> {
                 onGenerate: () {
                   controller.generate();
                 },
+              ),
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: sources.deezerLoggedIn
+                    ? Align(
+                        alignment: Alignment.centerLeft,
+                        child: FilledButton.tonalIcon(
+                          key: const ValueKey('wave-deezer-flow'),
+                          onPressed: wave.busy
+                              ? null
+                              : () => controller.playDeezerFlow(),
+                          icon: const Icon(
+                            Icons.auto_awesome_rounded,
+                            size: 18,
+                          ),
+                          label: const Text('Flow Deezer'),
+                        ),
+                      )
+                    : Container(
+                        key: const ValueKey('wave-deezer-hint'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: OmniSpace.md,
+                          vertical: OmniSpace.sm,
+                        ),
+                        decoration: BoxDecoration(
+                          color: scheme.surfaceContainerLow.withValues(
+                            alpha: 0.7,
+                          ),
+                          borderRadius: BorderRadius.circular(OmniRadii.lg),
+                          border: Border.all(color: scheme.outlineVariant),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              Icons.info_outline_rounded,
+                              size: 16,
+                              color: scheme.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: OmniSpace.sm),
+                            Expanded(
+                              child: Text(
+                                'Flow Deezer: войдите в Deezer в настройках источников',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
               ),
               if (wave.error != null)
                 Container(
