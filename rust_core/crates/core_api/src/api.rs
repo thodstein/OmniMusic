@@ -4773,7 +4773,10 @@ mod tests {
     /// downloader without any network access.
     fn offline_download_track(dir: &Path, id: &str) -> CanonicalTrack {
         let source = dir.join(format!("{id}-source.wav"));
-        downloader_core::write_test_tone_wav(&source, 200, 440.0).unwrap();
+        // A multi-megabyte fixture keeps the chunked local copy in flight long enough for the
+        // test to observe active cancel keys and cancel one call deterministically; a tiny WAV
+        // can finish before the polling task is scheduled on fast CI runners.
+        downloader_core::write_test_tone_wav(&source, 3_000, 440.0).unwrap();
         let mut track = CanonicalTrack::new("Keyed Song", vec!["Tester".into()]);
         track.id = id.into();
         track.local_path = Some(source.to_string_lossy().to_string());
@@ -4793,9 +4796,8 @@ mod tests {
         }
     }
 
-    /// Polls with real sleep until every key in `keys` is registered, so spawned cancellable
-    /// downloads are deterministically in-flight before the test cancels them (busy-yield loops
-    /// are timing-dependent on slow CI runners under parallel test load).
+    /// Yields to the scheduler (without sleeping, so fast downloads cannot finish unseen) until
+    /// every key in `keys` is registered, with a real-time deadline.
     async fn wait_for_active(keys: &[&str]) {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
         loop {
@@ -4806,7 +4808,7 @@ mod tests {
                 tokio::time::Instant::now() < deadline,
                 "downloads were not registered under keys: {keys:?}"
             );
-            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+            tokio::task::yield_now().await;
         }
     }
 

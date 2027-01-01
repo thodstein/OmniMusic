@@ -1062,6 +1062,8 @@ signature ... ED25519 SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`), по
   - GitHub asset digest совпадает: APK `sha256:057c7ce1…f2cf2a`, ZIP `sha256:8c3d4571…4f7f916`.
 - **Флейк-фикс после релиза:** CI docs-коммита `e9a87fa` (run `53075115227`) упал на
   `rust:test (rust_core)` в новом тесте `api::tests::cancellable_downloads_are_isolated_by_cancel_key_not_track_id`:
-  `wait_for_active` крутил 1000 `yield_now` и не дожидался регистрации задач на медленном
-  раннере. Заменено на polling с реальным `tokio::time::sleep(5 ms)` и дедлайном 15 c;
-  локально `cargo test -p core_api --lib` — 13 passed ×3 прогона, `clippy -D warnings` — чисто.
+  `wait_for_active` не успевал увидеть задачи активными: крошечный WAV-фикстур мог полностью
+  скачаться между опросами (а `sleep`-вариант на быстром раннере гарантированно пропускал
+  регистрацию). Исправлено: фикстура 3 с (несколько 64 KiB чанков), `yield_now`-цикл с
+  дедлайном 15 c; локально `cargo test -p core_api --lib` — 13 passed ×8 прогонов,
+  `clippy -D warnings` — чисто.
