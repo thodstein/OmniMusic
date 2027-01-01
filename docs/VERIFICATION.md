@@ -1060,3 +1060,8 @@ signature ... ED25519 SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`), по
     `CN=OmniMusic, OU=Personal, O=OmniMusic, L=Local, ST=Local, C=RU`, SHA-256
     `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5`;
   - GitHub asset digest совпадает: APK `sha256:057c7ce1…f2cf2a`, ZIP `sha256:8c3d4571…4f7f916`.
+- **Флейк-фикс после релиза:** CI docs-коммита `e9a87fa` (run `53075115227`) упал на
+  `rust:test (rust_core)` в новом тесте `api::tests::cancellable_downloads_are_isolated_by_cancel_key_not_track_id`:
+  `wait_for_active` крутил 1000 `yield_now` и не дожидался регистрации задач на медленном
+  раннере. Заменено на polling с реальным `tokio::time::sleep(5 ms)` и дедлайном 15 c;
+  локально `cargo test -p core_api --lib` — 13 passed ×3 прогона, `clippy -D warnings` — чисто.

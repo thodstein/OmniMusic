@@ -4793,16 +4793,21 @@ mod tests {
         }
     }
 
-    /// Yields until every key in `keys` is registered, so spawned cancellable downloads are
-    /// deterministically in-flight before the test cancels them.
+    /// Polls with real sleep until every key in `keys` is registered, so spawned cancellable
+    /// downloads are deterministically in-flight before the test cancels them (busy-yield loops
+    /// are timing-dependent on slow CI runners under parallel test load).
     async fn wait_for_active(keys: &[&str]) {
-        for _ in 0..1000 {
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+        loop {
             if keys.iter().all(|key| download_is_active((*key).into())) {
                 return;
             }
-            tokio::task::yield_now().await;
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "downloads were not registered under keys: {keys:?}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
         }
-        panic!("downloads were not registered under keys: {keys:?}");
     }
 
     fn assert_dir_empty(dir: &Path, context: &str) {
