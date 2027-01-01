@@ -1036,3 +1036,27 @@ references`.
   JVM-тесты новые символы не загружают; виджет и LAN/TLS UI требуют приёмки на устройстве.
 - **Внешние ограничения:** нет устройства/DHU/AVRCP для живой приёмки; живой YouTube из РФ
   недоступен; ручная визуальная проверка Windows-трея/хоткеев/HUD не выполнялась.
+
+### 17.4. Релиз 0.8.1
+
+- **Git:** коммит `26690b12fc4d37894a38e82479385281f8b0a33f` в `main` (подписан: `Good "git"
+signature ... ED25519 SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`), подписанный тег
+  `v0.8.1` на том же коммите.
+- **CI:** run `53071716344` на `26690b12` — **success** (`check-all`, `native-android`, `bench`).
+- **Release workflow:** run `53071722193` по тегу `v0.8.1` — **success**
+  (verify → android-arm64 + windows-x64 → publish-release).
+  GitHub Release https://github.com/thodstein/OmniMusic/releases/tag/v0.8.1
+  (`latest.json` 63 963 байт, отдаёт `tag=v0.8.1`, `version=0.8.1`):
+  - `omnimusic-0.8.1-android-arm64-v8a.apk` — 51 725 718 байт (49.3 MiB),
+    SHA-256 `057c7ce1832822d987a35ede35b9fbfef6f4ea69a7be9ed73527eb4de7f9cf2a`;
+  - `omnimusic-0.8.1-windows-x64.zip` — 73 561 810 байт (70.2 MiB, 42 записи,
+    `omnimusic.exe` и `sing-box.exe` присутствуют),
+    SHA-256 `8c3d4571b8061fff0374d40547cc97490dce2ae1e13e0ca0d0f75b8b04f7f916`;
+  - `SHA256SUMS` и `latest.json` совпадают с фактическими SHA-256 скачанных файлов;
+  - скачанный APK (`aapt dump badging`): `package='dev.thodstein.omnimusic'`,
+    `versionCode='2013' versionName='0.8.1'`, `sdkVersion:'26'`, `targetSdkVersion:'36'`,
+    `native-code: 'arm64-v8a'`;
+  - `apksigner verify --verbose --print-certs --min-sdk-version 23`: v1=true, v2=true, v3=true;
+    `CN=OmniMusic, OU=Personal, O=OmniMusic, L=Local, ST=Local, C=RU`, SHA-256
+    `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5`;
+  - GitHub asset digest совпадает: APK `sha256:057c7ce1…f2cf2a`, ZIP `sha256:8c3d4571…4f7f916`.
