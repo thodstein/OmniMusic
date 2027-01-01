@@ -1,7 +1,7 @@
 name: omnimusic
 description: "OmniMusic — personal cross-platform music center (Android + Windows)"
 publish_to: "none"
-version: 0.8.0+12
+version: 0.8.1+13
 
 environment:
   sdk: ^3.14.3

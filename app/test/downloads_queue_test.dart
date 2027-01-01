@@ -511,7 +511,7 @@ void main() {
     },
   );
 
-  test('cancelItem cancels pending rows and active completion keeps cancelled status', () async {
+  test('cancelItem cancels pending rows and active completion wins once file is committed', () async {
     final env = await _openDb();
     final db = env.db;
     final bridge = _QueueBridge();
@@ -574,8 +574,10 @@ void main() {
     final cancelledRow = (await db.listDownloadRows()).firstWhere(
       (row) => row.id == activeRow.id,
     );
-    expect(cancelledRow.status, 'cancelled');
-    expect(cancelledRow.outputPath, isNull);
+    // The Rust call completed normally (file already committed on disk), so the
+    // late cancel request must not hide the finished download.
+    expect(cancelledRow.status, 'done');
+    expect(cancelledRow.outputPath, isNotNull);
 
     bridge.complete(bridge.started[1]);
     await _waitFor(
@@ -591,10 +593,7 @@ void main() {
       rows.firstWhere((row) => row.trackId == bridge.started[1]).status,
       'done',
     );
-    expect(
-      rows.firstWhere((row) => row.id == activeRow.id).status,
-      'cancelled',
-    );
+    expect(rows.firstWhere((row) => row.id == activeRow.id).status, 'done');
   });
 
   test('retryFailed requeues failed downloads and clearCompleted removes finished rows', () async {

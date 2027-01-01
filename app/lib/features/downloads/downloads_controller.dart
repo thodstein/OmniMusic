@@ -18,6 +18,9 @@ const Object _unsetQueueError = Object();
 const String _downloadsPausedKey = 'downloads.paused';
 const String _downloadsConcurrencyKey = 'downloads.concurrency';
 
+/// Exact error message the Rust downloader returns when its cancel flag was observed mid-copy.
+const String downloadCancelledError = 'download cancelled';
+
 class DownloadsState {
   const DownloadsState({
     this.items = const [],
@@ -108,6 +111,12 @@ class DownloadsController extends Notifier<DownloadsState> {
   final Set<String> _cancelledIds = {};
   final Set<String> _pauseRequested = {};
 
+  /// Active cancellation key per download row (or legacy single-download id). Keys are explicit
+  /// and unique per attempt: the core registry is keyed by them, never by track id, so a queue
+  /// download and a Smart Pre-cache download of the same track cannot cancel each other.
+  final Map<String, String> _cancelKeys = {};
+  static int _cancelKeySequence = 0;
+
   @override
   DownloadsState build() {
     _bridge = ref.watch(coreBridgeProvider);
@@ -117,8 +126,34 @@ class DownloadsController extends Notifier<DownloadsState> {
     _claimed.clear();
     _cancelledIds.clear();
     _pauseRequested.clear();
+    _cancelKeys.clear();
     unawaited(_ensureInitialized());
     return const DownloadsState();
+  }
+
+  /// True only for the exact cancellation error produced by the Rust downloader. Unrelated
+  /// errors that merely mention "cancel" (for example a peer aborting a request) are not
+  /// cancellations; those rely on the controller's own [_cancelledIds]/[_pauseRequested] flags.
+  bool _isCancelledError(Object error) {
+    return error.toString().toLowerCase().contains(downloadCancelledError);
+  }
+
+  /// Fresh cancellation key for one download attempt of [rowId] (re-queueing after pause/resume
+  /// or retry always produces a new key).
+  String _nextCancelKey(String scope, String rowId) =>
+      '$scope:$rowId:${_cancelKeySequence++}';
+
+  /// Signals the Rust core to abort the in-flight download registered under [rowId]'s active
+  /// cancellation key so the streaming copy loop stops between chunks and removes its partial
+  /// `.part` file.
+  void _requestDownloadCancel(String rowId) {
+    final key = _cancelKeys[rowId];
+    if (key == null) return;
+    try {
+      _bridge.downloadCancel(cancelKey: key);
+    } catch (error) {
+      debugPrint('OmniMusic: download cancel request failed: $error');
+    }
   }
 
   String get _root => ref.read(storageRootProvider);
@@ -278,9 +313,17 @@ class DownloadsController extends Notifier<DownloadsState> {
     );
     await refresh();
     state = state.copyWith(busy: true, info: null);
+    if (_cancelledIds.remove(id)) {
+      await db.updateDownload(id, status: 'cancelled', error: null);
+      await refresh();
+      state = state.copyWith(busy: false, info: 'Загрузка отменена');
+      return null;
+    }
     final (mode, proxyPort) = _route();
+    final cancelKey = _nextCancelKey('single', id);
+    _cancelKeys[id] = cancelKey;
     try {
-      final outcome = await _bridge.downloadTrack(
+      final outcome = await _bridge.downloadTrackCancellable(
         request: rust.DownloadRequest(
           track: track,
           outputDirectory: _downloadDir(),
@@ -291,7 +334,12 @@ class DownloadsController extends Notifier<DownloadsState> {
         ),
         mode: mode,
         socksPort: proxyPort,
+        cancelKey: cancelKey,
       );
+      // The core only returns success after atomically committing the output file, so a late
+      // cancel that raced with completion must not hide the finished download.
+      _cancelledIds.remove(id);
+      _pauseRequested.remove(id);
       await db.updateDownload(
         id,
         status: 'done',
@@ -306,16 +354,31 @@ class DownloadsController extends Notifier<DownloadsState> {
       );
       return outcome;
     } catch (error) {
+      final flagCancelled = _cancelledIds.remove(id);
+      final flagPaused = _pauseRequested.remove(id);
+      final cancelled = flagCancelled || flagPaused || _isCancelledError(error);
+      if (cancelled) {
+        await db.updateDownload(id, status: 'cancelled', error: null);
+        await refresh();
+        state = state.copyWith(busy: false, info: 'Загрузка отменена');
+        return null;
+      }
       await db.updateDownload(id, status: 'failed', error: '$error');
       await refresh();
       state = state.copyWith(busy: false, error: 'Загрузка: $error');
       return null;
+    } finally {
+      _cancelKeys.remove(id);
     }
   }
 
   Future<void> removeDownload(String id) async {
     try {
-      if (_running.contains(id)) _cancelledIds.add(id);
+      if (_running.contains(id) || _cancelKeys.containsKey(id)) {
+        _cancelledIds.add(id);
+        _pauseRequested.remove(id);
+        _requestDownloadCancel(id);
+      }
       await ref.read(appDatabaseProvider).deleteDownloadRow(id);
       await _reloadQueue();
     } catch (error) {
@@ -488,7 +551,8 @@ class DownloadsController extends Notifier<DownloadsState> {
         );
         return;
       }
-      final tracks = await db.tracksByIds([trackId]);
+      final normalizedTrackId = trackId.trim();
+      final tracks = await db.tracksByIds([normalizedTrackId]);
       if (tracks.isEmpty) {
         await db.updateDownloadRow(
           id,
@@ -508,21 +572,6 @@ class DownloadsController extends Notifier<DownloadsState> {
         allowVideoFallback: true,
       );
       if (_cancelledIds.contains(id)) return;
-      if (!ref.mounted) return;
-      final outcome = await _bridge.downloadTrack(
-        request: rust.DownloadRequest(
-          track: track,
-          outputDirectory: _downloadDir(),
-          format: current.format,
-          embedCover: true,
-          saveLrc: true,
-          index: 0,
-        ),
-        mode: mode,
-        socksPort: proxyPort,
-      );
-      if (_cancelledIds.contains(id)) return;
-      if (!ref.mounted) return;
       if (_pauseRequested.remove(id)) {
         await db.updateDownloadRow(
           id,
@@ -533,6 +582,27 @@ class DownloadsController extends Notifier<DownloadsState> {
         );
         return;
       }
+      if (!ref.mounted) return;
+      final cancelKey = _nextCancelKey('row', id);
+      _cancelKeys[id] = cancelKey;
+      final outcome = await _bridge.downloadTrackCancellable(
+        request: rust.DownloadRequest(
+          track: track,
+          outputDirectory: _downloadDir(),
+          format: current.format,
+          embedCover: true,
+          saveLrc: true,
+          index: 0,
+        ),
+        mode: mode,
+        socksPort: proxyPort,
+        cancelKey: cancelKey,
+      );
+      // The core only returns success after atomically renaming the complete file into place.
+      // A cancel/pause request that raced with completion cannot undo the committed file, so
+      // the row is always persisted as `done` and any pending cancel/pause markers are cleared.
+      _cancelledIds.remove(id);
+      _pauseRequested.remove(id);
       final bytes = outcome.bytes.toInt();
       await db.updateDownloadRow(
         id,
@@ -543,19 +613,34 @@ class DownloadsController extends Notifier<DownloadsState> {
         error: null,
       );
     } catch (error) {
-      debugPrint('OmniMusic: download queue item failed: $error');
-      if (ref.mounted && !_cancelledIds.contains(id)) {
+      // The controller's own cancel/pause flags decide the outcome regardless of the error text;
+      // the message is only consulted when no flag was set for this row.
+      final wasCancelled = _cancelledIds.contains(id);
+      final pausedByRequest = _pauseRequested.remove(id);
+      final cancelledError = _isCancelledError(error);
+      if (ref.mounted) {
         final db = ref.read(appDatabaseProvider);
         try {
-          if (_pauseRequested.remove(id)) {
-            await db.updateDownloadRow(id, status: 'paused', error: null);
+          if (wasCancelled) {
+            // cancelItem/cancelAll already persisted the row as `cancelled`; keep it as-is.
+          } else if (pausedByRequest) {
+            await db.updateDownloadRow(
+              id,
+              status: 'paused',
+              progressBytes: 0,
+              totalBytes: 0,
+              error: null,
+            );
+          } else if (cancelledError) {
+            await db.updateDownloadRow(id, status: 'cancelled', error: null);
           } else {
+            debugPrint('OmniMusic: download queue item failed: $error');
             await db.updateDownloadRow(id, status: 'failed', error: '$error');
           }
         } catch (dbError) {
           debugPrint('OmniMusic: download queue status save failed: $dbError');
         }
-        if (ref.mounted) {
+        if (!wasCancelled && !pausedByRequest && !cancelledError) {
           state = state.copyWith(
             lastQueueError: 'Загрузка «${row.title}»: $error',
           );
@@ -564,6 +649,7 @@ class DownloadsController extends Notifier<DownloadsState> {
     } finally {
       _claimed.remove(id);
       _running.remove(id);
+      _cancelKeys.remove(id);
       _pauseRequested.remove(id);
       _cancelledIds.remove(id);
       if (ref.mounted) {
@@ -580,16 +666,31 @@ class DownloadsController extends Notifier<DownloadsState> {
 
   // ---- Per-item controls ------------------------------------------------------------------
 
-  /// Pauses a pending item immediately; an active download cannot be aborted by the Rust API,
-  /// so it is marked to become `paused` as soon as the current transfer completes.
+  /// Pauses a pending item immediately. An active download is aborted through the core cancel
+  /// flag; the worker persists the row as `paused` once the aborted call settles, keeping it
+  /// resumable via [resumeItem].
   Future<void> pauseItem(String id) async {
     try {
       await _ensureInitialized();
       final db = ref.read(appDatabaseProvider);
       final row = await _findRow(db, id);
       if (row == null) return;
-      if (row.status == 'downloading') {
+      if (_running.contains(id)) {
         _pauseRequested.add(id);
+        _requestDownloadCancel(id);
+        return;
+      }
+      if (row.status == 'downloading') {
+        // Stale `downloading` status without an owning worker (for example after a crash).
+        await db.updateDownloadRow(
+          id,
+          status: 'paused',
+          progressBytes: 0,
+          totalBytes: 0,
+          error: null,
+        );
+        if (!ref.mounted) return;
+        await _reloadQueue();
         return;
       }
       if (row.status != 'pending') return;
@@ -647,8 +748,9 @@ class DownloadsController extends Notifier<DownloadsState> {
     }
   }
 
-  /// Cancels a pending/paused row immediately. For an active download the row is marked
-  /// `cancelled` at once and its eventual outcome is ignored (the Rust downloader has no abort).
+  /// Cancels a pending/paused row immediately. For an active download the core cancel flag is
+  /// set (aborting the HTTP stream and cleaning partial files), the row is persisted as
+  /// `cancelled` at once and the worker ignores the aborted outcome without marking it failed.
   Future<void> cancelItem(String id) async {
     try {
       await _ensureInitialized();
@@ -659,6 +761,8 @@ class DownloadsController extends Notifier<DownloadsState> {
       if (row.status == 'failed') return;
       if (row.status == 'downloading' || _running.contains(id)) {
         _cancelledIds.add(id);
+        _pauseRequested.remove(id);
+        _requestDownloadCancel(id);
       }
       await db.updateDownloadRow(id, status: 'cancelled', error: null);
       if (!ref.mounted) return;
@@ -684,6 +788,8 @@ class DownloadsController extends Notifier<DownloadsState> {
         }
         if (row.status == 'downloading' || _running.contains(row.id)) {
           _cancelledIds.add(row.id);
+          _pauseRequested.remove(row.id);
+          _requestDownloadCancel(row.id);
         }
         await db.updateDownloadRow(row.id, status: 'cancelled', error: null);
       }

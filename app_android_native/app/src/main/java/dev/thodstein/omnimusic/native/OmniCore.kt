@@ -545,6 +545,45 @@ class OmniCore private constructor(
         port: UShort = 8765u,
     ): Result<List<String>> = call { nativeCore().lanDiscover(timeoutMs, port) }
 
+    suspend fun lanPairingGenerate(): Result<String> = call { nativeCore().lanPairingGenerate() }
+
+    suspend fun lanPairingParse(pairingJson: String): Result<String> =
+        call { nativeCore().lanPairingParse(pairingJson) }
+
+    suspend fun lanServerStartAuthenticated(
+        port: UShort,
+        initialJson: String,
+        pairingJson: String?,
+        bindLan: Boolean = true,
+        useTls: Boolean = false,
+    ): Result<String> =
+        call {
+            nativeCore().lanServerStartAuthenticated(port, initialJson, pairingJson, bindLan, useTls)
+        }
+
+    suspend fun lanServerStop(): Result<Boolean> = call { nativeCore().lanServerStop() }
+
+    suspend fun lanServerPairing(): Result<String?> = call { nativeCore().lanServerPairing() }
+
+    suspend fun lanServerSetStateJson(stateJson: String): Result<Unit> =
+        call { nativeCore().lanServerSetStateJson(stateJson) }
+
+    suspend fun lanClientGetStateJson(
+        addr: String,
+        pairingJson: String,
+    ): Result<String> = call { nativeCore().lanClientGetStateJson(addr, pairingJson) }
+
+    suspend fun lanClientSetStateJson(
+        addr: String,
+        stateJson: String,
+        pairingJson: String,
+    ): Result<String> = call { nativeCore().lanClientSetStateJson(addr, stateJson, pairingJson) }
+
+    suspend fun lanClientPingJson(
+        addr: String,
+        pairingJson: String,
+    ): Result<String> = call { nativeCore().lanClientPingJson(addr, pairingJson) }
+
     suspend fun syncDeriveKeysJson(
         username: String,
         password: String,
@@ -606,6 +645,116 @@ class OmniCore private constructor(
             val route = currentRoute()
             nativeCore().syncLogoutJson(sessionJson, route.mode, route.socksPort)
         }
+
+    // ---- TLS-pinned sync (system / pinned / self_signed SPKI pin) ---------------------------
+
+    suspend fun syncRegisterTls(
+        serverUrl: String,
+        username: String,
+        password: String,
+        tlsMode: String = TLS_MODE_SYSTEM,
+        tlsPinSha256: String? = null,
+    ): Result<Unit> =
+        call {
+            val route = currentRoute()
+            nativeCore().syncRegisterTls(
+                serverUrl,
+                username,
+                password,
+                tlsMode,
+                tlsPinSha256?.trim()?.takeIf { it.isNotEmpty() },
+                route.mode,
+                route.socksPort,
+            )
+        }
+
+    suspend fun syncLoginJsonTls(
+        serverUrl: String,
+        username: String,
+        password: String,
+        tlsMode: String = TLS_MODE_SYSTEM,
+        tlsPinSha256: String? = null,
+    ): Result<String> =
+        call {
+            val route = currentRoute()
+            nativeCore().syncLoginJsonTls(
+                serverUrl,
+                username,
+                password,
+                tlsMode,
+                tlsPinSha256?.trim()?.takeIf { it.isNotEmpty() },
+                route.mode,
+                route.socksPort,
+            )
+        }
+
+    suspend fun syncPushJsonTls(
+        sessionJson: String,
+        snapshotJson: String,
+        tlsMode: String = TLS_MODE_SYSTEM,
+        tlsPinSha256: String? = null,
+    ): Result<Unit> =
+        call {
+            val route = currentRoute()
+            nativeCore().syncPushJsonTls(
+                sessionJson,
+                snapshotJson,
+                tlsMode,
+                tlsPinSha256?.trim()?.takeIf { it.isNotEmpty() },
+                route.mode,
+                route.socksPort,
+            )
+        }
+
+    suspend fun syncPullJsonTls(
+        sessionJson: String,
+        tlsMode: String = TLS_MODE_SYSTEM,
+        tlsPinSha256: String? = null,
+    ): Result<String?> =
+        call {
+            val route = currentRoute()
+            nativeCore().syncPullJsonTls(
+                sessionJson,
+                tlsMode,
+                tlsPinSha256?.trim()?.takeIf { it.isNotEmpty() },
+                route.mode,
+                route.socksPort,
+            )
+        }
+
+    suspend fun syncLogoutJsonTls(
+        sessionJson: String,
+        tlsMode: String = TLS_MODE_SYSTEM,
+        tlsPinSha256: String? = null,
+    ): Result<Unit> =
+        call {
+            val route = currentRoute()
+            nativeCore().syncLogoutJsonTls(
+                sessionJson,
+                tlsMode,
+                tlsPinSha256?.trim()?.takeIf { it.isNotEmpty() },
+                route.mode,
+                route.socksPort,
+            )
+        }
+
+    suspend fun syncProbeTls(
+        serverUrl: String,
+        tlsMode: String = TLS_MODE_SYSTEM,
+        tlsPinSha256: String? = null,
+    ): Result<String> =
+        call {
+            val route = currentRoute()
+            nativeCore().syncProbeTls(
+                serverUrl,
+                tlsMode,
+                tlsPinSha256?.trim()?.takeIf { it.isNotEmpty() },
+                route.mode,
+                route.socksPort,
+            )
+        }
+
+    suspend fun syncSpkiFingerprintPem(pem: String): Result<String> = call { nativeCore().syncSpkiFingerprintPem(pem) }
 
     suspend fun opensubsonicSearchJson(
         baseUrl: String,
@@ -832,6 +981,10 @@ class OmniCore private constructor(
         const val VPN_STATE_STARTING = "starting"
         const val VPN_STATE_RUNNING = "running"
         const val VPN_STATE_ERROR = "error"
+
+        const val TLS_MODE_SYSTEM = "system"
+        const val TLS_MODE_PINNED = "pinned"
+        const val TLS_MODE_SELF_SIGNED = "self_signed"
 
         @Volatile
         private var instance: OmniCore? = null

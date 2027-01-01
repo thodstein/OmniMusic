@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
@@ -6,12 +7,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/artwork_palette.dart';
 import '../../core/database/app_database_repo.dart';
 import '../../core/omni_tokens.dart';
-import '../../core/providers.dart';
 import '../../src/rust/api.dart' as rust;
 import '../../widgets/media_tile.dart' show formatDuration;
 import '../../widgets/omni_artwork.dart';
 import '../player/player_controller.dart';
 import 'playlists_controller.dart';
+import 'smart_rules.dart';
 
 String _pluralPlaylists(int count) {
   final mod10 = count % 10;
@@ -54,6 +55,7 @@ class PlaylistsPage extends ConsumerStatefulWidget {
 
 class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
   final _name = TextEditingController();
+  bool _smart = false;
 
   @override
   void initState() {
@@ -72,8 +74,11 @@ class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
   Future<void> _createPlaylist() async {
     final id = await ref
         .read(playlistsControllerProvider.notifier)
-        .createPlaylist(_name.text);
-    if (id != null) _name.clear();
+        .createPlaylist(_name.text, isSmart: _smart);
+    if (id != null) {
+      _name.clear();
+      if (_smart) setState(() => _smart = false);
+    }
   }
 
   Future<void> _shuffleSelected() async {
@@ -190,6 +195,9 @@ class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
                             nameController: _name,
                             busy: state.busy,
                             exportedPath: state.exportedPath,
+                            smart: _smart,
+                            onSmartChanged: (value) =>
+                                setState(() => _smart = value),
                             onCreate: _createPlaylist,
                             onSaveQueue: () =>
                                 controller.saveQueueAsPlaylist(_name.text),
@@ -235,6 +243,9 @@ class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
                             playlist: playlist,
                             selected: isSelected,
                             refreshToken: isSelected ? selectedToken : 0,
+                            smartTracks: playlist.isSmart
+                                ? state.smartPreviews[playlist.id]
+                                : null,
                             tileWidth: tileWidth,
                             horizontal: horizontalCards,
                             onOpen: () => controller.openPlaylist(playlist),
@@ -275,6 +286,44 @@ class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
                         ),
                       ),
                     ),
+                    if (selected.isSmart && state.smartLegacy)
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(
+                          side,
+                          OmniSpace.md,
+                          side,
+                          0,
+                        ),
+                        sliver: SliverToBoxAdapter(
+                          child: _Banner(
+                            key: const ValueKey('smart-legacy-banner'),
+                            text:
+                                'Правила старого формата (Wave) — при сохранении будут '
+                                'преобразованы в новый формат',
+                            color: scheme.primary,
+                            icon: Icons.info_outline_rounded,
+                          ),
+                        ),
+                      ),
+                    if (selected.isSmart)
+                      SliverPadding(
+                        padding: EdgeInsets.fromLTRB(
+                          side,
+                          OmniSpace.md,
+                          side,
+                          OmniSpace.sm,
+                        ),
+                        sliver: SliverToBoxAdapter(
+                          child: _SmartRulesEditor(
+                            key: const ValueKey('playlist-smart-editor'),
+                            playlist: selected,
+                            ruleset: state.smartRuleset ?? const SmartRuleset(),
+                            errors: state.smartRuleErrors,
+                            legacy: state.smartLegacy,
+                            legacyNotes: state.smartLegacyNotes,
+                          ),
+                        ),
+                      ),
                     if (tracks.isEmpty)
                       SliverPadding(
                         padding: EdgeInsets.fromLTRB(
@@ -283,8 +332,33 @@ class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
                           side,
                           OmniSpace.xxl,
                         ),
-                        sliver: const SliverToBoxAdapter(
-                          child: _EmptyTracksState(),
+                        sliver: SliverToBoxAdapter(
+                          child: selected.isSmart
+                              ? state.smartRuleErrors.isNotEmpty
+                                    ? _RulesErrorState(
+                                        errors: state.smartRuleErrors,
+                                      )
+                                    : _EmptyTracksState(
+                                        title: state.smartLegacy
+                                            ? 'Нет подходящих треков'
+                                            : (state
+                                                      .smartRuleset
+                                                      ?.rules
+                                                      .isEmpty ??
+                                                  true)
+                                            ? 'Правила не заданы'
+                                            : 'Нет подходящих треков',
+                                        hint: state.smartLegacy
+                                            ? 'Измените правила старого формата в редакторе выше.'
+                                            : (state
+                                                      .smartRuleset
+                                                      ?.rules
+                                                      .isEmpty ??
+                                                  true)
+                                            ? 'Добавьте правила выше — треки появятся автоматически.'
+                                            : 'Измените правила или добавьте треки в медиатеку.',
+                                      )
+                              : const _EmptyTracksState(),
                         ),
                       )
                     else
@@ -303,13 +377,16 @@ class _PlaylistsPageState extends ConsumerState<PlaylistsPage> {
                               key: ValueKey('playlist-track-${track.id}'),
                               track: track,
                               index: i,
-                              onUp: i == 0
+                              smart: selected.isSmart,
+                              onUp: selected.isSmart || i == 0
                                   ? null
                                   : () => controller.moveTrack(i, -1),
-                              onDown: i == tracks.length - 1
+                              onDown: selected.isSmart || i == tracks.length - 1
                                   ? null
                                   : () => controller.moveTrack(i, 1),
-                              onRemove: () => controller.removeTrack(track.id),
+                              onRemove: selected.isSmart
+                                  ? null
+                                  : () => controller.removeTrack(track.id),
                             );
                           },
                         ),
@@ -504,6 +581,8 @@ class _CreatePlaylistCard extends StatelessWidget {
     required this.nameController,
     required this.busy,
     required this.exportedPath,
+    required this.smart,
+    required this.onSmartChanged,
     required this.onCreate,
     required this.onSaveQueue,
     required this.onExportFavorites,
@@ -513,6 +592,8 @@ class _CreatePlaylistCard extends StatelessWidget {
   final TextEditingController nameController;
   final bool busy;
   final String? exportedPath;
+  final bool smart;
+  final ValueChanged<bool> onSmartChanged;
   final Future<void> Function() onCreate;
   final VoidCallback onSaveQueue;
   final VoidCallback onExportFavorites;
@@ -612,7 +693,18 @@ class _CreatePlaylistCard extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: OmniSpace.md),
+          const SizedBox(height: OmniSpace.sm),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: FilterChip(
+              key: const ValueKey('playlists-smart-toggle'),
+              selected: smart,
+              onSelected: busy ? null : onSmartChanged,
+              avatar: const Icon(Icons.auto_awesome_rounded, size: 16),
+              label: const Text('Smart-плейлист (по правилам)'),
+            ),
+          ),
+          const SizedBox(height: OmniSpace.sm),
           Wrap(
             spacing: OmniSpace.sm,
             runSpacing: OmniSpace.xs,
@@ -722,6 +814,7 @@ class _PlaylistCard extends ConsumerStatefulWidget {
     required this.playlist,
     required this.selected,
     required this.refreshToken,
+    required this.smartTracks,
     required this.tileWidth,
     required this.horizontal,
     required this.onOpen,
@@ -731,6 +824,10 @@ class _PlaylistCard extends ConsumerStatefulWidget {
   final DbPlaylist playlist;
   final bool selected;
   final int refreshToken;
+
+  /// Pre-evaluated smart playlist tracks from the controller cache (`null` for regular playlists
+  /// and while the smart preview is not available yet).
+  final List<rust.CanonicalTrack>? smartTracks;
   final double tileWidth;
   final bool horizontal;
   final VoidCallback onOpen;
@@ -741,18 +838,22 @@ class _PlaylistCard extends ConsumerStatefulWidget {
 }
 
 class _PlaylistCardState extends ConsumerState<_PlaylistCard> {
-  late Future<_PlaylistPreview> _preview;
+  Future<_PlaylistPreview>? _preview;
   bool _hovered = false;
 
   @override
   void initState() {
     super.initState();
-    _preview = _loadPreview();
+    if (!widget.playlist.isSmart) _preview = _loadPreview();
   }
 
   @override
   void didUpdateWidget(covariant _PlaylistCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.playlist.isSmart) {
+      _preview = null;
+      return;
+    }
     if (oldWidget.refreshToken != widget.refreshToken ||
         oldWidget.playlist.id != widget.playlist.id) {
       _preview = _loadPreview();
@@ -760,18 +861,26 @@ class _PlaylistCardState extends ConsumerState<_PlaylistCard> {
   }
 
   Future<_PlaylistPreview> _loadPreview() async {
-    final db = ref.read(appDatabaseProvider);
-    final ids = await db.playlistTrackIds(widget.playlist.id);
-    final tracks = ids.isEmpty
-        ? const <rust.CanonicalTrack>[]
-        : await db.tracksByIds(ids);
+    final tracks = await ref
+        .read(playlistsControllerProvider.notifier)
+        .computeSmartTracks(widget.playlist);
+    return _previewFromTracks(tracks);
+  }
+
+  _PlaylistPreview? _previewFromSmart() {
+    final tracks = widget.smartTracks;
+    if (tracks == null) return null;
+    return _previewFromTracks(tracks);
+  }
+
+  _PlaylistPreview _previewFromTracks(List<rust.CanonicalTrack> tracks) {
     final covers = <String>[];
     for (final track in tracks) {
       final url = track.coverUrl?.trim() ?? '';
       if (url.isNotEmpty) covers.add(url);
       if (covers.length >= 4) break;
     }
-    return _PlaylistPreview(trackCount: ids.length, covers: covers);
+    return _PlaylistPreview(trackCount: tracks.length, covers: covers);
   }
 
   Widget _mosaicStack(BuildContext context, double size, List<String> covers) {
@@ -915,6 +1024,22 @@ class _PlaylistCardState extends ConsumerState<_PlaylistCard> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.playlist.isSmart) {
+      final preview = _previewFromSmart();
+      return _buildCard(context, preview, false);
+    }
+    return FutureBuilder<_PlaylistPreview>(
+      future: _preview,
+      builder: (context, snapshot) =>
+          _buildCard(context, snapshot.data, snapshot.hasError),
+    );
+  }
+
+  Widget _buildCard(
+    BuildContext context,
+    _PlaylistPreview? preview,
+    bool hasError,
+  ) {
     final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final baseColor = isDark
@@ -932,6 +1057,8 @@ class _PlaylistCardState extends ConsumerState<_PlaylistCard> {
         ? Color.lerp(baseColor, scheme.primary, 0.12)!
         : baseColor;
     final mosaicSize = widget.horizontal ? 98.0 : widget.tileWidth;
+    final covers = preview?.covers ?? const <String>[];
+    final countLabel = _countLabel(preview, hasError);
 
     return MouseRegion(
       cursor: SystemMouseCursors.click,
@@ -976,25 +1103,10 @@ class _PlaylistCardState extends ConsumerState<_PlaylistCard> {
                           SizedBox(
                             width: mosaicSize,
                             height: mosaicSize,
-                            child: FutureBuilder<_PlaylistPreview>(
-                              future: _preview,
-                              builder: (context, snapshot) => _mosaicStack(
-                                context,
-                                mosaicSize,
-                                snapshot.data?.covers ?? const <String>[],
-                              ),
-                            ),
+                            child: _mosaicStack(context, mosaicSize, covers),
                           ),
                           const SizedBox(width: OmniSpace.md),
-                          Expanded(
-                            child: FutureBuilder<_PlaylistPreview>(
-                              future: _preview,
-                              builder: (context, snapshot) => _infoBlock(
-                                context,
-                                _countLabel(snapshot.data, snapshot.hasError),
-                              ),
-                            ),
-                          ),
+                          Expanded(child: _infoBlock(context, countLabel)),
                         ],
                       ),
                     )
@@ -1004,14 +1116,7 @@ class _PlaylistCardState extends ConsumerState<_PlaylistCard> {
                         SizedBox(
                           width: mosaicSize,
                           height: mosaicSize,
-                          child: FutureBuilder<_PlaylistPreview>(
-                            future: _preview,
-                            builder: (context, snapshot) => _mosaicStack(
-                              context,
-                              mosaicSize,
-                              snapshot.data?.covers ?? const <String>[],
-                            ),
-                          ),
+                          child: _mosaicStack(context, mosaicSize, covers),
                         ),
                         Padding(
                           padding: const EdgeInsets.fromLTRB(
@@ -1020,13 +1125,7 @@ class _PlaylistCardState extends ConsumerState<_PlaylistCard> {
                             OmniSpace.xs,
                             OmniSpace.xs,
                           ),
-                          child: FutureBuilder<_PlaylistPreview>(
-                            future: _preview,
-                            builder: (context, snapshot) => _infoBlock(
-                              context,
-                              _countLabel(snapshot.data, snapshot.hasError),
-                            ),
-                          ),
+                          child: _infoBlock(context, countLabel),
                         ),
                       ],
                     ),
@@ -1569,7 +1668,13 @@ class _EmptyPlaylistsState extends StatelessWidget {
 }
 
 class _EmptyTracksState extends StatelessWidget {
-  const _EmptyTracksState();
+  const _EmptyTracksState({
+    this.title = 'В плейлисте нет сохранённых треков',
+    this.hint = 'Добавьте треки из поиска или сохраните очередь как плейлист.',
+  });
+
+  final String title;
+  final String hint;
 
   @override
   Widget build(BuildContext context) {
@@ -1593,7 +1698,7 @@ class _EmptyTracksState extends StatelessWidget {
           ),
           const SizedBox(height: OmniSpace.sm),
           Text(
-            'В плейлисте нет сохранённых треков',
+            title,
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: 13.5,
@@ -1603,7 +1708,59 @@ class _EmptyTracksState extends StatelessWidget {
           ),
           const SizedBox(height: OmniSpace.xxs),
           Text(
-            'Добавьте треки из поиска или сохраните очередь как плейлист.',
+            hint,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RulesErrorState extends StatelessWidget {
+  const _RulesErrorState({required this.errors});
+
+  final List<String> errors;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Container(
+      key: const ValueKey('smart-rules-error'),
+      width: double.infinity,
+      padding: const EdgeInsets.all(OmniSpace.xl),
+      decoration: BoxDecoration(
+        borderRadius: OmniRadii.cardLarge,
+        color: scheme.error.withValues(alpha: 0.08),
+        border: Border.all(color: scheme.error.withValues(alpha: 0.28)),
+      ),
+      child: Column(
+        children: [
+          Icon(Icons.error_outline_rounded, size: 28, color: scheme.error),
+          const SizedBox(height: OmniSpace.sm),
+          Text(
+            'Правила плейлиста содержат ошибки',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurface,
+            ),
+          ),
+          const SizedBox(height: OmniSpace.xxs),
+          for (final error in errors)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 2),
+              child: Text(
+                error,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12, color: scheme.error),
+              ),
+            ),
+          const SizedBox(height: OmniSpace.xxs),
+          Text(
+            'Исправьте правила в редакторе выше.',
             textAlign: TextAlign.center,
             style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
           ),
@@ -1621,13 +1778,15 @@ class _TrackTile extends StatelessWidget {
     required this.onUp,
     required this.onDown,
     required this.onRemove,
+    this.smart = false,
   });
 
   final rust.CanonicalTrack track;
   final int index;
+  final bool smart;
   final VoidCallback? onUp;
   final VoidCallback? onDown;
-  final VoidCallback onRemove;
+  final VoidCallback? onRemove;
 
   String get _artists {
     if (track.artists.isEmpty) return 'Неизвестный исполнитель';
@@ -1724,42 +1883,44 @@ class _TrackTile extends StatelessWidget {
                 ),
               ],
               const SizedBox(width: OmniSpace.xxs),
-              IconButton(
-                key: ValueKey('playlist-track-${track.id}-up'),
-                tooltip: 'Выше',
-                onPressed: onUp,
-                icon: const Icon(Icons.arrow_upward_rounded, size: 18),
-                constraints: const BoxConstraints.tightFor(
-                  width: 34,
-                  height: 34,
+              if (!smart) ...[
+                IconButton(
+                  key: ValueKey('playlist-track-${track.id}-up'),
+                  tooltip: 'Выше',
+                  onPressed: onUp,
+                  icon: const Icon(Icons.arrow_upward_rounded, size: 18),
+                  constraints: const BoxConstraints.tightFor(
+                    width: 34,
+                    height: 34,
+                  ),
+                  padding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
                 ),
-                padding: EdgeInsets.zero,
-                visualDensity: VisualDensity.compact,
-              ),
-              IconButton(
-                key: ValueKey('playlist-track-${track.id}-down'),
-                tooltip: 'Ниже',
-                onPressed: onDown,
-                icon: const Icon(Icons.arrow_downward_rounded, size: 18),
-                constraints: const BoxConstraints.tightFor(
-                  width: 34,
-                  height: 34,
+                IconButton(
+                  key: ValueKey('playlist-track-${track.id}-down'),
+                  tooltip: 'Ниже',
+                  onPressed: onDown,
+                  icon: const Icon(Icons.arrow_downward_rounded, size: 18),
+                  constraints: const BoxConstraints.tightFor(
+                    width: 34,
+                    height: 34,
+                  ),
+                  padding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
                 ),
-                padding: EdgeInsets.zero,
-                visualDensity: VisualDensity.compact,
-              ),
-              IconButton(
-                key: ValueKey('playlist-track-${track.id}-remove'),
-                tooltip: 'Удалить из плейлиста',
-                onPressed: onRemove,
-                icon: const Icon(Icons.close_rounded, size: 18),
-                constraints: const BoxConstraints.tightFor(
-                  width: 34,
-                  height: 34,
+                IconButton(
+                  key: ValueKey('playlist-track-${track.id}-remove'),
+                  tooltip: 'Удалить из плейлиста',
+                  onPressed: onRemove,
+                  icon: const Icon(Icons.close_rounded, size: 18),
+                  constraints: const BoxConstraints.tightFor(
+                    width: 34,
+                    height: 34,
+                  ),
+                  padding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
                 ),
-                padding: EdgeInsets.zero,
-                visualDensity: VisualDensity.compact,
-              ),
+              ],
             ],
           ),
         ),
@@ -1769,7 +1930,12 @@ class _TrackTile extends StatelessWidget {
 }
 
 class _Banner extends StatelessWidget {
-  const _Banner({required this.text, required this.color, required this.icon});
+  const _Banner({
+    super.key,
+    required this.text,
+    required this.color,
+    required this.icon,
+  });
 
   final String text;
   final Color color;
@@ -1793,6 +1959,730 @@ class _Banner extends StatelessWidget {
           Expanded(
             child: Text(text, style: TextStyle(fontSize: 12, color: color)),
           ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RuleDraft {
+  _RuleDraft({
+    required this.field,
+    required this.operator,
+    String value = '',
+    String value2 = '',
+  }) : value = TextEditingController(text: value),
+       value2 = TextEditingController(text: value2);
+
+  SmartRuleField field;
+  SmartOperator operator;
+  final TextEditingController value;
+  final TextEditingController value2;
+
+  SmartRule toRule() => SmartRule(
+    field: field,
+    operator: operator,
+    value: value.text.trim(),
+    value2: value2.text.trim(),
+  );
+
+  void dispose() {
+    value.dispose();
+    value2.dispose();
+  }
+}
+
+/// Visual editor for smart playlist rules with live preview and validation.
+class _SmartRulesEditor extends ConsumerStatefulWidget {
+  const _SmartRulesEditor({
+    super.key,
+    required this.playlist,
+    required this.ruleset,
+    required this.errors,
+    required this.legacy,
+    required this.legacyNotes,
+  });
+
+  final DbPlaylist playlist;
+
+  /// Ruleset decoded (or converted from legacy JSON) by the controller.
+  final SmartRuleset ruleset;
+
+  /// Rules errors of the selected playlist (malformed JSON, invalid rules, failed save).
+  final List<String> errors;
+
+  /// Whether the stored payload still uses the legacy Wave format.
+  final bool legacy;
+
+  /// Legacy-only fields that will be dropped by saving as v1.
+  final List<String> legacyNotes;
+
+  @override
+  ConsumerState<_SmartRulesEditor> createState() => _SmartRulesEditorState();
+}
+
+class _SmartRulesEditorState extends ConsumerState<_SmartRulesEditor> {
+  final List<_RuleDraft> _drafts = [];
+  SmartMatch _match = SmartMatch.all;
+  SmartEvaluationContext? _context;
+  String? _decodeError;
+  List<String> _extraErrors = const [];
+  List<String> _errors = const [];
+  List<rust.CanonicalTrack> _preview = const [];
+  bool _loading = true;
+  bool _saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadFromState();
+    final cached = ref
+        .read(playlistsControllerProvider.notifier)
+        .cachedSmartContext;
+    if (cached != null) {
+      _context = cached;
+      _loading = false;
+      _refreshPreviewFields();
+    } else {
+      unawaited(_loadContext());
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant _SmartRulesEditor oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final savedJson = widget.playlist.smartRulesJson ?? '';
+    if (oldWidget.playlist.id != widget.playlist.id) {
+      _loadFromState();
+      unawaited(_loadContext());
+      _recompute();
+      return;
+    }
+    final jsonChanged = savedJson != (oldWidget.playlist.smartRulesJson ?? '');
+    final rulesetChanged = !identical(oldWidget.ruleset, widget.ruleset);
+    if (jsonChanged || rulesetChanged) {
+      // Our own save already matches the local drafts; skip resetting the editor.
+      if (savedJson != _currentRuleset().encode()) {
+        _loadFromState();
+        _recompute();
+      }
+      unawaited(_loadContext());
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final draft in _drafts) {
+      draft.dispose();
+    }
+    _drafts.clear();
+    super.dispose();
+  }
+
+  void _retire(List<_RuleDraft> drafts) {
+    if (drafts.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final draft in drafts) {
+        draft.dispose();
+      }
+    });
+  }
+
+  void _loadFromState() {
+    final old = List<_RuleDraft>.of(_drafts);
+    _drafts.clear();
+    _retire(old);
+    final ruleset = widget.ruleset;
+    _match = ruleset.match;
+    _decodeError = null;
+    _extraErrors = const [];
+    if (widget.errors.isNotEmpty) {
+      if (ruleset.rules.isEmpty) {
+        _decodeError = widget.errors.first;
+        _errors = List<String>.of(widget.errors);
+      } else {
+        _extraErrors = List<String>.of(widget.errors);
+        _errors = List<String>.of(widget.errors);
+      }
+    } else {
+      _errors = ruleset.validate();
+    }
+    for (final rule in ruleset.rules) {
+      _drafts.add(
+        _RuleDraft(
+          field: rule.field,
+          operator: rule.operator,
+          value: rule.value,
+          value2: rule.value2,
+        ),
+      );
+    }
+  }
+
+  Future<void> _loadContext() async {
+    try {
+      final context = await ref
+          .read(playlistsControllerProvider.notifier)
+          .loadSmartContext();
+      if (!mounted) return;
+      setState(() {
+        _context = context;
+        _loading = false;
+      });
+      _recompute();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _loading = false;
+        _errors = ['Не удалось загрузить библиотеку: $error'];
+      });
+    }
+  }
+
+  SmartRuleset _currentRuleset() => SmartRuleset(
+    match: _match,
+    rules: [for (final draft in _drafts) draft.toRule()],
+  );
+
+  void _refreshPreviewFields() {
+    final ruleset = _currentRuleset();
+    final valid = SmartRuleset(match: ruleset.match, rules: ruleset.validRules);
+    final context = _context;
+    _preview = context == null || valid.rules.isEmpty
+        ? const <rust.CanonicalTrack>[]
+        : context.evaluate(valid);
+    _errors = <String>[?_decodeError, ..._extraErrors, ...ruleset.validate()];
+  }
+
+  void _recompute() {
+    if (!mounted) return;
+    setState(_refreshPreviewFields);
+  }
+
+  void _clearDecodeErrors() {
+    _decodeError = null;
+    _extraErrors = const [];
+  }
+
+  void _addRule() {
+    if (_drafts.length >= SmartRuleset.maxRules) {
+      setState(
+        () => _errors = ['Достигнут лимит правил: ${SmartRuleset.maxRules}'],
+      );
+      return;
+    }
+    _clearDecodeErrors();
+    _drafts.add(
+      _RuleDraft(field: SmartRuleField.title, operator: SmartOperator.contains),
+    );
+    _recompute();
+  }
+
+  void _removeRule(int index) {
+    if (index < 0 || index >= _drafts.length) return;
+    final removed = _drafts.removeAt(index);
+    _retire([removed]);
+    _clearDecodeErrors();
+    _recompute();
+  }
+
+  void _setMatch(SmartMatch match) {
+    _match = match;
+    _clearDecodeErrors();
+    _recompute();
+  }
+
+  void _setField(int index, SmartRuleField field) {
+    if (index < 0 || index >= _drafts.length) return;
+    final draft = _drafts[index];
+    final kindChanged = draft.field.kind != field.kind;
+    draft.field = field;
+    if (!field.operators.contains(draft.operator)) {
+      draft.operator = field.operators.first;
+    }
+    if (kindChanged) {
+      draft.value.text = field.kind == SmartFieldKind.boolean ? 'true' : '';
+      draft.value2.text = '';
+    } else if (field.kind == SmartFieldKind.boolean &&
+        draft.value.text != 'true' &&
+        draft.value.text != 'false') {
+      draft.value.text = 'true';
+    }
+    if (draft.operator != SmartOperator.between) {
+      draft.value2.text = '';
+    }
+    _clearDecodeErrors();
+    _recompute();
+  }
+
+  void _setOperator(int index, SmartOperator operator) {
+    if (index < 0 || index >= _drafts.length) return;
+    final draft = _drafts[index];
+    if (!draft.field.operators.contains(operator)) return;
+    draft.operator = operator;
+    if (operator != SmartOperator.between) draft.value2.text = '';
+    _clearDecodeErrors();
+    _recompute();
+  }
+
+  Future<void> _save() async {
+    final ruleset = _currentRuleset();
+    final errors = <String>[
+      ?_decodeError,
+      ..._extraErrors,
+      ...ruleset.validate(),
+    ];
+    if (errors.isNotEmpty) {
+      setState(() => _errors = errors);
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _errors = const [];
+    });
+    final serverErrors = await ref
+        .read(playlistsControllerProvider.notifier)
+        .saveSmartRules(ruleset);
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      _errors = serverErrors;
+      _extraErrors = serverErrors;
+      if (serverErrors.isEmpty) _decodeError = null;
+    });
+  }
+
+  Widget _dropdown<T>({
+    required Key key,
+    required T value,
+    required List<DropdownMenuItem<T>> items,
+    required ValueChanged<T?> onChanged,
+  }) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: OmniSpace.sm),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(OmniRadii.md),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.10)
+              : scheme.outlineVariant.withValues(alpha: 0.6),
+        ),
+      ),
+      child: DropdownButton<T>(
+        key: key,
+        isExpanded: true,
+        isDense: true,
+        underline: const SizedBox.shrink(),
+        dropdownColor: isDark
+            ? const Color(0xFF121826)
+            : scheme.surfaceContainerHigh,
+        value: value,
+        items: items,
+        onChanged: onChanged,
+      ),
+    );
+  }
+
+  Widget _buildRuleRow(BuildContext context, int index) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final draft = _drafts[index];
+    final borderColor = isDark
+        ? Colors.white.withValues(alpha: 0.08)
+        : scheme.outlineVariant.withValues(alpha: 0.5);
+    final fieldDropdown = _dropdown<SmartRuleField>(
+      key: ValueKey('smart-rule-$index-field'),
+      value: draft.field,
+      items: [
+        for (final field in SmartRuleField.values)
+          DropdownMenuItem(
+            value: field,
+            child: Text(field.label, overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: (value) {
+        if (value != null) _setField(index, value);
+      },
+    );
+    final operatorDropdown = _dropdown<SmartOperator>(
+      key: ValueKey('smart-rule-$index-operator'),
+      value: draft.operator,
+      items: [
+        for (final operator in draft.field.operators)
+          DropdownMenuItem(
+            value: operator,
+            child: Text(operator.label, overflow: TextOverflow.ellipsis),
+          ),
+      ],
+      onChanged: (value) {
+        if (value != null) _setOperator(index, value);
+      },
+    );
+    final Widget valueField = draft.field.kind == SmartFieldKind.boolean
+        ? _dropdown<String>(
+            key: ValueKey('smart-rule-$index-value'),
+            value: draft.value.text == 'false' ? 'false' : 'true',
+            items: const [
+              DropdownMenuItem(value: 'true', child: Text('Да')),
+              DropdownMenuItem(value: 'false', child: Text('Нет')),
+            ],
+            onChanged: (value) {
+              if (value == null) return;
+              draft.value.text = value;
+              _clearDecodeErrors();
+              _recompute();
+            },
+          )
+        : TextField(
+            key: ValueKey('smart-rule-$index-value'),
+            controller: draft.value,
+            keyboardType: draft.field.kind == SmartFieldKind.number
+                ? const TextInputType.numberWithOptions(decimal: true)
+                : TextInputType.text,
+            onChanged: (_) {
+              _clearDecodeErrors();
+              _recompute();
+            },
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: draft.operator == SmartOperator.between
+                  ? 'От'
+                  : 'Значение',
+            ),
+          );
+    final Widget secondField = draft.operator == SmartOperator.between
+        ? TextField(
+            key: ValueKey('smart-rule-$index-value2'),
+            controller: draft.value2,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            onChanged: (_) {
+              _clearDecodeErrors();
+              _recompute();
+            },
+            decoration: const InputDecoration(isDense: true, hintText: 'До'),
+          )
+        : const SizedBox.shrink();
+    final removeButton = IconButton(
+      key: ValueKey('smart-rule-$index-remove'),
+      tooltip: 'Удалить правило',
+      onPressed: () => _removeRule(index),
+      icon: const Icon(Icons.close_rounded, size: 18),
+      constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+      padding: EdgeInsets.zero,
+      visualDensity: VisualDensity.compact,
+    );
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: OmniSpace.sm),
+      child: Container(
+        key: ValueKey('smart-rule-$index'),
+        padding: const EdgeInsets.all(OmniSpace.sm),
+        decoration: BoxDecoration(
+          borderRadius: OmniRadii.card,
+          border: Border.all(color: borderColor),
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.03)
+              : scheme.surfaceContainerLowest,
+        ),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            if (constraints.maxWidth < 560) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: fieldDropdown),
+                      const SizedBox(width: OmniSpace.xs),
+                      removeButton,
+                    ],
+                  ),
+                  const SizedBox(height: OmniSpace.xs),
+                  operatorDropdown,
+                  const SizedBox(height: OmniSpace.xs),
+                  if (draft.operator == SmartOperator.between)
+                    Row(
+                      children: [
+                        Expanded(child: valueField),
+                        const SizedBox(width: OmniSpace.xs),
+                        Expanded(child: secondField),
+                      ],
+                    )
+                  else
+                    valueField,
+                ],
+              );
+            }
+            return Row(
+              children: [
+                Expanded(flex: 3, child: fieldDropdown),
+                const SizedBox(width: OmniSpace.xs),
+                Expanded(flex: 2, child: operatorDropdown),
+                const SizedBox(width: OmniSpace.xs),
+                if (draft.operator == SmartOperator.between) ...[
+                  Expanded(flex: 2, child: valueField),
+                  const SizedBox(width: OmniSpace.xs),
+                  Expanded(flex: 2, child: secondField),
+                ] else
+                  Expanded(flex: 3, child: valueField),
+                const SizedBox(width: OmniSpace.xs),
+                removeButton,
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.all(OmniSpace.lg),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xFF0C111C) : scheme.surfaceContainerLow,
+        borderRadius: OmniRadii.cardLarge,
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.06)
+              : scheme.outlineVariant.withValues(alpha: 0.35),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: scheme.primary.withValues(alpha: 0.16),
+                ),
+                child: Icon(
+                  Icons.auto_awesome_rounded,
+                  size: 19,
+                  color: scheme.primary,
+                ),
+              ),
+              const SizedBox(width: OmniSpace.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Правила',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: scheme.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 1),
+                    Text(
+                      'Треки подбираются автоматически по условиям',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (widget.legacy && widget.legacyNotes.isNotEmpty) ...[
+            const SizedBox(height: OmniSpace.sm),
+            Container(
+              key: const ValueKey('smart-legacy-notes'),
+              width: double.infinity,
+              padding: const EdgeInsets.all(OmniSpace.md),
+              decoration: BoxDecoration(
+                color: scheme.primary.withValues(alpha: 0.08),
+                borderRadius: OmniRadii.card,
+                border: Border.all(
+                  color: scheme.primary.withValues(alpha: 0.24),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Старый формат (Wave): эти условия не переносятся в новый формат '
+                    'и будут потеряны при сохранении:',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: scheme.onSurface,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  for (final note in widget.legacyNotes)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 2),
+                      child: Text(
+                        '• $note',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: OmniSpace.md),
+          Wrap(
+            spacing: OmniSpace.sm,
+            runSpacing: OmniSpace.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                'Совпадение',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              ChoiceChip(
+                key: const ValueKey('smart-match-all'),
+                selected: _match == SmartMatch.all,
+                label: Text(SmartMatch.all.label),
+                onSelected: (selected) {
+                  if (selected) _setMatch(SmartMatch.all);
+                },
+              ),
+              ChoiceChip(
+                key: const ValueKey('smart-match-any'),
+                selected: _match == SmartMatch.any,
+                label: Text(SmartMatch.any.label),
+                onSelected: (selected) {
+                  if (selected) _setMatch(SmartMatch.any);
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: OmniSpace.sm),
+          if (_drafts.isEmpty)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: OmniSpace.xs),
+              child: Text(
+                'Правил пока нет — добавьте условие, и плейлист наполнится автоматически.',
+                key: const ValueKey('smart-empty-hint'),
+                style: TextStyle(fontSize: 12, color: scheme.onSurfaceVariant),
+              ),
+            ),
+          for (var i = 0; i < _drafts.length; i++) _buildRuleRow(context, i),
+          const SizedBox(height: OmniSpace.xs),
+          Wrap(
+            spacing: OmniSpace.sm,
+            runSpacing: OmniSpace.xs,
+            children: [
+              OutlinedButton.icon(
+                key: const ValueKey('playlist-smart-add-rule'),
+                style: OutlinedButton.styleFrom(shape: const StadiumBorder()),
+                onPressed: _saving ? null : _addRule,
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('Добавить правило'),
+              ),
+              FilledButton.icon(
+                key: const ValueKey('playlist-smart-save'),
+                style: FilledButton.styleFrom(shape: const StadiumBorder()),
+                onPressed: _saving ? null : _save,
+                icon: const Icon(Icons.save_rounded, size: 18),
+                label: const Text('Сохранить правила'),
+              ),
+            ],
+          ),
+          if (_errors.isNotEmpty) ...[
+            const SizedBox(height: OmniSpace.sm),
+            Container(
+              key: const ValueKey('smart-errors'),
+              width: double.infinity,
+              padding: const EdgeInsets.all(OmniSpace.md),
+              decoration: BoxDecoration(
+                color: scheme.error.withValues(alpha: 0.12),
+                borderRadius: OmniRadii.card,
+                border: Border.all(color: scheme.error.withValues(alpha: 0.25)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final error in _errors)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 2),
+                      child: Text(
+                        '• $error',
+                        style: TextStyle(fontSize: 11.5, color: scheme.error),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(height: OmniSpace.md),
+          Row(
+            children: [
+              Icon(
+                Icons.filter_alt_rounded,
+                size: 16,
+                color: scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: OmniSpace.xs),
+              Expanded(
+                child: Text(
+                  _loading
+                      ? 'Подбор треков…'
+                      : 'Подходит треков: ${_preview.length}',
+                  key: const ValueKey('smart-preview-count'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (!_loading && _preview.isNotEmpty) ...[
+            const SizedBox(height: OmniSpace.xs),
+            Column(
+              key: const ValueKey('smart-preview-list'),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final track in _preview.take(6))
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 2),
+                    child: Text(
+                      '${track.title}${track.artists.isEmpty ? '' : ' — ${track.artists.join(', ')}'}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                if (_preview.length > 6)
+                  Text(
+                    '… и ещё ${_preview.length - 6}',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+              ],
+            ),
+          ],
         ],
       ),
     );

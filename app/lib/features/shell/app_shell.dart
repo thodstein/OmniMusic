@@ -942,6 +942,7 @@ class _AppShellState extends ConsumerState<AppShell>
             children: [
               const AuroraBackdrop(),
               scaffold,
+              const SyncAutoSyncHost(),
               const DiscordPresenceSync(),
               if (onboardingVisible)
                 const Positioned.fill(child: OnboardingOverlay()),
@@ -951,6 +952,55 @@ class _AppShellState extends ConsumerState<AppShell>
       ),
     );
     return KeyedSubtree(key: _navigatorKey, child: shell);
+  }
+}
+
+/// Bridges app lifecycle and persisted settings to the auto-sync loop:
+/// loads saved credentials on startup, arms/cancels the periodic timer when settings change
+/// and retries pending sync when the app returns to the foreground.
+class SyncAutoSyncHost extends ConsumerStatefulWidget {
+  const SyncAutoSyncHost({super.key});
+
+  @override
+  ConsumerState<SyncAutoSyncHost> createState() => _SyncAutoSyncHostState();
+}
+
+class _SyncAutoSyncHostState extends ConsumerState<SyncAutoSyncHost>
+    with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      if (!mounted) return;
+      final sync = ref.read(syncControllerProvider.notifier);
+      await sync.loadSavedCredentials();
+      if (!mounted) return;
+      await sync.refreshPendingState();
+      if (!mounted) return;
+      await sync.startAutoSyncTimer();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!mounted) return;
+    if (state == AppLifecycleState.resumed) {
+      unawaited(ref.read(syncControllerProvider.notifier).onAppResumed());
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    // The periodic auto-sync timer is owned by SyncController (its settings listener
+    // re-arms the timer); this host only bridges credentials and app lifecycle.
+    return const SizedBox.shrink();
   }
 }
 

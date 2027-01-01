@@ -342,6 +342,57 @@ extension AppDatabaseRepo on AppDatabase {
     await customStatement('DELETE FROM playlists WHERE id = ?', [id]);
   }
 
+  /// Smart playlists ordered by last update (newest first).
+  Future<List<DbPlaylist>> smartPlaylists() async {
+    final all = await playlists();
+    return all.where((playlist) => playlist.isSmart).toList();
+  }
+
+  /// Persists the serialized ruleset of a playlist and bumps its `updated_at_ms`.
+  Future<bool> updatePlaylistSmartRules(String id, String? rulesJson) async {
+    final changed = await customUpdate(
+      'UPDATE playlists SET smart_rules_json = ?, updated_at_ms = ? WHERE id = ?',
+      variables: [
+        Variable<String>(rulesJson),
+        Variable<int>(_now()),
+        Variable<String>(id),
+      ],
+    );
+    return changed > 0;
+  }
+
+  /// Every library track together with the per-track BPM/Camelot/energy features map.
+  Future<
+    ({
+      List<rust.CanonicalTrack> tracks,
+      Map<String, rust.TrackFeatures> features,
+    })
+  >
+  allTracksWithFeatures() async {
+    final rows = await selectRows(
+      'SELECT * FROM tracks ORDER BY added_at_ms DESC',
+    );
+    final tracks = <rust.CanonicalTrack>[];
+    for (final row in rows) {
+      tracks.add(await trackFromRow(row));
+    }
+    return (tracks: tracks, features: await trackFeatures());
+  }
+
+  /// Track ids played at least once since [sinceMs] (used by «played_recently» rules).
+  Future<Set<String>> recentPlayedTrackIds({
+    required int sinceMs,
+    int limit = 5000,
+  }) async {
+    final safeLimit = limit.clamp(1, 100000);
+    final rows = await selectRows(
+      'SELECT DISTINCT track_id FROM play_history '
+      'WHERE track_id IS NOT NULL AND started_at_ms >= ? LIMIT ?',
+      [Variable<int>(sinceMs), Variable<int>(safeLimit)],
+    );
+    return rows.map((r) => r.read<String>('track_id')).toSet();
+  }
+
   Future<void> addTrackToPlaylist(String playlistId, String trackId) async {
     final existing = await selectRows(
       'SELECT 1 FROM playlist_tracks WHERE playlist_id = ? AND track_id = ? LIMIT 1',
@@ -1186,6 +1237,207 @@ extension AppDatabaseRepo on AppDatabase {
           ),
         )
         .toList();
+  }
+
+  /// Derives sync documents from the live library tables (playlists with ordered tracks,
+  /// favorites and the theme setting) using their persisted timestamps. Deterministic
+  /// ordering and JSON key order keep content digests stable across runs.
+  Future<List<rust.SyncDocument>> collectLocalSyncDocuments() async {
+    final docs = <rust.SyncDocument>[];
+    final playlistRows = await selectRows(
+      'SELECT id, name, description, is_smart, smart_rules_json, updated_at_ms '
+      'FROM playlists ORDER BY id ASC',
+    );
+    for (final row in playlistRows) {
+      final id = row.read<String>('id');
+      final updatedAt = row.read<int>('updated_at_ms');
+      final trackRows = await selectRows(
+        'SELECT track_id, position, added_at_ms FROM playlist_tracks '
+        'WHERE playlist_id = ? ORDER BY position ASC, track_id ASC',
+        [Variable<String>(id)],
+      );
+      final payload = <String, Object?>{
+        'id': id,
+        'name': row.read<String>('name'),
+        'description': row.readNullable<String>('description'),
+        'is_smart': row.read<int>('is_smart') == 1,
+        'smart_rules_json': row.readNullable<String>('smart_rules_json'),
+        'updated_at_ms': updatedAt,
+        'tracks': [
+          for (final track in trackRows)
+            {
+              'track_id': track.read<String>('track_id'),
+              'position': track.read<int>('position'),
+              'added_at_ms': track.read<int>('added_at_ms'),
+            },
+        ],
+      };
+      docs.add(
+        rust.SyncDocument(
+          collection: 'playlists',
+          entityId: id,
+          payloadJson: jsonEncode(payload),
+          updatedAtMs: updatedAt,
+          deleted: false,
+        ),
+      );
+    }
+    final favoriteRows = await selectRows(
+      'SELECT track_id, created_at_ms FROM favorites ORDER BY track_id ASC',
+    );
+    for (final row in favoriteRows) {
+      final trackId = row.read<String>('track_id');
+      final createdAt = row.read<int>('created_at_ms');
+      docs.add(
+        rust.SyncDocument(
+          collection: 'favorites',
+          entityId: trackId,
+          payloadJson: jsonEncode({
+            'track_id': trackId,
+            'created_at_ms': createdAt,
+          }),
+          updatedAtMs: createdAt,
+          deleted: false,
+        ),
+      );
+    }
+    String? themePayload;
+    var themeUpdatedAt = 0;
+    final themeRows = await selectRows(
+      "SELECT value_json, updated_at_ms FROM settings WHERE key = 'theme' LIMIT 1",
+    );
+    if (themeRows.isNotEmpty) {
+      themePayload = themeRows.first.read<String>('value_json');
+      themeUpdatedAt = themeRows.first.read<int>('updated_at_ms');
+    } else {
+      final appRows = await selectRows(
+        "SELECT value_json, updated_at_ms FROM settings WHERE key = 'app.settings' LIMIT 1",
+      );
+      if (appRows.isNotEmpty) {
+        try {
+          final decoded = jsonDecode(appRows.first.read<String>('value_json'));
+          if (decoded is Map && decoded['themeMode'] is String) {
+            themePayload = jsonEncode({'value': decoded['themeMode']});
+            themeUpdatedAt = appRows.first.read<int>('updated_at_ms');
+          }
+        } catch (_) {
+          // Malformed app.settings JSON does not expose a theme sync document.
+          themePayload = null;
+        }
+      }
+    }
+    if (themePayload != null) {
+      docs.add(
+        rust.SyncDocument(
+          collection: 'settings',
+          entityId: 'theme',
+          payloadJson: themePayload,
+          updatedAtMs: themeUpdatedAt,
+          deleted: false,
+        ),
+      );
+    }
+    return docs;
+  }
+
+  /// Upserts a synced playlist (LWW by `updated_at_ms`) and, when it wins, replaces its
+  /// ordered track list with track ids that exist locally (missing foreign keys are skipped).
+  Future<bool> applySyncedPlaylist({
+    required String id,
+    required String name,
+    String? description,
+    required bool isSmart,
+    String? smartRulesJson,
+    required int updatedAtMs,
+    List<({String trackId, int position, int addedAtMs})>? tracks,
+  }) async {
+    final changed = await customUpdate(
+      'INSERT INTO playlists(id, name, description, is_smart, smart_rules_json, created_at_ms, updated_at_ms) '
+      'VALUES (?,?,?,?,?,?,?) '
+      'ON CONFLICT(id) DO UPDATE SET name=excluded.name, description=excluded.description, '
+      'is_smart=excluded.is_smart, smart_rules_json=excluded.smart_rules_json, '
+      'updated_at_ms=excluded.updated_at_ms '
+      'WHERE excluded.updated_at_ms >= playlists.updated_at_ms',
+      variables: [
+        Variable<String>(id),
+        Variable<String>(name),
+        Variable<String>(description),
+        Variable<int>(isSmart ? 1 : 0),
+        Variable<String>(smartRulesJson),
+        Variable<int>(updatedAtMs),
+        Variable<int>(updatedAtMs),
+      ],
+    );
+    if (changed <= 0 || tracks == null) return changed > 0;
+    await customStatement('DELETE FROM playlist_tracks WHERE playlist_id = ?', [
+      id,
+    ]);
+    final ordered = [...tracks]
+      ..sort((a, b) {
+        final byPosition = a.position.compareTo(b.position);
+        return byPosition != 0 ? byPosition : a.trackId.compareTo(b.trackId);
+      });
+    var position = 0;
+    for (final entry in ordered) {
+      final existing = await selectRows(
+        'SELECT 1 FROM tracks WHERE id = ? LIMIT 1',
+        [Variable<String>(entry.trackId)],
+      );
+      if (existing.isEmpty) continue;
+      await customStatement(
+        'INSERT OR IGNORE INTO playlist_tracks(playlist_id, track_id, position, added_at_ms) '
+        'VALUES (?,?,?,?)',
+        [id, entry.trackId, position, entry.addedAtMs],
+      );
+      position++;
+    }
+    return true;
+  }
+
+  /// Deletes a synced playlist together with its ordered track rows.
+  Future<void> deleteSyncedPlaylist(String id) async {
+    await customStatement('DELETE FROM playlist_tracks WHERE playlist_id = ?', [
+      id,
+    ]);
+    await customStatement('DELETE FROM playlists WHERE id = ?', [id]);
+  }
+
+  /// Upserts a synced favorite when its track exists locally (LWW by `created_at_ms`).
+  Future<bool> applySyncedFavorite({
+    required String trackId,
+    required int createdAtMs,
+  }) async {
+    final existing = await selectRows(
+      'SELECT 1 FROM tracks WHERE id = ? LIMIT 1',
+      [Variable<String>(trackId)],
+    );
+    if (existing.isEmpty) return false;
+    final changed = await customUpdate(
+      'INSERT INTO favorites(track_id, created_at_ms) VALUES (?,?) '
+      'ON CONFLICT(track_id) DO UPDATE SET created_at_ms=excluded.created_at_ms '
+      'WHERE excluded.created_at_ms >= favorites.created_at_ms',
+      variables: [Variable<String>(trackId), Variable<int>(createdAtMs)],
+    );
+    return changed > 0;
+  }
+
+  /// Deletes a synced favorite row.
+  Future<void> deleteSyncedFavorite(String trackId) =>
+      customStatement('DELETE FROM favorites WHERE track_id = ?', [trackId]);
+
+  /// Newest `updated_at_ms` among local sync documents, or `0` when the queue is empty.
+  Future<int> latestSyncDocumentUpdatedAtMs() async {
+    final rows = await selectRows(
+      'SELECT COALESCE(MAX(updated_at_ms), 0) AS max_ms FROM sync_documents',
+    );
+    return rows.first.read<int>('max_ms');
+  }
+
+  /// Number of local sync documents (used together with [latestSyncDocumentUpdatedAtMs]
+  /// to detect local changes without instrumenting every writer).
+  Future<int> latestSyncDocumentCount() async {
+    final rows = await selectRows('SELECT COUNT(*) AS c FROM sync_documents');
+    return rows.first.read<int>('c');
   }
 
   Future<void> addSyncPeer(

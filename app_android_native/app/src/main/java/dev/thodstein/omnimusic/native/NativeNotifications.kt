@@ -148,6 +148,14 @@ internal object NativeNotifications {
         runCatching { service.startForeground(PLAYBACK_NOTIFICATION_ID, notification) }
     }
 
+    /** Removes the transient playback foreground notification so no dangling entry remains. */
+    fun cancelPlaybackNotification(context: Context) {
+        val manager =
+            context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                ?: return
+        runCatching { manager.cancel(PLAYBACK_NOTIFICATION_ID) }
+    }
+
     private fun alarmContentIntent(
         context: Context,
         alarmId: String,

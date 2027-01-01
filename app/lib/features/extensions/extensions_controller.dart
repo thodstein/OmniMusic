@@ -288,6 +288,7 @@ class CastState {
     this.mediaName,
     this.transport,
     this.volume,
+    this.dialApps = const [],
     this.error,
     this.info,
   });
@@ -303,6 +304,7 @@ class CastState {
   final String? mediaName;
   final CastTransportInfo? transport;
   final int? volume;
+  final List<String> dialApps;
   final String? error;
   final String? info;
 
@@ -324,6 +326,8 @@ class CastState {
     bool clearTransport = false,
     int? volume,
     bool clearVolume = false,
+    List<String>? dialApps,
+    bool clearDialApps = false,
     String? error,
     bool clearError = false,
     String? info,
@@ -341,6 +345,7 @@ class CastState {
       mediaName: clearMedia ? null : (mediaName ?? this.mediaName),
       transport: clearTransport ? null : (transport ?? this.transport),
       volume: clearVolume ? null : (volume ?? this.volume),
+      dialApps: clearDialApps ? const [] : (dialApps ?? this.dialApps),
       error: clearError ? null : (error ?? this.error),
       info: clearInfo ? null : (info ?? this.info),
     );
@@ -430,6 +435,8 @@ class ExtensionsController extends Notifier<ExtensionsState> {
   bool _mpdStarting = false;
   bool _mpdTickBusy = false;
   bool _castServerRunning = false;
+  int _castOperation = 0;
+  bool _dialRefreshActive = false;
   Timer? _mpdTimer;
 
   String get _pluginsDir => p.join(_storageRoot, 'plugins');
@@ -968,12 +975,19 @@ class ExtensionsController extends Notifier<ExtensionsState> {
       final stillPresent =
           selected != null &&
           devices.any((device) => device.location == selected.location);
+      final wasDialBusy = _dialRefreshActive;
+      if (!stillPresent) {
+        _castOperation++;
+        _dialRefreshActive = false;
+      }
       _setCast(
         state.cast.copyWith(
           devices: devices,
           discovering: false,
           clearSelected: !stillPresent,
           clearDescription: !stillPresent,
+          clearDialApps: !stillPresent,
+          busy: wasDialBusy && !stillPresent ? false : null,
           info: devices.isEmpty
               ? 'Устройства DLNA не найдены'
               : 'Найдено устройств: ${devices.length}',
@@ -990,12 +1004,22 @@ class ExtensionsController extends Notifier<ExtensionsState> {
   }
 
   Future<void> selectCastDevice(CastDeviceInfo device) async {
+    final changingDevice = state.cast.selected?.location != device.location;
+    final wasDialBusy = _dialRefreshActive;
+    if (changingDevice) {
+      // Invalidate an in-flight DIAL refresh of the previously selected device and release
+      // the busy flag it owned so the new device's actions are not blocked.
+      _castOperation++;
+      _dialRefreshActive = false;
+    }
     _setCast(
       state.cast.copyWith(
         selected: device,
         clearDescription: true,
+        clearDialApps: true,
         clearError: true,
         clearInfo: true,
+        busy: changingDevice && wasDialBusy ? false : null,
       ),
     );
     try {
@@ -1021,6 +1045,132 @@ class ExtensionsController extends Notifier<ExtensionsState> {
       _setCast(
         state.cast.copyWith(
           error: 'Описание устройства: ${_describeError(error)}',
+        ),
+      );
+    }
+  }
+
+  List<String> _parseDialApps(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return const <String>[];
+    final Object? decoded = jsonDecode(trimmed);
+    if (decoded is! List) {
+      throw const FormatException('DIAL-приложения: ожидался JSON-массив');
+    }
+    final out = <String>[];
+    for (final entry in decoded) {
+      if (entry is! String) {
+        throw const FormatException('DIAL-приложения: элемент не строка');
+      }
+      final name = entry.trim();
+      if (name.isNotEmpty && !out.contains(name)) out.add(name);
+    }
+    return out;
+  }
+
+  /// Loads the DIAL application list of the selected device.
+  Future<void> refreshDialApps() async {
+    final device = state.cast.selected;
+    if (device == null) {
+      _dialRefreshActive = false;
+      _setCast(
+        state.cast.copyWith(error: 'Выберите устройство DLNA', busy: false),
+      );
+      return;
+    }
+    final operation = ++_castOperation;
+    _dialRefreshActive = true;
+    _setCast(
+      state.cast.copyWith(busy: true, clearError: true, clearInfo: true),
+    );
+    bool stale() =>
+        !ref.mounted ||
+        operation != _castOperation ||
+        state.cast.selected?.location != device.location;
+    void releaseBusy() {
+      if (operation != _castOperation) return;
+      _dialRefreshActive = false;
+      if (!ref.mounted) return;
+      if (state.cast.busy) {
+        _setCast(state.cast.copyWith(busy: false));
+      }
+    }
+
+    try {
+      final raw = await _bridge.castDialApps(locationUrl: device.location);
+      final apps = _parseDialApps(raw);
+      if (stale()) {
+        releaseBusy();
+        return;
+      }
+      _dialRefreshActive = false;
+      _setCast(
+        state.cast.copyWith(
+          dialApps: apps,
+          busy: false,
+          info: apps.isEmpty
+              ? 'DIAL-приложения не найдены'
+              : 'DIAL-приложений: ${apps.length}',
+        ),
+      );
+    } catch (error) {
+      if (stale()) {
+        releaseBusy();
+        return;
+      }
+      _dialRefreshActive = false;
+      _setCast(
+        state.cast.copyWith(
+          busy: false,
+          error: 'DIAL-приложения: ${_describeError(error)}',
+        ),
+      );
+    }
+  }
+
+  /// Launches [app] on the selected DIAL device with an optional plain-text payload.
+  Future<void> launchDialApp(String app, {String? payload}) async {
+    final device = state.cast.selected;
+    if (device == null) {
+      _setCast(state.cast.copyWith(error: 'Выберите устройство DLNA'));
+      return;
+    }
+    final name = app.trim();
+    if (name.isEmpty) {
+      _setCast(state.cast.copyWith(error: 'Укажите DIAL-приложение'));
+      return;
+    }
+    final trimmedPayload = payload?.trim();
+    final launchPayload = trimmedPayload == null || trimmedPayload.isEmpty
+        ? null
+        : trimmedPayload;
+    _setCast(
+      state.cast.copyWith(busy: true, clearError: true, clearInfo: true),
+    );
+    try {
+      final raw = await _bridge.castDialLaunch(
+        locationUrl: device.location,
+        app: name,
+        payload: launchPayload,
+      );
+      final map = _decodeMap(raw, 'DIAL-запуск');
+      if (map['ok'] != true) {
+        throw const FormatException(
+          'DIAL-запуск: устройство не подтвердило запуск',
+        );
+      }
+      if (!ref.mounted) return;
+      _setCast(
+        state.cast.copyWith(
+          busy: false,
+          info: 'Запущено DIAL-приложение: $name',
+        ),
+      );
+    } catch (error) {
+      _setCast(
+        state.cast.copyWith(
+          busy: false,
+          error: 'DIAL-запуск: ${_describeError(error)}',
         ),
       );
     }
@@ -1607,7 +1757,7 @@ class ExtensionsController extends Notifier<ExtensionsState> {
       'repeat': repeatMode != QueueRepeatMode.off,
       'random': player.shuffleEnabled,
       'single': repeatMode == QueueRepeatMode.one,
-      'consume': false,
+      'consume': player.consume,
       'current_index': hasCurrent ? player.currentIndex : null,
       'elapsed_s': elapsedMs <= 0 ? 0.0 : elapsedMs / 1000.0,
       'queue': queue,
@@ -1865,8 +2015,8 @@ class ExtensionsController extends Notifier<ExtensionsState> {
     if (random != snapshot.shuffleEnabled) {
       controller.toggleShuffle();
     }
-    if (consume) {
-      _setMpdInfo('MPD: consume не поддерживается и остаётся выключенным');
+    if (consume != snapshot.consume) {
+      controller.setConsume(consume);
     }
   }
 

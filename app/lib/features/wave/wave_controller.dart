@@ -6,10 +6,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/app_settings.dart';
 import '../../core/core_bridge.dart';
+import '../../core/database/app_database.dart';
 import '../../core/database/app_database_repo.dart';
 import '../../core/providers.dart';
 import '../../src/rust/api.dart' as rust;
 import '../player/player_controller.dart';
+import '../playlists/smart_rules.dart';
 import '../vpn/vpn_controller.dart';
 
 class WaveState {
@@ -767,12 +769,23 @@ class WaveController extends Notifier<WaveState> {
     try {
       await refresh();
       final db = ref.read(appDatabaseProvider);
+      final raw = playlist.smartRulesJson ?? '';
+      if (isRulesetV1Json(raw)) {
+        final ruleset = SmartRuleset.tryDecodeStrict(raw);
+        final result = ruleset == null
+            ? const <rust.CanonicalTrack>[]
+            : await _evaluateV1SmartPlaylist(db, ruleset);
+        state = state.copyWith(
+          smartResults: {...state.smartResults, playlist.id: result},
+        );
+        return;
+      }
       final featuresMap = await db.trackFeatures();
       final ids = featuresMap.keys.toList();
       final features = [for (final id in ids) featuresMap[id]!];
       final result = _bridge.smartPlaylistFilter(
         tracks: state.candidates,
-        rulesJson: playlist.smartRulesJson ?? '{}',
+        rulesJson: raw.isEmpty ? '{}' : raw,
         features: features,
         featureIds: ids,
         history: state.history,
@@ -784,6 +797,31 @@ class WaveController extends Notifier<WaveState> {
     } catch (error) {
       state = state.copyWith(error: 'Smart playlist: $error');
     }
+  }
+
+  Future<List<rust.CanonicalTrack>> _evaluateV1SmartPlaylist(
+    AppDatabase db,
+    SmartRuleset ruleset,
+  ) async {
+    if (ruleset.rules.isEmpty || ruleset.validate().isNotEmpty) {
+      return const [];
+    }
+    final features = await db.trackFeatures();
+    final favorites = (await db.favoriteTrackIds()).toSet();
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final cutoff = now - kPlayedRecentlyWindowDays * 86400000;
+    final playedRecently = <String>{
+      for (final event in state.history)
+        if (event.trackId.isNotEmpty && event.startedAtMs >= cutoff)
+          event.trackId,
+    };
+    final context = SmartEvaluationContext(
+      tracks: state.candidates,
+      features: features,
+      favoriteIds: favorites,
+      playedRecentlyIds: playedRecently,
+    );
+    return context.evaluate(ruleset);
   }
 
   Future<void> saveFeature(

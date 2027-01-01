@@ -15,7 +15,7 @@ import 'package:sqlite3/sqlite3.dart' as sqlite;
 const int kBackupSchemaVersion = 1;
 
 /// Default app version written into the backup metadata.
-const String kBackupAppVersion = '0.8.0';
+const String kBackupAppVersion = '0.8.1';
 
 /// Database file name inside the application support directory.
 const String kBackupDbFileName = 'omnimusic.sqlite';

@@ -927,3 +927,112 @@ translate_ai/load_sidecar` в core_api/FRB; `lyrics_rich.dart`, karaoke-ренд
     `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5`;
   - `cargo xtask apk-size-check`: APK 49.2 MiB (139 записей, `arm64-v8a`, libs OK), Windows ZIP
     70.0 MiB (42 записи, `omnimusic.exe=true sing-box.exe=true`) — `apk-size-check: OK`.
+
+## 17. Релиз 0.8.1 — закрытие оставшихся хвостов 0.8.0 и фиксы ревью (2027-01-01)
+
+### 17.1. Что сделано
+
+- **MPD `consume`:** `PlayerState.consume`/`PlayerController.setConsume`; `_onCompleted` фиксирует
+  `_playGeneration`, завершившийся элемент и индекс до `await _finalizeSession` и выходит при
+  гонке (`next()`/`playQueue()`); удаление завершённого трека с обработкой `repeat all` (переход
+  на индекс 0), `repeat one` (удаление и следующий трек), опустения очереди (полный сброс как
+  `stop()` через `_haltPlaybackAfterQueueEnd`, без Smart Autoplay); MPD `flags consume` →
+  `setConsume`. Тесты: `app/test/mpd_consume_test.dart` (вкл. детерминированную гонку через
+  `_GatedExecutor`).
+- **Авто-синхронизация и офлайн-очередь:** `AppSettings.autoSyncEnabled` (default false) и
+  `autoSyncIntervalMinutes` (5–1440); `SyncController`: единый владелец таймера (`ref.listen` +
+  re-arm после meta), `Future<bool>? _inFlight` для параллельных `syncNow`, тихий режим без
+  busy/info/error и без UI-шума `login`, `_ensureSession`; `collectLocalSyncDocuments` в
+  репозитории (playlists с упорядоченными треками, favorites, settings/theme, реальные
+  `updated_at_ms`/`created_at_ms`), LWW-слияние с `sync_documents`, детерминированный FNV-1a
+  дайджест (`sync.lastPushDigest`), применение remote-документов в таблицы
+  (`applySyncedPlaylist`/`deleteSyncedPlaylist`/`applySyncedFavorite`/`deleteSyncedFavorite`),
+  статусы «Требуется вход в синхронизацию» / «Ошибка синхронизации · повторим позже»,
+  сохранение pending/ошибок в settings; карточка «Автосинхронизация» на экране синхронизации
+  (switch, интервалы 15/30/60/240, «Синхронизировать сейчас», статус/pending/ошибка);
+  `SyncAutoSyncHost` в `app_shell.dart` с `mounted`-проверками и `WidgetsBindingObserver`.
+  Тесты: `app/test/auto_sync_smart_playlist_test.dart` (20 тестов).
+- **Smart-плейлисты:** `app/lib/features/playlists/smart_rules.dart` (поля title/artist/album/
+  year/bpm/camelot/energy/explicit/duration_ms/favorite/played_recently, операторы contains/
+  not_contains/equals/greater_than/less_than/between, match all/any, JSON `schema_version:1`,
+  валидация ≤20 правил, оценка по трекам/фичам/избранному/истории); визуальный редактор в
+  `playlists_page.dart` (строки правил, match all/any, живой предпросмотр, ошибки, ключи
+  `playlist-smart-*`/`smart-*`), кэш контекста и `state.smartPreviews` в `PlaylistsController`;
+  совместимость legacy Wave (`LegacySmartRules`, `classifySmartRulesJson`,
+  `evaluateLegacySmartRules`, баннер `smart-legacy-banner` и заметки `smart-legacy-notes`,
+  перезапись JSON только по явному сохранению), Dart-оценка v1 в Wave `runSmartPlaylist`
+  (legacy по-прежнему через `smartPlaylistFilter`), явные ошибки правил
+  (`smart-rules-error`/`smart-errors`) и проверка `false` от `updatePlaylistSmartRules`.
+  Тесты: `app/test/smart_playlist_compat_test.dart` (8 тестов).
+- **Отмена загрузок:** `Downloader::download_cancellable` + публичный `wait_until_cancelled`
+  (`tokio::select!` на resolve и заголовках, чанковое локальное копирование с проверкой между
+  64 KiB чанками, очистка `.part` при отмене/ошибке); `core_api`: реестр по уникальному
+  `cancel_key` (`download_track_cancellable(request, mode, socks_port, cancel_key)`,
+  `download_cancel(cancel_key)`, `download_is_active(cancel_key)`), `download_track` остаётся
+  нерегистрируемым/неотменяемым (прекэш); `downloads_controller.dart`: уникальные ключи попыток
+  `row:<id>:<seq>`/`single:<id>:<seq>`, точная классификация `download cancelled`, поздняя
+  отмена/пауза после успешного коммита файла сохраняет `done`, pause → abort → `paused` →
+  resume с новым ключом; `downloads_queue_test.dart` обновлён под новую семантику. Тесты:
+  `app/test/download_cancel_cast_dial_test.dart`, Rust-тесты `downloader`/`core_api`.
+- **Cast DIAL:** `rust_core/crates/cast/src/dial.rs` (`DialApp`, `fetch_dial_apps`,
+  `dial_launch`, `DIAL_MAX_BODY_BYTES=64 KiB`, валидация имени 1..=64 ASCII-safe),
+  `core_api` (`cast_dial_apps`, `cast_dial_launch`, валидация http/https URL,
+  `cast_http_client().no_proxy()`), UI «DIAL-приложения» (`extensions-dial-refresh`,
+  `extensions-dial-payload`, `extensions-dial-app-<n>`), сброс `busy` при смене/очистке
+  устройства и ошибке; тесты `cast/tests/dial.rs`, `cast_dial_busy_test.dart` (4).
+- **Native Android TLS/LAN/виджет:** UniFFI-методы (`sync_*_tls`, `sync_probe_tls`,
+  `sync_spki_fingerprint_pem`, `lan_pairing_generate/parse`, `lan_server_start_authenticated`,
+  `lan_server_stop/pairing/set_state_json`, `lan_client_get_state_json/set_state_json/ping_json`);
+  `lan_server_start_authenticated` возвращает LAN-IP (UDP-детект без отправки пакетов, fallback
+  127.0.0.1) и сериализует stop-old/start-new/store под одним мьютексом с ретраем освобождения
+  порта; Kotlin `OmniCore`/`NativeSyncCodec`/`NativeScreens` (TLS-режим/SPKI-пин, «Проверить TLS»,
+  LAN-сервер HMAC+TLS, новый пейринг с перезапуском и каноническим сохранением, клиент Ping/
+  получить/отправить состояние), виджет `OmniWidgetProvider` + `widget_omni.xml` +
+  `omni_widget_info.xml` (`exported=false`, только `APPWIDGET_UPDATE` в фильтре, проверка
+  `isTrustedWidgetAction`, явные PendingIntent с `FLAG_IMMUTABLE`, prev/toggle/next,
+  `STOP_FOREGROUND_REMOVE` + отмена уведомления). Тесты JVM: `NativeSyncCodecTest` (10),
+  `OmniWidgetStateTest` (6), `LocalizationParityTest` (3) и существующие (всего 69).
+- **Версии:** Flutter `0.8.1+13`, native `13`/`0.8.1`, Rust workspace `0.8.1`,
+  `kBackupAppVersion='0.8.1'`.
+
+### 17.2. Проверки
+
+- `RUSTC_BOOTSTRAP=1 cargo xtask codegen` — `codegen: OK` (FRB `api.dart`/`frb_generated.dart`/
+  `core_api/frb_generated.rs`, UniFFI `omnimusic_uniffi.kt`).
+- `dart format app/lib app/test` — `Formatted 120 files (0 changed)`.
+- `flutter analyze --no-pub` (в `app/`) — `No issues found!`.
+- `flutter test --no-pub --concurrency=1` — `+232: All tests passed!` (3:23; новые:
+  `smart_playlist_compat_test` 8, `cast_dial_busy_test` 4, `auto_sync_smart_playlist_test` 20,
+  `mpd_consume_test`, `download_cancel_cast_dial_test`).
+- `cargo xtask check-all` — **20/20 PASS** (`check-all: ALL PASSED`), Rust — **494 теста** в 61
+  сьюте/бинаре, 0 failed; Flutter — 232 теста PASS; `flutter:analyze` PASS; `audit:empty-catch`,
+  `audit:gms-free`, `audit:no-python`, `audit:secrets`, `audit:skills`, `audit:structure`,
+  `audit:url-policy`, `db:migrations` — PASS.
+- Native Android: `gradlew :app:testDebugUnitTest --offline` — `BUILD SUCCESSFUL in 31s`,
+  10 сьютов, **69 JVM-тестов**, 0 failures/errors.
+- `cargo xtask bench --out target/bench-report.json` — `Overall: PASS (10/10 metrics within
+budget)`: wave generate 248.9 ms, rank_smart_replace 184.4 ms, SplitRouter 935.7 ns/op,
+  upsert 10k 926.0 ms, FTS5 0.265 ms.
+- `cargo xtask gms-audit` — `gms-audit: OK — no unauthorized Google Play Services / Firebase
+references`.
+
+### 17.3. Честные ограничения 0.8.1
+
+- **Flutter-локализация ru/en через ARB не внедрена**: интерфейс Flutter остаётся на русском,
+  native-строки ru/en готовы. **Распознавание с микрофона** не реализовано (радио-распознавание
+  через `fpcalc`/AcoustID работает как раньше).
+- **Smart-плейлисты legacy:** legacy-only поля Wave (`only_lossless`, `added_within_days`,
+  `not_played_within_days`, `isrc_present`, `limit`) не переносятся в v1 при сохранении — это
+  явно показывается баннером/заметками; до сохранения legacy JSON не меняется. Границы BPM при
+  конвертации в v1 используют `greater_than`/`less_than`/`between` (строгость на точном BPM
+  может отличаться от инклюзивной Rust-семантики); legacy-история читается с лимитом 100000.
+- **Синхронизация:** в живые таблицы применяются `playlists` (с треками), `favorites` и
+  `settings/theme`; прочие коллекции в `sync_documents` сохраняются и передаются как документы,
+  но не материализуются в специализированные таблицы.
+- **MPD `consume`:** при `consume+repeat one` завершённый трек удаляется и играет следующий (без
+  зацикливания одного трека); конец очереди при `consume` без `repeat all` останавливает
+  воспроизведение без Smart Autoplay.
+- **Native APK:** `.so` UniFFI пересобирается в release-пайплайне (cargo-ndk), локальные
+  JVM-тесты новые символы не загружают; виджет и LAN/TLS UI требуют приёмки на устройстве.
+- **Внешние ограничения:** нет устройства/DHU/AVRCP для живой приёмки; живой YouTube из РФ
+  недоступен; ручная визуальная проверка Windows-трея/хоткеев/HUD не выполнялась.

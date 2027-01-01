@@ -14,6 +14,7 @@
 //! wrapped by `core_api` (FRB) or `uniffi_bridge`.
 
 mod description;
+mod dial;
 mod error;
 mod renderer;
 mod server;
@@ -24,6 +25,10 @@ pub use description::{
     fetch_device_description, parse_device_description, DeviceDescription, UpnpService,
     DESCRIPTION_TIMEOUT,
 };
+pub use dial::{
+    dial_app_url, dial_apps_url, dial_launch, fetch_dial_apps, is_valid_dial_app_name,
+    parse_dial_apps, DialApp, DIAL_APP_NAME_MAX_LEN, DIAL_TIMEOUT,
+};
 pub use error::CastError;
 pub use renderer::{DlnaRenderer, TransportInfo, SOAP_TIMEOUT};
 pub use server::{content_type_for_name, detect_lan_ip, encode_path_segment, LocalMediaServer};
@@ -32,7 +37,8 @@ pub use soap::{
     xml_escape, AVTRANSPORT_SERVICE_TYPE,
 };
 pub use ssdp::{
-    build_msearch_request, discover_devices, discover_devices_at, discovery_target,
-    parse_ssdp_response, parse_ssdp_response_from, CastDevice, DISCOVERY_ADDR_ENV, M_SEARCH_DIAL,
-    M_SEARCH_MEDIA_RENDERER, SSDP_MAX_SENDS, SSDP_MULTICAST_ADDR, SSDP_RETRANSMIT_INTERVAL,
+    build_msearch_request, discover_devices, discover_devices_at, discover_dial_devices,
+    discovery_target, is_dial_device, parse_ssdp_response, parse_ssdp_response_from, CastDevice,
+    DISCOVERY_ADDR_ENV, M_SEARCH_DIAL, M_SEARCH_MEDIA_RENDERER, SSDP_MAX_SENDS,
+    SSDP_MULTICAST_ADDR, SSDP_RETRANSMIT_INTERVAL,
 };

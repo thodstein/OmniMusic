@@ -15,7 +15,18 @@ import '../../widgets/omni_artwork.dart';
 import '../../widgets/section_shelf.dart';
 import '../dsp/dsp_controller.dart';
 import '../player/player_controller.dart';
+import '../playlists/smart_rules.dart';
 import 'wave_controller.dart';
+
+String _smartPlaylistSummary(String? raw) {
+  if (!isRulesetV1Json(raw)) {
+    final trimmed = raw?.trim() ?? '';
+    return trimmed.isEmpty ? '{}' : trimmed;
+  }
+  final ruleset = SmartRuleset.tryDecodeStrict(raw);
+  if (ruleset == null) return 'Правила нового формата содержат ошибку';
+  return describeSmartRuleset(ruleset);
+}
 
 /// Curated one-tap «Моя волна» presets. Each preset sets mood, vocal mode and discovery
 /// ratio (and a sensible history window) so the tuner is usable without fine-tuning.
@@ -757,7 +768,9 @@ class _WavePageState extends ConsumerState<WavePage> {
                         decoration: const InputDecoration(
                           isDense: true,
                           labelText: 'Правила (JSON)',
-                          helperText: 'Необязательно: artist, only_lossless, min_bpm, max_bpm, limit',
+                          helperText:
+                              'Необязательно: artist, only_lossless, min_bpm, max_bpm, '
+                              'limit или новый формат (schema_version: 1)',
                           helperMaxLines: 2,
                         ),
                       ),
@@ -796,7 +809,11 @@ class _WavePageState extends ConsumerState<WavePage> {
                                 ),
                                 if (playlist.isSmart)
                                   Text(
-                                    playlist.smartRulesJson ?? '{}',
+                                    _smartPlaylistSummary(
+                                      playlist.smartRulesJson,
+                                    ),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       fontSize: 11,
                                       color: scheme.onSurfaceVariant,

@@ -213,6 +213,7 @@ class PlayerState {
     this.resolvedSourceId,
     this.shuffleEnabled = false,
     this.repeatMode = QueueRepeatMode.off,
+    this.consume = false,
     this.currentFavorite = false,
     this.quickMuted = false,
   });
@@ -229,6 +230,9 @@ class PlayerState {
 
   /// Queue wrap/replay behaviour at the end of the queue.
   final QueueRepeatMode repeatMode;
+
+  /// MPD-compatible consume mode: completed tracks are removed from the queue.
+  final bool consume;
 
   /// Source that actually produced the current stream (e.g. `youtube`, `preview`,
   /// `soundcloud`, `local`). Lets the UI show a «Превью 30 с» badge when the full track was
@@ -291,6 +295,7 @@ class PlayerState {
     bool clearResolvedSource = false,
     bool? shuffleEnabled,
     QueueRepeatMode? repeatMode,
+    bool? consume,
     bool? currentFavorite,
     bool? quickMuted,
   }) {
@@ -324,6 +329,7 @@ class PlayerState {
           : (resolvedSourceId ?? this.resolvedSourceId),
       shuffleEnabled: shuffleEnabled ?? this.shuffleEnabled,
       repeatMode: repeatMode ?? this.repeatMode,
+      consume: consume ?? this.consume,
       currentFavorite: currentFavorite ?? this.currentFavorite,
       quickMuted: quickMuted ?? this.quickMuted,
     );
@@ -601,14 +607,64 @@ class PlayerController extends Notifier<PlayerState> {
   }
 
   Future<void> _onCompleted() async {
+    // Capture the finished track before awaiting DB work: the user may switch tracks or
+    // replace the queue while the session is being finalized.
+    final generation = _playGeneration;
+    final finishedItem = state.current;
+    final finishedIndex = state.currentIndex;
     await _finalizeSession(completed: true);
+    if (generation != _playGeneration) return;
+    if (finishedItem == null ||
+        finishedIndex < 0 ||
+        finishedIndex >= state.queue.length) {
+      return;
+    }
+    final current = state.current;
+    if (state.currentIndex != finishedIndex ||
+        current == null ||
+        !identical(current, finishedItem) ||
+        current.id != finishedItem.id) {
+      // The queue moved on while finalizing: never remove another track.
+      return;
+    }
     if (state.sleepAfterTrack) {
       await _engine.pause();
       _clearSleep();
       return;
     }
-    final item = state.current;
-    if (item != null && state.repeatMode == QueueRepeatMode.one) {
+    final item = finishedItem;
+    if (state.consume && state.queue.isNotEmpty) {
+      // Consume takes precedence over repeat-one (MPD consume+single): the finished track is
+      // removed first; playback continues to the next remaining entry when one exists and
+      // stops when the queue has no next entry (repeat-all wraps around to index 0).
+      final queue = List<PlayerQueueItem>.of(state.queue)
+        ..removeAt(finishedIndex);
+      if (queue.isEmpty) {
+        state = state.copyWith(queue: const [], currentIndex: -1);
+        await _haltPlaybackAfterQueueEnd();
+        return;
+      }
+      var nextIndex = finishedIndex;
+      if (nextIndex >= queue.length) {
+        if (state.repeatMode == QueueRepeatMode.all) {
+          nextIndex = 0;
+        } else {
+          state = state.copyWith(
+            queue: List.unmodifiable(queue),
+            currentIndex: -1,
+          );
+          await _haltPlaybackAfterQueueEnd();
+          return;
+        }
+      }
+      state = state.copyWith(
+        queue: List.unmodifiable(queue),
+        currentIndex: nextIndex,
+      );
+      await _playCurrent();
+      return;
+    }
+    if (state.repeatMode == QueueRepeatMode.one) {
       await _engine.seek(Duration.zero);
       await _engine.resume();
       // Allow the next natural completion to advance the repeat loop again.
@@ -1979,6 +2035,12 @@ class PlayerController extends Notifier<PlayerState> {
     state = state.copyWith(repeatMode: mode);
   }
 
+  /// Enables/disables consume mode (MPD `consume`): completed tracks leave the queue.
+  void setConsume(bool value) {
+    if (state.consume == value) return;
+    state = state.copyWith(consume: value);
+  }
+
   Future<void> jumpTo(int index) async {
     if (index < 0 || index >= state.queue.length) return;
     if (index == state.currentIndex) {
@@ -1988,6 +2050,45 @@ class PlayerController extends Notifier<PlayerState> {
     await _finalizeSession(completed: false);
     state = state.copyWith(currentIndex: index, clearError: true);
     await _playCurrent();
+  }
+
+  /// Stops playback when the queue has no playable entry left while keeping the queue,
+  /// repeat and shuffle flags intact (used after MPD consume removes the last entry and when
+  /// the queue ends with repeat off). Mirrors the reset semantics of [stop].
+  Future<void> _haltPlaybackAfterQueueEnd() async {
+    _playGeneration++;
+    _precacheGeneration++;
+    _autoplayFailedAttempts = 0;
+    _resumeAfterInterruption = false;
+    _autoRetriesUsed = 0;
+    _awaitingPlaybackStart = false;
+    _currentLoaded = false;
+    _errorHandledGeneration = -1;
+    _clearShuffleRestore();
+    _sleepFadeTimer?.cancel();
+    _sleepFadeTimer = null;
+    _fadeRampTimer?.cancel();
+    _fadeRampTimer = null;
+    if (state.quickMuted) await _restoreVolumeAfterQuickMute();
+    _sidecarTrackId = null;
+    _sidecarRich = null;
+    await _finalizeSession(completed: false);
+    await _engine.stop();
+    _favoriteItemId = null;
+    _clearSleep();
+    if (!ref.mounted) return;
+    state = state.copyWith(
+      currentIndex: -1,
+      audio: const AudioSnapshot(),
+      clearError: true,
+      clearLyrics: true,
+      clearRichLyrics: true,
+      clearAiTranslation: true,
+      lyricsVisible: false,
+      clearResolvedSource: true,
+      currentFavorite: false,
+      quickMuted: false,
+    );
   }
 
   Future<void> stop() async {

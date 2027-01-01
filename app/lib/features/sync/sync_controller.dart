@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/app_settings.dart';
 import '../../core/core_bridge.dart';
 import '../../core/database/app_database_repo.dart';
 import '../../core/providers.dart';
@@ -34,6 +35,10 @@ class SyncState {
     this.busy = false,
     this.error,
     this.info,
+    this.lastSyncedAtMs,
+    this.pendingSync = false,
+    this.autoSyncStatus,
+    this.lastAutoSyncError,
   });
 
   final rust.SyncSession? session;
@@ -70,6 +75,18 @@ class SyncState {
   final String? error;
   final String? info;
 
+  /// Wall-clock time (ms) of the last successful pull/push sync (manual or automatic).
+  final int? lastSyncedAtMs;
+
+  /// True when there are unsynced local changes or the last push failed (offline queue).
+  final bool pendingSync;
+
+  /// Short human-readable status of the auto-sync loop.
+  final String? autoSyncStatus;
+
+  /// Error message of the last failed automatic sync attempt.
+  final String? lastAutoSyncError;
+
   SyncState copyWith({
     rust.SyncSession? session,
     rust.EncryptedSnapshot? snapshot,
@@ -92,6 +109,11 @@ class SyncState {
     bool? busy,
     String? error,
     String? info,
+    int? lastSyncedAtMs,
+    bool? pendingSync,
+    String? autoSyncStatus,
+    String? lastAutoSyncError,
+    bool clearLastAutoSyncError = false,
   }) => SyncState(
     session: session ?? this.session,
     snapshot: snapshot ?? this.snapshot,
@@ -112,22 +134,494 @@ class SyncState {
     busy: busy ?? this.busy,
     error: error,
     info: info ?? this.info,
+    lastSyncedAtMs: lastSyncedAtMs ?? this.lastSyncedAtMs,
+    pendingSync: pendingSync ?? this.pendingSync,
+    autoSyncStatus: autoSyncStatus ?? this.autoSyncStatus,
+    lastAutoSyncError: clearLastAutoSyncError
+        ? null
+        : (lastAutoSyncError ?? this.lastAutoSyncError),
   );
 }
 
 class SyncController extends Notifier<SyncState> {
+  static const _kLastPushAtMs = 'sync.lastPushAtMs';
+  static const _kLastPullAtMs = 'sync.lastPullAtMs';
+  static const _kLastSyncedAtMs = 'sync.lastSyncedAtMs';
+  static const _kLastPushMaxUpdatedAtMs = 'sync.lastPushMaxUpdatedAtMs';
+  static const _kLastPushCount = 'sync.lastPushCount';
+  static const _kLastPushDigest = 'sync.lastPushDigest';
+  static const _kPendingSync = 'sync.pending';
+  static const _kLastAutoSyncError = 'sync.lastAutoSyncError';
+
   late CoreBridge _bridge;
   late SecretStore _secrets;
+  Timer? _autoSyncTimer;
+  int _autoSyncGeneration = 0;
+  Future<bool>? _inFlight;
+  String? _savedServerUrl;
+  String? _savedUsername;
+  String? _savedPassword;
+  String? _lastPushDigest;
+  bool _persistedPending = false;
+  Future<void>? _metaLoad;
 
   @override
   SyncState build() {
     _bridge = ref.watch(coreBridgeProvider);
     _secrets = ref.watch(secretStoreProvider);
+    ref.listen<AppSettingsState>(appSettingsProvider, (previous, next) {
+      if (previous?.autoSyncEnabled != next.autoSyncEnabled ||
+          previous?.autoSyncIntervalMinutes != next.autoSyncIntervalMinutes) {
+        unawaited(startAutoSyncTimer());
+      }
+    });
     ref.onDispose(() {
       _jamTimer?.cancel();
       _jamTimer = null;
+      _autoSyncGeneration++;
+      _autoSyncTimer?.cancel();
+      _autoSyncTimer = null;
     });
+    final meta = _ensureMetaLoaded();
+    unawaited(
+      meta.then((_) {
+        if (!ref.mounted) return;
+        if (ref.read(appSettingsProvider).autoSyncEnabled) {
+          unawaited(startAutoSyncTimer());
+        }
+      }),
+    );
     return const SyncState();
+  }
+
+  Future<void> _ensureMetaLoaded() => _metaLoad ??= _restoreAutoSyncMeta();
+
+  Future<void> _restoreAutoSyncMeta() async {
+    try {
+      final db = ref.read(appDatabaseProvider);
+      final lastPush = _decodeIntSetting(await db.getSetting(_kLastPushAtMs));
+      final lastPull = _decodeIntSetting(await db.getSetting(_kLastPullAtMs));
+      final lastSynced = _decodeIntSetting(
+        await db.getSetting(_kLastSyncedAtMs),
+      );
+      final digest = _decodeStringSetting(
+        await db.getSetting(_kLastPushDigest),
+      );
+      final pending = _decodeBoolSetting(await db.getSetting(_kPendingSync));
+      final lastError = _decodeStringSetting(
+        await db.getSetting(_kLastAutoSyncError),
+      );
+      _lastPushDigest = digest;
+      _persistedPending = pending;
+      if (!ref.mounted) return;
+      final hasChanges = await _hasLocalChanges();
+      if (!ref.mounted) return;
+      state = state.copyWith(
+        lastSyncedAtMs: lastSynced ?? lastPush ?? lastPull,
+        pendingSync: pending || hasChanges,
+        clearLastAutoSyncError: lastError == null,
+        lastAutoSyncError: lastError,
+      );
+    } catch (error) {
+      // Persisted sync metadata is best-effort; defaults keep auto-sync usable.
+      if (ref.mounted) {
+        debugPrint(
+          'OmniMusic: sync metadata restore skipped: ${error.runtimeType}',
+        );
+      }
+    }
+  }
+
+  int? _decodeIntSetting(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is num) return decoded.toInt();
+      if (decoded is String) return int.tryParse(decoded.trim());
+    } on FormatException {
+      return int.tryParse(raw.trim());
+    }
+    return null;
+  }
+
+  bool _decodeBoolSetting(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return false;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is bool) return decoded;
+      if (decoded is num) return decoded != 0;
+      if (decoded is String) return decoded.trim() == 'true';
+    } on FormatException {
+      return raw.trim() == 'true';
+    }
+    return false;
+  }
+
+  String? _decodeStringSetting(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is String) return decoded.trim().isEmpty ? null : decoded;
+    } on FormatException {
+      final plain = raw.trim();
+      return plain.isEmpty ? null : plain;
+    }
+    final plain = raw.trim();
+    return plain.isEmpty ? null : plain;
+  }
+
+  Future<void> _writeSetting(String key, Object? value) async {
+    try {
+      await ref.read(appDatabaseProvider).setSetting(key, jsonEncode(value));
+    } catch (error) {
+      // Settings persistence is best-effort; the in-memory state still applies.
+      debugPrint(
+        'OmniMusic: sync setting persist skipped: ${error.runtimeType}',
+      );
+    }
+  }
+
+  /// Stable FNV-1a 64-bit digest (16-char hex) over sorted sync documents, covering the
+  /// payload too so edits within the same millisecond are still detected.
+  static String _digestDocuments(List<rust.SyncDocument> docs) {
+    final entries = <String>[
+      for (final doc in docs)
+        '${doc.collection}|${doc.entityId}|${doc.updatedAtMs}|'
+            '${doc.deleted ? 1 : 0}|${doc.payloadJson}',
+    ]..sort();
+    final mask = (BigInt.one << 64) - BigInt.one;
+    var hash = BigInt.parse('cbf29ce484222325', radix: 16);
+    final prime = BigInt.parse('100000001b3', radix: 16);
+    for (final entry in entries) {
+      for (final byte in utf8.encode(entry)) {
+        hash = (hash ^ BigInt.from(byte)) & mask;
+        hash = (hash * prime) & mask;
+      }
+      // Separator byte keeps concatenated entries unambiguous.
+      hash = (hash ^ BigInt.from(0x0a)) & mask;
+      hash = (hash * prime) & mask;
+    }
+    return hash.toRadixString(16).padLeft(16, '0');
+  }
+
+  /// Stored `sync_documents` merged (LWW) with live documents derived from the library
+  /// tables (playlists, playlist tracks, favorites, theme) so real local edits are synced.
+  Future<List<rust.SyncDocument>> _collectCurrentDocuments() async {
+    final db = ref.read(appDatabaseProvider);
+    final stored = await db.syncDocuments();
+    final live = await db.collectLocalSyncDocuments();
+    return _bridge.syncMergeDocuments(local: stored, remote: live);
+  }
+
+  /// Persists the merged documents into `sync_documents` and returns them.
+  Future<List<rust.SyncDocument>> _collectAndPersistDocuments() async {
+    final db = ref.read(appDatabaseProvider);
+    final docs = await _collectCurrentDocuments();
+    for (final doc in docs) {
+      await db.upsertSyncDocument(
+        doc.collection,
+        doc.entityId,
+        doc.payloadJson,
+        updatedAtMs: doc.updatedAtMs.toInt(),
+        deleted: doc.deleted,
+      );
+    }
+    return docs;
+  }
+
+  /// Records a successful push: digest, legacy max/count snapshot, timestamps and queue flag.
+  Future<void> _recordPushSuccess(
+    List<rust.SyncDocument> docs,
+    int nowMs, {
+    bool clearVisibleError = true,
+  }) async {
+    final db = ref.read(appDatabaseProvider);
+    final digest = _digestDocuments(docs);
+    final maxUpdated = await db.latestSyncDocumentUpdatedAtMs();
+    final count = await db.latestSyncDocumentCount();
+    _lastPushDigest = digest;
+    _persistedPending = false;
+    await _writeSetting(_kLastPushDigest, digest);
+    await _writeSetting(_kLastPushMaxUpdatedAtMs, maxUpdated);
+    await _writeSetting(_kLastPushCount, count);
+    await _writeSetting(_kLastPushAtMs, nowMs);
+    await _writeSetting(_kLastSyncedAtMs, nowMs);
+    await _writeSetting(_kPendingSync, false);
+    await _writeSetting(_kLastAutoSyncError, '');
+    if (ref.mounted) {
+      state = state.copyWith(
+        pendingSync: false,
+        lastSyncedAtMs: nowMs,
+        clearLastAutoSyncError: true,
+        error: clearVisibleError ? null : state.error,
+      );
+    }
+  }
+
+  /// True when the library currently differs from the last successfully pushed snapshot.
+  Future<bool> _hasLocalChanges() async {
+    final docs = await _collectCurrentDocuments();
+    final pushedDigest = _lastPushDigest;
+    if (pushedDigest == null) return docs.isNotEmpty;
+    return _digestDocuments(docs) != pushedDigest;
+  }
+
+  /// Recomputes the pending flag from live/stored sync documents vs the last push snapshot.
+  Future<bool> refreshPendingState() async {
+    await _ensureMetaLoaded();
+    try {
+      final pending = await _hasLocalChanges() || _persistedPending;
+      _persistedPending = pending;
+      if (ref.mounted) {
+        state = state.copyWith(pendingSync: pending, error: state.error);
+      }
+      await _writeSetting(_kPendingSync, pending);
+      return pending;
+    } catch (error) {
+      debugPrint('OmniMusic: sync pending check skipped: ${error.runtimeType}');
+      return state.pendingSync;
+    }
+  }
+
+  /// Loads saved sync server credentials from secure storage into memory.
+  Future<bool> loadSavedCredentials() async {
+    try {
+      final server = (await _secrets.read('sync.serverUrl') ?? '').trim();
+      final user = (await _secrets.read('sync.username') ?? '').trim();
+      final password = await _secrets.read('sync.password') ?? '';
+      _savedServerUrl = server;
+      _savedUsername = user;
+      _savedPassword = password;
+      return server.isNotEmpty && user.isNotEmpty && password.isNotEmpty;
+    } catch (error) {
+      debugPrint(
+        'OmniMusic: sync credentials load skipped: ${error.runtimeType}',
+      );
+      return false;
+    }
+  }
+
+  /// Whether secure storage holds a complete set of saved sync credentials.
+  Future<bool> hasSavedCredentials() async {
+    if ((_savedServerUrl ?? '').isEmpty ||
+        (_savedUsername ?? '').isEmpty ||
+        (_savedPassword ?? '').isEmpty) {
+      await loadSavedCredentials();
+    }
+    return (_savedServerUrl ?? '').isNotEmpty &&
+        (_savedUsername ?? '').isNotEmpty &&
+        (_savedPassword ?? '').isNotEmpty;
+  }
+
+  /// Last loaded sync server URL (from secure storage).
+  String? get savedServerUrl => _savedServerUrl;
+
+  /// Last loaded sync username (from secure storage).
+  String? get savedUsername => _savedUsername;
+
+  /// Whether the periodic auto-sync timer is currently armed.
+  bool get autoSyncTimerActive => _autoSyncTimer != null;
+
+  /// Stops the periodic auto-sync timer (no-op when it is not running).
+  void stopAutoSyncTimer() {
+    _autoSyncGeneration++;
+    _autoSyncTimer?.cancel();
+    _autoSyncTimer = null;
+  }
+
+  /// (Re)arms the periodic auto-sync timer from the persisted app settings.
+  ///
+  /// No timer is created unless auto-sync is enabled and credentials are saved.
+  Future<void> startAutoSyncTimer() async {
+    _autoSyncTimer?.cancel();
+    _autoSyncTimer = null;
+    final generation = ++_autoSyncGeneration;
+    final settings = ref.read(appSettingsProvider);
+    if (!settings.autoSyncEnabled) return;
+    if (!await hasSavedCredentials()) return;
+    if (!ref.mounted || generation != _autoSyncGeneration) return;
+    final latest = ref.read(appSettingsProvider);
+    if (!latest.autoSyncEnabled) return;
+    final minutes = latest.autoSyncIntervalMinutes.clamp(
+      kAutoSyncIntervalMinMinutes,
+      kAutoSyncIntervalMaxMinutes,
+    );
+    _autoSyncTimer = Timer.periodic(Duration(minutes: minutes), (_) {
+      unawaited(syncNow(silent: true));
+    });
+  }
+
+  /// Called when the app returns to the foreground: retries pending sync when auto-sync is on.
+  Future<void> onAppResumed() async {
+    final settings = ref.read(appSettingsProvider);
+    if (!settings.autoSyncEnabled) return;
+    if (!await hasSavedCredentials()) return;
+    await syncNow(silent: true);
+  }
+
+  /// Pulls the remote snapshot, merges it and pushes a fresh snapshot when local data
+  /// changed or a previous push failed. Never throws; failures stay queued as pending.
+  ///
+  /// Concurrent callers share the in-flight run and receive its result. Silent runs (timer,
+  /// app resume) never touch the busy flag, info or visible `error` banner.
+  Future<bool> syncNow({bool silent = false}) {
+    final existing = _inFlight;
+    if (existing != null) return existing;
+    late final Future<bool> run;
+    run = _performSyncNow(silent: silent).whenComplete(() {
+      if (identical(_inFlight, run)) _inFlight = null;
+    });
+    _inFlight = run;
+    return run;
+  }
+
+  Future<bool> _performSyncNow({required bool silent}) async {
+    await _ensureMetaLoaded();
+    if (!silent && ref.mounted) {
+      state = state.copyWith(
+        busy: true,
+        error: null,
+        clearLastAutoSyncError: true,
+      );
+    }
+    try {
+      final hasCreds = await hasSavedCredentials();
+      if (!hasCreds) {
+        final pending = await _safeHasLocalChanges() || _persistedPending;
+        _persistedPending = pending;
+        await _writeSetting(_kPendingSync, pending);
+        const message = 'Нет сохранённых учётных данных синхронизации';
+        await _writeSetting(_kLastAutoSyncError, message);
+        if (ref.mounted) {
+          state = state.copyWith(
+            busy: silent ? state.busy : false,
+            pendingSync: pending,
+            lastAutoSyncError: message,
+            autoSyncStatus: 'Синхронизация не настроена',
+            error: silent ? state.error : 'Синхронизация: $message',
+          );
+        }
+        return false;
+      }
+      final serverUrl = _savedServerUrl!.trim();
+      final username = _savedUsername!.trim();
+      final password = _savedPassword!;
+      final session = await _ensureSession(
+        serverUrl,
+        username,
+        password,
+        silent: silent,
+      );
+      if (!silent && ref.mounted) {
+        // Keep the busy flag held for the whole manual sync (pull + push).
+        state = state.copyWith(busy: true, error: state.error);
+      }
+      final (mode, proxyPort) = _route();
+      final (tlsMode, tlsPin) = await _tlsSettings();
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final remote = await _bridge.syncPullTls(
+        session: session,
+        tlsMode: tlsMode,
+        tlsPinSha256: tlsPin,
+        mode: mode,
+        socksPort: proxyPort,
+      );
+      if (remote != null) {
+        await _mergeRemote(username, password, remote);
+        await _writeSetting(_kLastPullAtMs, now);
+        if (ref.mounted) {
+          state = state.copyWith(snapshot: remote, error: state.error);
+        }
+      }
+      final localChanged = await _safeHasLocalChanges();
+      final shouldPush = _persistedPending || localChanged;
+      if (shouldPush) {
+        final docs = await _collectAndPersistDocuments();
+        final snapshot = _buildSnapshot(username, password, docs);
+        await _bridge.syncPushTls(
+          session: session,
+          snapshot: snapshot,
+          tlsMode: tlsMode,
+          tlsPinSha256: tlsPin,
+          mode: mode,
+          socksPort: proxyPort,
+        );
+        await _recordPushSuccess(docs, now, clearVisibleError: !silent);
+        if (ref.mounted) {
+          state = state.copyWith(
+            snapshot: snapshot,
+            error: silent ? state.error : null,
+          );
+        }
+      } else {
+        _persistedPending = false;
+        await _writeSetting(_kPendingSync, false);
+        await _writeSetting(_kLastAutoSyncError, '');
+        await _writeSetting(_kLastSyncedAtMs, now);
+        if (ref.mounted) {
+          state = state.copyWith(
+            pendingSync: false,
+            lastSyncedAtMs: now,
+            clearLastAutoSyncError: true,
+            error: silent ? state.error : null,
+          );
+        }
+      }
+      if (ref.mounted) {
+        state = state.copyWith(
+          busy: silent ? state.busy : false,
+          pendingSync: false,
+          lastSyncedAtMs: now,
+          clearLastAutoSyncError: true,
+          autoSyncStatus: shouldPush
+              ? 'Синхронизировано · снимок отправлен'
+              : 'Синхронизировано · изменений нет',
+          info: silent ? state.info : 'Синхронизация завершена',
+          error: silent ? state.error : null,
+        );
+      }
+      return true;
+    } catch (error) {
+      final message = '$error';
+      final lower = message.toLowerCase();
+      final isAuthFailure =
+          lower.contains('401') ||
+          lower.contains('unauthorized') ||
+          lower.contains('auth') ||
+          lower.contains('credentials');
+      final localChanged = await _safeHasLocalChanges();
+      if (!isAuthFailure) {
+        // Transient/network failure: keep the change queued for the next automatic retry.
+        _persistedPending = true;
+      }
+      final pending = localChanged || _persistedPending;
+      _persistedPending = pending;
+      await _writeSetting(_kPendingSync, pending);
+      await _writeSetting(_kLastAutoSyncError, message);
+      if (ref.mounted) {
+        state = state.copyWith(
+          busy: silent ? state.busy : false,
+          pendingSync: pending,
+          lastAutoSyncError: message,
+          autoSyncStatus: isAuthFailure
+              ? 'Требуется вход в синхронизацию'
+              : 'Ошибка синхронизации · повторим позже',
+          error: silent ? state.error : 'Синхронизация: $message',
+        );
+      }
+      return false;
+    }
+  }
+
+  Future<bool> _safeHasLocalChanges() async {
+    try {
+      return await _hasLocalChanges();
+    } catch (error) {
+      debugPrint(
+        'OmniMusic: sync local change check skipped: ${error.runtimeType}',
+      );
+      return false;
+    }
   }
 
   (rust.VpnMode, int?) _route() {
@@ -148,6 +642,9 @@ class SyncController extends Notifier<SyncState> {
     String username,
     String password,
   ) async {
+    _savedServerUrl = serverUrl.trim();
+    _savedUsername = username.trim();
+    _savedPassword = password;
     try {
       await _secrets.write('sync.serverUrl', serverUrl);
       await _secrets.write('sync.username', username);
@@ -268,10 +765,63 @@ class SyncController extends Notifier<SyncState> {
       );
       await _rememberCreds(serverUrl.trim(), username.trim(), password);
       state = state.copyWith(busy: false, info: 'Аккаунт синхронизации создан');
+      unawaited(startAutoSyncTimer());
       return true;
     } catch (error) {
       state = state.copyWith(busy: false, error: 'Регистрация: $error');
       return false;
+    }
+  }
+
+  /// Signs in without touching the UI state in silent mode (used by background auto-sync).
+  /// Public [login] keeps the visible busy/info/error behaviour.
+  Future<rust.SyncSession> _ensureSession(
+    String serverUrl,
+    String username,
+    String password, {
+    required bool silent,
+    bool forceLogin = false,
+  }) async {
+    final normalizedServer = serverUrl.trim();
+    final normalizedUser = username.trim();
+    final existing = state.session;
+    if (!forceLogin &&
+        existing != null &&
+        existing.username == normalizedUser &&
+        existing.serverUrl == normalizedServer) {
+      return existing;
+    }
+    if (!silent && ref.mounted) {
+      state = state.copyWith(busy: true, info: null, error: null);
+    }
+    final (vpnMode, proxyPort) = _route();
+    final (tlsMode, tlsPin) = await _tlsSettings();
+    try {
+      final session = await _bridge.syncLoginTls(
+        serverUrl: normalizedServer,
+        username: normalizedUser,
+        password: password,
+        tlsMode: tlsMode,
+        tlsPinSha256: tlsPin,
+        mode: vpnMode,
+        socksPort: proxyPort,
+      );
+      await _rememberCreds(normalizedServer, normalizedUser, password);
+      if (ref.mounted) {
+        state = state.copyWith(
+          session: session,
+          busy: silent ? state.busy : false,
+          info: silent ? state.info : 'Вход выполнен: ${session.username}',
+          error: state.error,
+        );
+      }
+      unawaited(startAutoSyncTimer());
+      return session;
+    } catch (error) {
+      if (!silent && ref.mounted) {
+        state = state.copyWith(busy: false, error: state.error);
+      }
+      rethrow;
     }
   }
 
@@ -280,28 +830,21 @@ class SyncController extends Notifier<SyncState> {
     String username,
     String password,
   ) async {
-    state = state.copyWith(busy: true, info: null);
-    final (vpnMode, proxyPort) = _route();
-    final (tlsMode, tlsPin) = await _tlsSettings();
+    if (ref.mounted) {
+      state = state.copyWith(busy: true, info: null, error: null);
+    }
     try {
-      final session = await _bridge.syncLoginTls(
-        serverUrl: serverUrl.trim(),
-        username: username.trim(),
-        password: password,
-        tlsMode: tlsMode,
-        tlsPinSha256: tlsPin,
-        mode: vpnMode,
-        socksPort: proxyPort,
+      return await _ensureSession(
+        serverUrl,
+        username,
+        password,
+        silent: false,
+        forceLogin: true,
       );
-      await _rememberCreds(serverUrl.trim(), username.trim(), password);
-      state = state.copyWith(
-        session: session,
-        busy: false,
-        info: 'Вход выполнен: ${session.username}',
-      );
-      return session;
     } catch (error) {
-      state = state.copyWith(busy: false, error: 'Вход: $error');
+      if (ref.mounted) {
+        state = state.copyWith(busy: false, error: 'Вход: $error');
+      }
       return null;
     }
   }
@@ -319,6 +862,77 @@ class SyncController extends Notifier<SyncState> {
     );
   }
 
+  /// Applies merged documents to the live library tables defensively: malformed payloads
+  /// are skipped, newer local rows are preserved and missing foreign keys are ignored.
+  Future<void> _applyMergedDocuments(List<rust.SyncDocument> merged) async {
+    final db = ref.read(appDatabaseProvider);
+    for (final doc in merged) {
+      try {
+        if (doc.collection == 'playlists') {
+          if (doc.deleted) {
+            await db.deleteSyncedPlaylist(doc.entityId);
+            continue;
+          }
+          final decoded = jsonDecode(doc.payloadJson);
+          if (decoded is! Map) continue;
+          final map = decoded.cast<String, dynamic>();
+          final name = map['name'];
+          if (name is! String || name.trim().isEmpty) continue;
+          List<({String trackId, int position, int addedAtMs})>? tracks;
+          final rawTracks = map['tracks'];
+          if (rawTracks is List) {
+            tracks = <({String trackId, int position, int addedAtMs})>[];
+            for (final entry in rawTracks) {
+              if (entry is! Map) continue;
+              final trackId = entry['track_id'];
+              if (trackId is! String || trackId.trim().isEmpty) continue;
+              final position = entry['position'];
+              final addedAt = entry['added_at_ms'];
+              tracks.add((
+                trackId: trackId.trim(),
+                position: position is num ? position.toInt() : tracks.length,
+                addedAtMs: addedAt is num
+                    ? addedAt.toInt()
+                    : doc.updatedAtMs.toInt(),
+              ));
+            }
+          }
+          final description = map['description'];
+          final smartRules = map['smart_rules_json'];
+          final isSmart = map['is_smart'];
+          await db.applySyncedPlaylist(
+            id: doc.entityId,
+            name: name.trim(),
+            description: description is String ? description : null,
+            isSmart: isSmart == true || isSmart == 1,
+            smartRulesJson: smartRules is String ? smartRules : null,
+            updatedAtMs: doc.updatedAtMs.toInt(),
+            tracks: tracks,
+          );
+        } else if (doc.collection == 'favorites') {
+          if (doc.deleted) {
+            await db.deleteSyncedFavorite(doc.entityId);
+            continue;
+          }
+          var createdAtMs = doc.updatedAtMs.toInt();
+          final decoded = jsonDecode(doc.payloadJson);
+          if (decoded is Map && decoded['created_at_ms'] is num) {
+            createdAtMs = (decoded['created_at_ms'] as num).toInt();
+          }
+          await db.applySyncedFavorite(
+            trackId: doc.entityId,
+            createdAtMs: createdAtMs,
+          );
+        }
+      } catch (error) {
+        // Mutated/foreign payloads must never break sync or crash the app.
+        debugPrint(
+          'OmniMusic: sync document apply skipped: ${error.runtimeType}',
+        );
+      }
+    }
+  }
+
   Future<int> _mergeRemote(
     String username,
     String password,
@@ -330,7 +944,9 @@ class SyncController extends Notifier<SyncState> {
       snapshot: snapshot,
     );
     final db = ref.read(appDatabaseProvider);
-    final local = await db.syncDocuments();
+    final stored = await db.syncDocuments();
+    final live = await db.collectLocalSyncDocuments();
+    final local = _bridge.syncMergeDocuments(local: stored, remote: live);
     final merged = _bridge.syncMergeDocuments(local: local, remote: remote);
     for (final doc in merged) {
       await db.upsertSyncDocument(
@@ -341,11 +957,12 @@ class SyncController extends Notifier<SyncState> {
         deleted: doc.deleted,
       );
     }
+    await _applyMergedDocuments(merged);
     return merged.length;
   }
 
   Future<void> push(String serverUrl, String username, String password) async {
-    state = state.copyWith(busy: true, info: null);
+    state = state.copyWith(busy: true, info: null, error: null);
     try {
       var session = state.session;
       if (session == null ||
@@ -354,12 +971,8 @@ class SyncController extends Notifier<SyncState> {
         session = await login(serverUrl, username, password);
         if (session == null) return;
       }
-      final db = ref.read(appDatabaseProvider);
-      final snapshot = _buildSnapshot(
-        username.trim(),
-        password,
-        await db.syncDocuments(),
-      );
+      final docs = await _collectAndPersistDocuments();
+      final snapshot = _buildSnapshot(username.trim(), password, docs);
       final (mode, proxyPort) = _route();
       final (tlsMode, tlsPin) = await _tlsSettings();
       await _bridge.syncPushTls(
@@ -370,18 +983,33 @@ class SyncController extends Notifier<SyncState> {
         mode: mode,
         socksPort: proxyPort,
       );
-      state = state.copyWith(
-        snapshot: snapshot,
-        busy: false,
-        info: 'Снимок отправлен на сервер',
-      );
+      await _recordPushSuccess(docs, DateTime.now().millisecondsSinceEpoch);
+      if (ref.mounted) {
+        state = state.copyWith(
+          snapshot: snapshot,
+          busy: false,
+          info: 'Снимок отправлен на сервер',
+          error: null,
+        );
+      }
     } catch (error) {
-      state = state.copyWith(busy: false, error: 'Отправка: $error');
+      final message = '$error';
+      _persistedPending = true;
+      await _writeSetting(_kPendingSync, true);
+      await _writeSetting(_kLastAutoSyncError, message);
+      if (ref.mounted) {
+        state = state.copyWith(
+          busy: false,
+          pendingSync: true,
+          lastAutoSyncError: message,
+          error: 'Отправка: $message',
+        );
+      }
     }
   }
 
   Future<void> pull(String serverUrl, String username, String password) async {
-    state = state.copyWith(busy: true, info: null);
+    state = state.copyWith(busy: true, info: null, error: null);
     try {
       var session = state.session;
       if (session == null ||
@@ -404,11 +1032,18 @@ class SyncController extends Notifier<SyncState> {
         return;
       }
       final merged = await _mergeRemote(username.trim(), password, snapshot);
-      state = state.copyWith(
-        snapshot: snapshot,
-        busy: false,
-        info: 'Получено документов после слияния: $merged',
-      );
+      final pending = await _safeHasLocalChanges() || _persistedPending;
+      _persistedPending = pending;
+      await _writeSetting(_kPendingSync, pending);
+      if (ref.mounted) {
+        state = state.copyWith(
+          snapshot: snapshot,
+          busy: false,
+          pendingSync: pending,
+          info: 'Получено документов после слияния: $merged',
+          error: null,
+        );
+      }
     } catch (error) {
       state = state.copyWith(busy: false, error: 'Получение: $error');
     }
@@ -431,7 +1066,9 @@ class SyncController extends Notifier<SyncState> {
         mode: mode,
         socksPort: proxyPort,
       );
+      stopAutoSyncTimer();
       await _secrets.delete('sync.password');
+      _savedPassword = '';
       state = state.copyWith(info: 'Сессия закрыта');
     } catch (error) {
       state = state.copyWith(error: 'Выход: $error');
@@ -445,14 +1082,10 @@ class SyncController extends Notifier<SyncState> {
     String syncUser,
     String syncPassword,
   ) async {
-    state = state.copyWith(busy: true, info: null);
+    state = state.copyWith(busy: true, info: null, error: null);
     try {
-      final db = ref.read(appDatabaseProvider);
-      final snapshot = _buildSnapshot(
-        syncUser,
-        syncPassword,
-        await db.syncDocuments(),
-      );
+      final docs = await _collectAndPersistDocuments();
+      final snapshot = _buildSnapshot(syncUser, syncPassword, docs);
       final (mode, proxyPort) = _route();
       await _bridge.syncWebdavPut(
         url: url.trim(),
@@ -462,13 +1095,28 @@ class SyncController extends Notifier<SyncState> {
         mode: mode,
         socksPort: proxyPort,
       );
-      state = state.copyWith(
-        snapshot: snapshot,
-        busy: false,
-        info: 'WebDAV: снимок загружен',
-      );
+      await _recordPushSuccess(docs, DateTime.now().millisecondsSinceEpoch);
+      if (ref.mounted) {
+        state = state.copyWith(
+          snapshot: snapshot,
+          busy: false,
+          info: 'WebDAV: снимок загружен',
+          error: null,
+        );
+      }
     } catch (error) {
-      state = state.copyWith(busy: false, error: 'WebDAV PUT: $error');
+      final message = '$error';
+      _persistedPending = true;
+      await _writeSetting(_kPendingSync, true);
+      await _writeSetting(_kLastAutoSyncError, message);
+      if (ref.mounted) {
+        state = state.copyWith(
+          busy: false,
+          pendingSync: true,
+          lastAutoSyncError: message,
+          error: 'WebDAV PUT: $message',
+        );
+      }
     }
   }
 
@@ -479,7 +1127,7 @@ class SyncController extends Notifier<SyncState> {
     String syncUser,
     String syncPassword,
   ) async {
-    state = state.copyWith(busy: true, info: null);
+    state = state.copyWith(busy: true, info: null, error: null);
     try {
       final (mode, proxyPort) = _route();
       final snapshot = await _bridge.syncWebdavGet(
@@ -490,11 +1138,18 @@ class SyncController extends Notifier<SyncState> {
         socksPort: proxyPort,
       );
       final merged = await _mergeRemote(syncUser, syncPassword, snapshot);
-      state = state.copyWith(
-        snapshot: snapshot,
-        busy: false,
-        info: 'WebDAV: слияние, документов: $merged',
-      );
+      final pending = await _safeHasLocalChanges() || _persistedPending;
+      _persistedPending = pending;
+      await _writeSetting(_kPendingSync, pending);
+      if (ref.mounted) {
+        state = state.copyWith(
+          snapshot: snapshot,
+          busy: false,
+          pendingSync: pending,
+          info: 'WebDAV: слияние, документов: $merged',
+          error: null,
+        );
+      }
     } catch (error) {
       state = state.copyWith(busy: false, error: 'WebDAV GET: $error');
     }
@@ -509,14 +1164,10 @@ class SyncController extends Notifier<SyncState> {
     String syncUser,
     String syncPassword,
   ) async {
-    state = state.copyWith(busy: true, info: null);
+    state = state.copyWith(busy: true, info: null, error: null);
     try {
-      final db = ref.read(appDatabaseProvider);
-      final snapshot = _buildSnapshot(
-        syncUser,
-        syncPassword,
-        await db.syncDocuments(),
-      );
+      final docs = await _collectAndPersistDocuments();
+      final snapshot = _buildSnapshot(syncUser, syncPassword, docs);
       final (mode, proxyPort) = _route();
       await _bridge.syncGithubPut(
         token: token.trim(),
@@ -530,13 +1181,28 @@ class SyncController extends Notifier<SyncState> {
         mode: mode,
         socksPort: proxyPort,
       );
-      state = state.copyWith(
-        snapshot: snapshot,
-        busy: false,
-        info: 'GitHub: снимок загружен',
-      );
+      await _recordPushSuccess(docs, DateTime.now().millisecondsSinceEpoch);
+      if (ref.mounted) {
+        state = state.copyWith(
+          snapshot: snapshot,
+          busy: false,
+          info: 'GitHub: снимок загружен',
+          error: null,
+        );
+      }
     } catch (error) {
-      state = state.copyWith(busy: false, error: 'GitHub PUT: $error');
+      final message = '$error';
+      _persistedPending = true;
+      await _writeSetting(_kPendingSync, true);
+      await _writeSetting(_kLastAutoSyncError, message);
+      if (ref.mounted) {
+        state = state.copyWith(
+          busy: false,
+          pendingSync: true,
+          lastAutoSyncError: message,
+          error: 'GitHub PUT: $message',
+        );
+      }
     }
   }
 
@@ -547,7 +1213,7 @@ class SyncController extends Notifier<SyncState> {
     String syncUser,
     String syncPassword,
   ) async {
-    state = state.copyWith(busy: true, info: null);
+    state = state.copyWith(busy: true, info: null, error: null);
     try {
       final (mode, proxyPort) = _route();
       final snapshot = await _bridge.syncGithubGet(
@@ -558,11 +1224,18 @@ class SyncController extends Notifier<SyncState> {
         socksPort: proxyPort,
       );
       final merged = await _mergeRemote(syncUser, syncPassword, snapshot);
-      state = state.copyWith(
-        snapshot: snapshot,
-        busy: false,
-        info: 'GitHub: слияние, документов: $merged',
-      );
+      final pending = await _safeHasLocalChanges() || _persistedPending;
+      _persistedPending = pending;
+      await _writeSetting(_kPendingSync, pending);
+      if (ref.mounted) {
+        state = state.copyWith(
+          snapshot: snapshot,
+          busy: false,
+          pendingSync: pending,
+          info: 'GitHub: слияние, документов: $merged',
+          error: null,
+        );
+      }
     } catch (error) {
       state = state.copyWith(busy: false, error: 'GitHub GET: $error');
     }

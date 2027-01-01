@@ -74,6 +74,49 @@ Metrolist, Namida, SimpMusic, OuterTune, MusicPod):
   (tag `v0.3.0`). Внешние ограничения: устройство/DHU/AVRCP, `ffmpeg`/`fpcalc`/AcoustID key,
   бенчмарки 10k, пользовательские ключи Last.fm, упрощённый native OPML/плейлисты.
 
+## 0.8.1 — закрытие хвостов 0.8.0: авто-синхронизация, Smart-редактор, отмена загрузок, DIAL, native TLS/LAN и виджет (2027-01-01)
+
+Цель: закрыть честный список ограничений 0.8.0, кроме Flutter-локализации ARB и распознавания с
+микрофона, и устранить находки ревью.
+
+- **MPD `consume`:** `PlayerState.consume`/`setConsume`, удаление завершённого трека в
+  `_onCompleted` с защитой от гонки (`_playGeneration`/индекс до `await _finalizeSession`),
+  repeat all/one, полный сброс состояния при опустении очереди (`_haltPlaybackAfterQueueEnd`),
+  команда MPD `flags consume`; тесты `mpd_consume_test.dart`.
+- **Авто-синхронизация:** `AppSettings.autoSyncEnabled/autoSyncIntervalMinutes`, таймер и повтор
+  при возобновлении в `SyncController` (единый владелец — контроллер), `Future<bool>? _inFlight`
+  для параллельных `syncNow`, тихий режим без UI-шума; снимок из живых таблиц
+  (`collectLocalSyncDocuments`: playlists с треками, favorites, settings/theme) + LWW-слияние
+  с `sync_documents`, дайджест FNV-1a `sync.lastPushDigest`, применение remote-документов в
+  таблицы (`applySyncedPlaylist`/`applySyncedFavorite`/удаления), статусы ошибок/авторизации;
+  карточка «Автосинхронизация» на экране синхронизации; тесты `auto_sync_smart_playlist_test.dart`.
+- **Smart-плейлисты:** `smart_rules.dart` (поля/операторы/JSON v1/валидация/оценка), визуальный
+  редактор в `playlists_page.dart` (match all/any, строки правил, живой предпросмотр, ошибки),
+  кэш контекста и превью в `PlaylistsController`; совместимость с legacy Wave-правилами
+  (`LegacySmartRules`, `evaluateLegacySmartRules`, баннер и заметки, преобразование в v1 только
+  по сохранению), Dart-оценка v1 в Wave «Подобрать»; тесты `smart_playlist_compat_test.dart`.
+- **Отмена загрузок:** `Downloader::download_cancellable` (select на заголовках, чанковое
+  копирование, очистка `.part`), реестр в `core_api` по уникальному `cancel_key`
+  (`download_track_cancellable`, `download_cancel(cancel_key)`, `download_is_active`), неизменный
+  `download_track` для прекэша; контроллер использует ключи попыток, точная классификация
+  `download cancelled`, поздняя отмена/пауза не скрывает готовый файл; тесты Rust и Flutter.
+- **Cast DIAL:** `cast/src/dial.rs` (`fetch_dial_apps`, `dial_launch`, лимит тела 64 КБ,
+  валидация имени/URL), `core_api` (`cast_dial_apps`, `cast_dial_launch`, `no_proxy`), UI
+  «DIAL-приложения» в «Расширениях» и сброс busy при смене устройства.
+- **Native Android:** UniFFI TLS/LAN (`sync_*_tls`, `sync_probe_tls`, `sync_spki_fingerprint_pem`,
+  `lan_pairing_*`, `lan_server_start_authenticated` с LAN-IP и сериализацией start/stop,
+  `lan_server_set_state_json`, `lan_client_*`), Kotlin-обёртки и экран синхронизации
+  (TLS-режим/SPKI-пин, LAN-сервер/клиент, Ping, получить/отправить состояние), виджет
+  `OmniWidgetProvider` + `widget_omni.xml` (`exported=false`, фильтрация transport-действий,
+  `STOP_FOREGROUND_REMOVE`), JVM-тесты `NativeSyncCodecTest`/`OmniWidgetStateTest`.
+- **Проверки 0.8.1:** `cargo xtask check-all` — **20/20 PASS** (Rust 494 теста в 61 сьюте,
+  Flutter 232 теста, analyze без замечаний); native `gradlew :app:testDebugUnitTest` —
+  **BUILD SUCCESSFUL** (69 JVM-тестов, 10 сьютов); `cargo xtask bench` — 10/10 метрик; релиз
+  `0.8.1` (tag `v0.8.1`); доказательства — `docs/VERIFICATION.md` §17.
+- **Остаётся невыполненным (честно):** Flutter-локализация ru/en через ARB (UI на русском,
+  native ru/en готов), распознавание с микрофона; внешние ограничения — устройство/DHU/AVRCP,
+  живой YouTube из РФ, ручная визуальная проверка Windows-трея/HUD.
+
 ## 0.8.0 — экосистема и полный плеер: плагины, Cast/Discord/MPD, лирика 2.0, загрузки 2.0 (2027-01-01)
 
 Повод: «Доделывай все полностью, потом проверь на заглушки и все исправь, мне нужно полностью

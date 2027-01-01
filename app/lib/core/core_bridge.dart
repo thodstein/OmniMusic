@@ -131,11 +131,28 @@ abstract class CoreBridge {
     socksPort: socksPort,
   );
 
+  /// Non-cancellable download used by Smart Pre-cache and legacy callers. It never registers a
+  /// cancellation key, so no [downloadCancel] call can abort it.
   Future<rust.DownloadOutcome> downloadTrack({
     required rust.DownloadRequest request,
     required rust.VpnMode mode,
     int? socksPort,
   }) => rust.downloadTrack(request: request, mode: mode, socksPort: socksPort);
+
+  /// Download registered under [cancelKey] so [downloadCancel] with the same key aborts only
+  /// this call (never a concurrent download of the same track under another key).
+  Future<rust.DownloadOutcome> downloadTrackCancellable({
+    required rust.DownloadRequest request,
+    required rust.VpnMode mode,
+    int? socksPort,
+    required String cancelKey,
+  }) => downloadTrack(request: request, mode: mode, socksPort: socksPort);
+
+  /// Requests cancellation of the in-flight cancellable download registered under [cancelKey].
+  void downloadCancel({required String cancelKey}) {}
+
+  /// Reports whether the core has a registered cancellable download under [cancelKey].
+  bool downloadIsActive({required String cancelKey}) => false;
 
   Future<List<rust.CanonicalTrack>> opensubsonicSearch({
     required String baseUrl,
@@ -1015,6 +1032,17 @@ abstract class CoreBridge {
     String argsJson = '{}',
   }) async => throw StateError('Cast is unavailable');
 
+  /// Lists DIAL applications for a device (`locationUrl` is its SSDP LOCATION).
+  /// Returns a JSON array of application names.
+  Future<String> castDialApps({required String locationUrl}) async => '[]';
+
+  /// Launches a DIAL application, optionally with a text/plain launch payload.
+  Future<String> castDialLaunch({
+    required String locationUrl,
+    required String app,
+    String? payload,
+  }) async => '{}';
+
   bool discordAvailable() => false;
   Future<void> discordConfigure({
     required String clientId,
@@ -1275,6 +1303,27 @@ abstract class CoreBridge {
 
 /// Production implementation backed by the Rust core (`core_api`).
 class NativeCoreBridge extends CoreBridge {
+  @override
+  Future<rust.DownloadOutcome> downloadTrackCancellable({
+    required rust.DownloadRequest request,
+    required rust.VpnMode mode,
+    int? socksPort,
+    required String cancelKey,
+  }) => rust.downloadTrackCancellable(
+    request: request,
+    mode: mode,
+    socksPort: socksPort,
+    cancelKey: cancelKey,
+  );
+
+  @override
+  void downloadCancel({required String cancelKey}) =>
+      rust.downloadCancel(cancelKey: cancelKey);
+
+  @override
+  bool downloadIsActive({required String cancelKey}) =>
+      rust.downloadIsActive(cancelKey: cancelKey);
+
   @override
   Future<String> initCrashGuard(String logDir) =>
       rust.initCrashGuard(logDir: logDir);
@@ -1640,6 +1689,18 @@ class NativeCoreBridge extends CoreBridge {
     action: action,
     argsJson: argsJson,
   );
+
+  @override
+  Future<String> castDialApps({required String locationUrl}) =>
+      rust.castDialApps(locationUrl: locationUrl);
+
+  @override
+  Future<String> castDialLaunch({
+    required String locationUrl,
+    required String app,
+    String? payload,
+  }) =>
+      rust.castDialLaunch(locationUrl: locationUrl, app: app, payload: payload);
 
   @override
   bool discordAvailable() => rust.discordAvailable();

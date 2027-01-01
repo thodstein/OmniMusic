@@ -773,7 +773,25 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_import_parse_json(
     ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_client_get_state_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_client_ping_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_client_set_state_json(
+    ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_discover(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_pairing_generate(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_pairing_parse(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_server_pairing(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_server_set_state_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_server_start_authenticated(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_server_stop(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_lastfm_auth(
     ): Int
@@ -871,15 +889,29 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_login_json(
     ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_login_json_tls(
+    ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_logout_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_logout_json_tls(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_merge_documents_json(
     ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_probe_tls(
+    ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_pull_json(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_pull_json_tls(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_push_json(
     ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_push_json_tls(
+    ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_register(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_register_tls(
+    ): Int
+    external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_spki_fingerprint_pem(
     ): Int
     external fun uniffi_omnimusic_uniffi_checksum_method_nativecore_tags_read_json(
     ): Int
@@ -980,8 +1012,26 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_import_parse_json(`ptr`: Long,`input`: RustBuffer.ByValue,`sourceHint`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lan_client_get_state_json(`ptr`: Long,`addr`: RustBuffer.ByValue,`pairingJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lan_client_ping_json(`ptr`: Long,`addr`: RustBuffer.ByValue,`pairingJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lan_client_set_state_json(`ptr`: Long,`addr`: RustBuffer.ByValue,`stateJson`: RustBuffer.ByValue,`pairingJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lan_discover(`ptr`: Long,`timeoutMs`: Long,`port`: Short,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lan_pairing_generate(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lan_pairing_parse(`ptr`: Long,`pairingJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lan_server_pairing(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lan_server_set_state_json(`ptr`: Long,`stateJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lan_server_start_authenticated(`ptr`: Long,`port`: Short,`initialJson`: RustBuffer.ByValue,`pairingJson`: RustBuffer.ByValue,`bindLan`: Byte,`useTls`: Byte,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lan_server_stop(`ptr`: Long,uniffi_out_err: Pointer, 
+    ): Byte
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lastfm_auth(`ptr`: Long,`apiKey`: RustBuffer.ByValue,`apiSecret`: RustBuffer.ByValue,`username`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_lastfm_love(`ptr`: Long,`apiKey`: RustBuffer.ByValue,`apiSecret`: RustBuffer.ByValue,`sessionKey`: RustBuffer.ByValue,`artist`: RustBuffer.ByValue,`title`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1078,16 +1128,30 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_sync_login_json(`ptr`: Long,`serverUrl`: RustBuffer.ByValue,`username`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_sync_login_json_tls(`ptr`: Long,`serverUrl`: RustBuffer.ByValue,`username`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,`tlsMode`: RustBuffer.ByValue,`tlsPinSha256`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_sync_logout_json(`ptr`: Long,`sessionJson`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_sync_logout_json_tls(`ptr`: Long,`sessionJson`: RustBuffer.ByValue,`tlsMode`: RustBuffer.ByValue,`tlsPinSha256`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_sync_merge_documents_json(`ptr`: Long,`localJson`: RustBuffer.ByValue,`remoteJson`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_sync_probe_tls(`ptr`: Long,`serverUrl`: RustBuffer.ByValue,`tlsMode`: RustBuffer.ByValue,`tlsPinSha256`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_sync_pull_json(`ptr`: Long,`sessionJson`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_sync_pull_json_tls(`ptr`: Long,`sessionJson`: RustBuffer.ByValue,`tlsMode`: RustBuffer.ByValue,`tlsPinSha256`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_sync_push_json(`ptr`: Long,`sessionJson`: RustBuffer.ByValue,`snapshotJson`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_sync_push_json_tls(`ptr`: Long,`sessionJson`: RustBuffer.ByValue,`snapshotJson`: RustBuffer.ByValue,`tlsMode`: RustBuffer.ByValue,`tlsPinSha256`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_sync_register(`ptr`: Long,`serverUrl`: RustBuffer.ByValue,`username`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Unit
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_sync_register_tls(`ptr`: Long,`serverUrl`: RustBuffer.ByValue,`username`: RustBuffer.ByValue,`password`: RustBuffer.ByValue,`tlsMode`: RustBuffer.ByValue,`tlsPinSha256`: RustBuffer.ByValue,`mode`: RustBuffer.ByValue,`socksPort`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Unit
+    external fun uniffi_omnimusic_uniffi_fn_method_nativecore_sync_spki_fingerprint_pem(`ptr`: Long,`pem`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_tags_read_json(`ptr`: Long,`path`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_omnimusic_uniffi_fn_method_nativecore_tags_write_json(`ptr`: Long,`path`: RustBuffer.ByValue,`tagsJson`: RustBuffer.ByValue,`coverPath`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -1297,7 +1361,34 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_import_parse_json() and 0xFFFF) != 10904) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_client_get_state_json() and 0xFFFF) != 37650) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_client_ping_json() and 0xFFFF) != 55220) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_client_set_state_json() and 0xFFFF) != 24259) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_discover() and 0xFFFF) != 15958) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_pairing_generate() and 0xFFFF) != 47090) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_pairing_parse() and 0xFFFF) != 14640) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_server_pairing() and 0xFFFF) != 23569) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_server_set_state_json() and 0xFFFF) != 38531) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_server_start_authenticated() and 0xFFFF) != 15372) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_lan_server_stop() and 0xFFFF) != 58649) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_lastfm_auth() and 0xFFFF) != 33774) {
@@ -1444,19 +1535,40 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_login_json() and 0xFFFF) != 33990) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_login_json_tls() and 0xFFFF) != 8528) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_logout_json() and 0xFFFF) != 25440) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_logout_json_tls() and 0xFFFF) != 43054) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_merge_documents_json() and 0xFFFF) != 64762) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_probe_tls() and 0xFFFF) != 57860) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_pull_json() and 0xFFFF) != 22194) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_pull_json_tls() and 0xFFFF) != 36525) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_push_json() and 0xFFFF) != 25506) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_push_json_tls() and 0xFFFF) != 65372) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_register() and 0xFFFF) != 48292) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_register_tls() and 0xFFFF) != 9394) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_sync_spki_fingerprint_pem() and 0xFFFF) != 32201) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_omnimusic_uniffi_checksum_method_nativecore_tags_read_json() and 0xFFFF) != 6625) {
@@ -2092,9 +2204,60 @@ public interface NativeCoreInterface {
     fun `importParseJson`(`input`: kotlin.String, `sourceHint`: kotlin.String?): kotlin.String
     
     /**
+     * Fetches the playback state from a paired LAN peer (returns the state JSON).
+     */
+    fun `lanClientGetStateJson`(`addr`: kotlin.String, `pairingJson`: kotlin.String): kotlin.String
+    
+    /**
+     * NTP-style clock sample to a paired LAN peer (returns `{rtt_ms, offset_ms, server_time_ms}`).
+     */
+    fun `lanClientPingJson`(`addr`: kotlin.String, `pairingJson`: kotlin.String): kotlin.String
+    
+    /**
+     * Pushes playback state to a paired LAN peer and returns the accepted state JSON
+     * (last-write-wins: an older `updated_at_ms` keeps the peer's state).
+     */
+    fun `lanClientSetStateJson`(`addr`: kotlin.String, `stateJson`: kotlin.String, `pairingJson`: kotlin.String): kotlin.String
+    
+    /**
      * Discovers LAN peers (HTTP-less discovery responder).
      */
     fun `lanDiscover`(`timeoutMs`: kotlin.ULong, `port`: kotlin.UShort): List<kotlin.String>
+    
+    /**
+     * Generates a LAN pairing payload JSON `{peerId, lanToken, certFingerprint?}`.
+     */
+    fun `lanPairingGenerate`(): kotlin.String
+    
+    /**
+     * Parses and normalizes a pairing payload JSON.
+     */
+    fun `lanPairingParse`(`pairingJson`: kotlin.String): kotlin.String
+    
+    /**
+     * Current pairing JSON of the running LAN server (includes the TLS fingerprint when on).
+     */
+    fun `lanServerPairing`(): kotlin.String?
+    
+    /**
+     * Updates the state served by the running LAN server (errors when the server is stopped).
+     */
+    fun `lanServerSetStateJson`(`stateJson`: kotlin.String)
+    
+    /**
+     * Starts the LAN/Handoff server with HMAC pairing auth and optional TLS. Returns JSON
+     * `{addr, pairing}` (the pairing carries the certificate fingerprint when TLS is enabled).
+     *
+     * With `bind_lan` the server binds `0.0.0.0` and `addr` advertises the first routable LAN
+     * IPv4 address (falling back to `127.0.0.1` when no LAN interface is available); without
+     * it the server binds loopback and `addr` is `127.0.0.1:<port>`.
+     */
+    fun `lanServerStartAuthenticated`(`port`: kotlin.UShort, `initialJson`: kotlin.String, `pairingJson`: kotlin.String?, `bindLan`: kotlin.Boolean, `useTls`: kotlin.Boolean): kotlin.String
+    
+    /**
+     * Stops the running LAN server; returns `false` when no server was active.
+     */
+    fun `lanServerStop`(): kotlin.Boolean
     
     fun `lastfmAuth`(`apiKey`: kotlin.String, `apiSecret`: kotlin.String, `username`: kotlin.String, `password`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
     
@@ -2265,15 +2428,52 @@ public interface NativeCoreInterface {
     
     fun `syncLoginJson`(`serverUrl`: kotlin.String, `username`: kotlin.String, `password`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
     
+    /**
+     * Logs in over HTTPS verifying the TLS pin before any credential is sent.
+     */
+    fun `syncLoginJsonTls`(`serverUrl`: kotlin.String, `username`: kotlin.String, `password`: kotlin.String, `tlsMode`: kotlin.String?, `tlsPinSha256`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
     fun `syncLogoutJson`(`sessionJson`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+    
+    /**
+     * Logs out over HTTPS with optional SPKI certificate pinning.
+     */
+    fun `syncLogoutJsonTls`(`sessionJson`: kotlin.String, `tlsMode`: kotlin.String?, `tlsPinSha256`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
     
     fun `syncMergeDocumentsJson`(`localJson`: kotlin.String, `remoteJson`: kotlin.String): kotlin.String
     
+    /**
+     * Performs a TLS handshake against the sync server with the configured mode/pin and returns
+     * the peer certificate JSON (`spki_sha256_hex`, subject, issuer, validity) or `"none"` for
+     * plain HTTP / system TLS.
+     */
+    fun `syncProbeTls`(`serverUrl`: kotlin.String, `tlsMode`: kotlin.String?, `tlsPinSha256`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String
+    
     fun `syncPullJson`(`sessionJson`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String?
+    
+    /**
+     * Pulls the latest encrypted snapshot over HTTPS with optional SPKI certificate pinning.
+     */
+    fun `syncPullJsonTls`(`sessionJson`: kotlin.String, `tlsMode`: kotlin.String?, `tlsPinSha256`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String?
     
     fun `syncPushJson`(`sessionJson`: kotlin.String, `snapshotJson`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
     
+    /**
+     * Pushes an encrypted snapshot over HTTPS with optional SPKI certificate pinning.
+     */
+    fun `syncPushJsonTls`(`sessionJson`: kotlin.String, `snapshotJson`: kotlin.String, `tlsMode`: kotlin.String?, `tlsPinSha256`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+    
     fun `syncRegister`(`serverUrl`: kotlin.String, `username`: kotlin.String, `password`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+    
+    /**
+     * Registers a sync account over HTTPS with optional SPKI certificate pinning.
+     */
+    fun `syncRegisterTls`(`serverUrl`: kotlin.String, `username`: kotlin.String, `password`: kotlin.String, `tlsMode`: kotlin.String?, `tlsPinSha256`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+    
+    /**
+     * Computes the lowercase hex SHA-256 SPKI fingerprint of a PEM-encoded X.509 certificate.
+     */
+    fun `syncSpkiFingerprintPem`(`pem`: kotlin.String): kotlin.String
     
     fun `tagsReadJson`(`path`: kotlin.String): kotlin.String
     
@@ -2805,6 +3005,65 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
 
     
     /**
+     * Fetches the playback state from a paired LAN peer (returns the state JSON).
+     */
+    @Throws(BridgeException::class)override fun `lanClientGetStateJson`(`addr`: kotlin.String, `pairingJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_lan_client_get_state_json(
+        it,
+        
+        FfiConverterString.lower(`addr`),
+        FfiConverterString.lower(`pairingJson`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * NTP-style clock sample to a paired LAN peer (returns `{rtt_ms, offset_ms, server_time_ms}`).
+     */
+    @Throws(BridgeException::class)override fun `lanClientPingJson`(`addr`: kotlin.String, `pairingJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_lan_client_ping_json(
+        it,
+        
+        FfiConverterString.lower(`addr`),
+        FfiConverterString.lower(`pairingJson`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Pushes playback state to a paired LAN peer and returns the accepted state JSON
+     * (last-write-wins: an older `updated_at_ms` keeps the peer's state).
+     */
+    @Throws(BridgeException::class)override fun `lanClientSetStateJson`(`addr`: kotlin.String, `stateJson`: kotlin.String, `pairingJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_lan_client_set_state_json(
+        it,
+        
+        FfiConverterString.lower(`addr`),
+        FfiConverterString.lower(`stateJson`),
+        FfiConverterString.lower(`pairingJson`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
      * Discovers LAN peers (HTTP-less discovery responder).
      */override fun `lanDiscover`(`timeoutMs`: kotlin.ULong, `port`: kotlin.UShort): List<kotlin.String> {
             return FfiConverterSequenceString.lift(
@@ -2815,6 +3074,117 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
         
         FfiConverterULong.lower(`timeoutMs`),
         FfiConverterUShort.lower(`port`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Generates a LAN pairing payload JSON `{peerId, lanToken, certFingerprint?}`.
+     */
+    @Throws(BridgeException::class)override fun `lanPairingGenerate`(): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_lan_pairing_generate(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Parses and normalizes a pairing payload JSON.
+     */
+    @Throws(BridgeException::class)override fun `lanPairingParse`(`pairingJson`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_lan_pairing_parse(
+        it,
+        
+        FfiConverterString.lower(`pairingJson`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Current pairing JSON of the running LAN server (includes the TLS fingerprint when on).
+     */override fun `lanServerPairing`(): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_lan_server_pairing(
+        it,
+        _status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Updates the state served by the running LAN server (errors when the server is stopped).
+     */
+    @Throws(BridgeException::class)override fun `lanServerSetStateJson`(`stateJson`: kotlin.String)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_lan_server_set_state_json(
+        it,
+        
+        FfiConverterString.lower(`stateJson`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Starts the LAN/Handoff server with HMAC pairing auth and optional TLS. Returns JSON
+     * `{addr, pairing}` (the pairing carries the certificate fingerprint when TLS is enabled).
+     *
+     * With `bind_lan` the server binds `0.0.0.0` and `addr` advertises the first routable LAN
+     * IPv4 address (falling back to `127.0.0.1` when no LAN interface is available); without
+     * it the server binds loopback and `addr` is `127.0.0.1:<port>`.
+     */
+    @Throws(BridgeException::class)override fun `lanServerStartAuthenticated`(`port`: kotlin.UShort, `initialJson`: kotlin.String, `pairingJson`: kotlin.String?, `bindLan`: kotlin.Boolean, `useTls`: kotlin.Boolean): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_lan_server_start_authenticated(
+        it,
+        
+        FfiConverterUShort.lower(`port`),
+        FfiConverterString.lower(`initialJson`),
+        FfiConverterOptionalString.lower(`pairingJson`),
+        FfiConverterBoolean.lower(`bindLan`),
+        FfiConverterBoolean.lower(`useTls`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Stops the running LAN server; returns `false` when no server was active.
+     */override fun `lanServerStop`(): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    callWithHandle {
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_lan_server_stop(
+        it,
+        _status)
 }
     }
     )
@@ -3734,6 +4104,30 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
     
 
     
+    /**
+     * Logs in over HTTPS verifying the TLS pin before any credential is sent.
+     */
+    @Throws(BridgeException::class)override fun `syncLoginJsonTls`(`serverUrl`: kotlin.String, `username`: kotlin.String, `password`: kotlin.String, `tlsMode`: kotlin.String?, `tlsPinSha256`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_sync_login_json_tls(
+        it,
+        
+        FfiConverterString.lower(`serverUrl`),
+        FfiConverterString.lower(`username`),
+        FfiConverterString.lower(`password`),
+        FfiConverterOptionalString.lower(`tlsMode`),
+        FfiConverterOptionalString.lower(`tlsPinSha256`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(BridgeException::class)override fun `syncLogoutJson`(`sessionJson`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
         = 
     callWithHandle {
@@ -3742,6 +4136,27 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
         it,
         
         FfiConverterString.lower(`sessionJson`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Logs out over HTTPS with optional SPKI certificate pinning.
+     */
+    @Throws(BridgeException::class)override fun `syncLogoutJsonTls`(`sessionJson`: kotlin.String, `tlsMode`: kotlin.String?, `tlsPinSha256`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_sync_logout_json_tls(
+        it,
+        
+        FfiConverterString.lower(`sessionJson`),
+        FfiConverterOptionalString.lower(`tlsMode`),
+        FfiConverterOptionalString.lower(`tlsPinSha256`),
         FfiConverterString.lower(`mode`),
         FfiConverterOptionalUShort.lower(`socksPort`),_status)
 }
@@ -3766,6 +4181,30 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
     
 
     
+    /**
+     * Performs a TLS handshake against the sync server with the configured mode/pin and returns
+     * the peer certificate JSON (`spki_sha256_hex`, subject, issuer, validity) or `"none"` for
+     * plain HTTP / system TLS.
+     */
+    @Throws(BridgeException::class)override fun `syncProbeTls`(`serverUrl`: kotlin.String, `tlsMode`: kotlin.String?, `tlsPinSha256`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_sync_probe_tls(
+        it,
+        
+        FfiConverterString.lower(`serverUrl`),
+        FfiConverterOptionalString.lower(`tlsMode`),
+        FfiConverterOptionalString.lower(`tlsPinSha256`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
     @Throws(BridgeException::class)override fun `syncPullJson`(`sessionJson`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String? {
             return FfiConverterOptionalString.lift(
     callWithHandle {
@@ -3774,6 +4213,28 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
         it,
         
         FfiConverterString.lower(`sessionJson`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    )
+    }
+    
+
+    
+    /**
+     * Pulls the latest encrypted snapshot over HTTPS with optional SPKI certificate pinning.
+     */
+    @Throws(BridgeException::class)override fun `syncPullJsonTls`(`sessionJson`: kotlin.String, `tlsMode`: kotlin.String?, `tlsPinSha256`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?): kotlin.String? {
+            return FfiConverterOptionalString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_sync_pull_json_tls(
+        it,
+        
+        FfiConverterString.lower(`sessionJson`),
+        FfiConverterOptionalString.lower(`tlsMode`),
+        FfiConverterOptionalString.lower(`tlsPinSha256`),
         FfiConverterString.lower(`mode`),
         FfiConverterOptionalUShort.lower(`socksPort`),_status)
 }
@@ -3800,6 +4261,28 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
     
 
     
+    /**
+     * Pushes an encrypted snapshot over HTTPS with optional SPKI certificate pinning.
+     */
+    @Throws(BridgeException::class)override fun `syncPushJsonTls`(`sessionJson`: kotlin.String, `snapshotJson`: kotlin.String, `tlsMode`: kotlin.String?, `tlsPinSha256`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_sync_push_json_tls(
+        it,
+        
+        FfiConverterString.lower(`sessionJson`),
+        FfiConverterString.lower(`snapshotJson`),
+        FfiConverterOptionalString.lower(`tlsMode`),
+        FfiConverterOptionalString.lower(`tlsPinSha256`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    
+    
+
+    
     @Throws(BridgeException::class)override fun `syncRegister`(`serverUrl`: kotlin.String, `username`: kotlin.String, `password`: kotlin.String, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
         = 
     callWithHandle {
@@ -3815,6 +4298,47 @@ open class NativeCore: Disposable, AutoCloseable, NativeCoreInterface
 }
     }
     
+    
+
+    
+    /**
+     * Registers a sync account over HTTPS with optional SPKI certificate pinning.
+     */
+    @Throws(BridgeException::class)override fun `syncRegisterTls`(`serverUrl`: kotlin.String, `username`: kotlin.String, `password`: kotlin.String, `tlsMode`: kotlin.String?, `tlsPinSha256`: kotlin.String?, `mode`: kotlin.String, `socksPort`: kotlin.UShort?)
+        = 
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_sync_register_tls(
+        it,
+        
+        FfiConverterString.lower(`serverUrl`),
+        FfiConverterString.lower(`username`),
+        FfiConverterString.lower(`password`),
+        FfiConverterOptionalString.lower(`tlsMode`),
+        FfiConverterOptionalString.lower(`tlsPinSha256`),
+        FfiConverterString.lower(`mode`),
+        FfiConverterOptionalUShort.lower(`socksPort`),_status)
+}
+    }
+    
+    
+
+    
+    /**
+     * Computes the lowercase hex SHA-256 SPKI fingerprint of a PEM-encoded X.509 certificate.
+     */
+    @Throws(BridgeException::class)override fun `syncSpkiFingerprintPem`(`pem`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    callWithHandle {
+    uniffiRustCallWithError(BridgeException) { _status ->
+    UniffiLib.uniffi_omnimusic_uniffi_fn_method_nativecore_sync_spki_fingerprint_pem(
+        it,
+        
+        FfiConverterString.lower(`pem`),_status)
+}
+    }
+    )
+    }
     
 
     

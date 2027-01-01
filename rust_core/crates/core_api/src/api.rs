@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use chords_provider as chords_core;
@@ -2232,11 +2233,81 @@ pub fn radio_recording_status(station_id: String) -> Option<RadioRecordingStatus
 
 // ---- Downloads / Storage / Library Audit / Ringtones ---------------------------------------
 
-pub async fn download_track(
+/// In-flight cancellable downloads keyed by an explicit caller-supplied cancellation key (never
+/// by track id: a Smart Pre-cache download and a queued download of the same track are
+/// independent and must not cancel each other).
+static DOWNLOAD_CANCELS: OnceLock<Mutex<HashMap<String, Arc<AtomicBool>>>> = OnceLock::new();
+
+fn download_cancel_registry() -> &'static Mutex<HashMap<String, Arc<AtomicBool>>> {
+    DOWNLOAD_CANCELS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Removes the cancellation entry registered by `download_track_cancellable` when the call exits
+/// (success, error, cancellation or panic). The entry is only removed when it still points at
+/// this call's flag, so a newer call registered under the same key is never dropped.
+struct DownloadCancelGuard {
+    cancel_key: String,
+    flag: Arc<AtomicBool>,
+}
+
+impl Drop for DownloadCancelGuard {
+    fn drop(&mut self) {
+        let mut registry = download_cancel_registry()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if registry
+            .get(&self.cancel_key)
+            .is_some_and(|flag| Arc::ptr_eq(flag, &self.flag))
+        {
+            registry.remove(&self.cancel_key);
+        }
+    }
+}
+
+/// Sets the cancel flag registered under `cancel_key` and removes it from the active registry.
+/// Safe to call when no download is registered under that key (no-op).
+#[flutter_rust_bridge::frb(sync)]
+pub fn download_cancel(cancel_key: String) {
+    let key = cancel_key.trim().to_string();
+    if key.is_empty() {
+        return;
+    }
+    let flag = {
+        let mut registry = download_cancel_registry()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        registry.remove(&key)
+    };
+    if let Some(flag) = flag {
+        flag.store(true, Ordering::SeqCst);
+    }
+}
+
+/// Returns whether a cancellable download is currently registered under `cancel_key`.
+#[flutter_rust_bridge::frb(sync)]
+pub fn download_is_active(cancel_key: String) -> bool {
+    let key = cancel_key.trim();
+    if key.is_empty() {
+        return false;
+    }
+    download_cancel_registry()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .contains_key(key)
+}
+
+/// Resolves the stream through the source cascade and streams it to disk while observing
+/// `cancel`. Cancellation is also raced against the cascade resolution so a slow/hanging
+/// provider lookup cannot delay an abort.
+async fn run_download(
     request: DownloadRequest,
     mode: VpnMode,
     socks_port: Option<u16>,
+    cancel: Arc<AtomicBool>,
 ) -> Result<DownloadOutcome, String> {
+    if cancel.load(Ordering::SeqCst) {
+        return Err(downloader_core::DOWNLOAD_CANCELLED_ERROR.to_string());
+    }
     let client = network_client(mode, socks_port)?;
     let cfg = current_config();
     let format = request.format.to_ascii_lowercase();
@@ -2252,12 +2323,68 @@ pub async fn download_track(
         max_bitrate_kbps: request.max_bitrate_kbps,
         allow_video_fallback: allow_video,
     };
-    let resolved = cascade
-        .resolve_with_smart_replace_validated(&request.track, &quality, Some(&validator))
-        .await
-        .map_err(|e| e.to_string())?;
+    let resolved = tokio::select! {
+        biased;
+        _ = downloader_core::wait_until_cancelled(cancel.as_ref()) => {
+            return Err(downloader_core::DOWNLOAD_CANCELLED_ERROR.to_string());
+        }
+        resolved = cascade.resolve_with_smart_replace_validated(
+            &request.track,
+            &quality,
+            Some(&validator),
+        ) => resolved.map_err(|e| e.to_string())?,
+    };
+    if cancel.load(Ordering::SeqCst) {
+        return Err(downloader_core::DOWNLOAD_CANCELLED_ERROR.to_string());
+    }
     let downloader = downloader_core::Downloader::new(client);
-    downloader.download(&request, &resolved.stream).await
+    downloader
+        .download_cancellable(&request, &resolved.stream, cancel)
+        .await
+}
+
+/// Downloads a track without registering for cancellation (Smart Pre-cache, legacy callers).
+/// The call can never be cancelled through [`download_cancel`] and never occupies a
+/// cancellation key, so it cannot be affected by (or affect) queued cancellable downloads.
+pub async fn download_track(
+    request: DownloadRequest,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+) -> Result<DownloadOutcome, String> {
+    run_download(request, mode, socks_port, Arc::new(AtomicBool::new(false))).await
+}
+
+/// Downloads a track registered for cancellation under `cancel_key` (caller-supplied, non-empty,
+/// unique among active downloads). [`download_cancel`] with the same key aborts this call only;
+/// other concurrent downloads — even of the same track id under a different key — are unaffected.
+/// Returns [`downloader_core::DOWNLOAD_CANCELLED_ERROR`] when cancelled before the atomic rename
+/// committed the final file; once the call returns success the file is complete and persisted.
+#[flutter_rust_bridge::frb]
+pub async fn download_track_cancellable(
+    request: DownloadRequest,
+    mode: VpnMode,
+    socks_port: Option<u16>,
+    cancel_key: String,
+) -> Result<DownloadOutcome, String> {
+    let key = cancel_key.trim().to_string();
+    if key.is_empty() {
+        return Err("cancel_key must not be empty".into());
+    }
+    let cancel = Arc::new(AtomicBool::new(false));
+    {
+        let mut registry = download_cancel_registry()
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if registry.contains_key(&key) {
+            return Err(format!("cancel_key '{key}' is already active"));
+        }
+        registry.insert(key.clone(), cancel.clone());
+    }
+    let _cancel_guard = DownloadCancelGuard {
+        cancel_key: key,
+        flag: cancel.clone(),
+    };
+    run_download(request, mode, socks_port, cancel).await
 }
 
 pub async fn opensubsonic_search(
@@ -3808,11 +3935,25 @@ fn cast_media_slot() -> &'static Mutex<Option<cast::LocalMediaServer>> {
 }
 
 fn cast_http_client() -> Result<reqwest::Client, String> {
+    // DIAL / DLNA devices live on the local LAN; `.no_proxy()` keeps this traffic off any
+    // system/VPN proxy (split-routing proxy is for internet sources only).
     reqwest::Client::builder()
+        .no_proxy()
         .timeout(std::time::Duration::from_secs(12))
         .connect_timeout(std::time::Duration::from_secs(5))
         .build()
         .map_err(|e| format!("cast HTTP client: {e}"))
+}
+
+/// Validates that a DIAL device location is an absolute `http(s)` URL with a non-empty host.
+fn validate_dial_location(location_url: &str) -> Result<String, String> {
+    let trimmed = location_url.trim();
+    if trimmed.is_empty() {
+        return Err("DIAL location URL is empty".into());
+    }
+    cast::dial_apps_url(trimmed)
+        .map(|_| trimmed.to_string())
+        .map_err(|e| format!("invalid DIAL location URL '{trimmed}': {e}"))
 }
 
 /// Discovers DLNA MediaRenderer / DIAL devices on the local network via SSDP (JSON array).
@@ -3829,6 +3970,50 @@ pub async fn cast_device_info(location_url: String) -> Result<String, String> {
         .await
         .map_err(|e| e.to_string())?;
     serde_json::to_string(&description).map_err(|e| e.to_string())
+}
+
+/// Fetches the DIAL application list of a device from its SSDP `LOCATION` URL.
+/// Returns a JSON array of application names (for example `["YouTube","Netflix"]`).
+pub async fn cast_dial_apps(location_url: String) -> Result<String, String> {
+    let location = validate_dial_location(&location_url)?;
+    let client = cast_http_client()?;
+    let apps = cast::fetch_dial_apps(&client, &location)
+        .await
+        .map_err(|e| e.to_string())?;
+    let names: Vec<String> = apps.into_iter().map(|app| app.name).collect();
+    serde_json::to_string(&names).map_err(|e| e.to_string())
+}
+
+/// Launches a DIAL application on a device (`POST <origin>/apps/<app>`).
+/// `app` must be 1..=64 ASCII letters, digits, `-`, `_` or `.`; `payload` is optional.
+/// Returns JSON `{"ok":true}` on a 2xx response.
+pub async fn cast_dial_launch(
+    location_url: String,
+    app: String,
+    payload: Option<String>,
+) -> Result<String, String> {
+    let name = app.trim();
+    if name.is_empty()
+        || name.len() > cast::DIAL_APP_NAME_MAX_LEN
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+    {
+        return Err(format!(
+            "invalid DIAL app name '{app}': expected 1..={} ASCII letters, digits, '-', '_' or '.'",
+            cast::DIAL_APP_NAME_MAX_LEN
+        ));
+    }
+    let location = validate_dial_location(&location_url)?;
+    let client = cast_http_client()?;
+    let body = payload
+        .as_deref()
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    cast::dial_launch(&client, &location, name, body)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok("{\"ok\":true}".into())
 }
 
 /// Starts the local LAN media server used to feed audio to DLNA renderers. Returns JSON
@@ -4581,6 +4766,240 @@ mod tests {
         assert_eq!(
             hit.headers.get("User-Agent").map(String::as_str),
             Some("test-ua")
+        );
+    }
+
+    /// Builds a track backed by a real local WAV file so downloads exercise the resolver and
+    /// downloader without any network access.
+    fn offline_download_track(dir: &Path, id: &str) -> CanonicalTrack {
+        let source = dir.join(format!("{id}-source.wav"));
+        downloader_core::write_test_tone_wav(&source, 200, 440.0).unwrap();
+        let mut track = CanonicalTrack::new("Keyed Song", vec!["Tester".into()]);
+        track.id = id.into();
+        track.local_path = Some(source.to_string_lossy().to_string());
+        track
+    }
+
+    fn offline_download_request(track: &CanonicalTrack, out_dir: &Path) -> DownloadRequest {
+        DownloadRequest {
+            track: track.clone(),
+            output_directory: out_dir.to_string_lossy().to_string(),
+            format: "auto".into(),
+            max_bitrate_kbps: None,
+            embed_cover: false,
+            save_lrc: false,
+            lrc_text: None,
+            index: 0,
+        }
+    }
+
+    /// Yields until every key in `keys` is registered, so spawned cancellable downloads are
+    /// deterministically in-flight before the test cancels them.
+    async fn wait_for_active(keys: &[&str]) {
+        for _ in 0..1000 {
+            if keys.iter().all(|key| download_is_active((*key).into())) {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("downloads were not registered under keys: {keys:?}");
+    }
+
+    fn assert_dir_empty(dir: &Path, context: &str) {
+        let leftovers: Vec<String> = std::fs::read_dir(dir)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|entry| entry.file_name().to_string_lossy().to_string())
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(leftovers.is_empty(), "{context}: {leftovers:?}");
+    }
+
+    #[tokio::test]
+    async fn cancellable_downloads_are_isolated_by_cancel_key_not_track_id() {
+        let dir = tempfile::tempdir().unwrap();
+        let track = offline_download_track(dir.path(), "shared-track");
+        let out_a = dir.path().join("out-a");
+        let out_b = dir.path().join("out-b");
+        let task_a = tokio::spawn(download_track_cancellable(
+            offline_download_request(&track, &out_a),
+            VpnMode::DirectOnly,
+            None,
+            "key-a".into(),
+        ));
+        let task_b = tokio::spawn(download_track_cancellable(
+            offline_download_request(&track, &out_b),
+            VpnMode::DirectOnly,
+            None,
+            "key-b".into(),
+        ));
+        wait_for_active(&["key-a", "key-b"]).await;
+        assert!(
+            !download_is_active(track.id.clone()),
+            "the track id must never be used as a cancel key"
+        );
+        download_cancel("key-a".into());
+        assert!(!download_is_active("key-a".into()));
+        assert!(
+            download_is_active("key-b".into()),
+            "cancelling one key must not remove another"
+        );
+        let result_a = task_a.await.unwrap();
+        let result_b = task_b.await.unwrap();
+        assert_eq!(
+            result_a.expect_err("cancelled call must fail"),
+            downloader_core::DOWNLOAD_CANCELLED_ERROR
+        );
+        let outcome_b = result_b.expect("same track id under another key must succeed");
+        assert!(Path::new(&outcome_b.output_path).is_file());
+        assert!(
+            std::fs::metadata(&outcome_b.output_path).unwrap().len() > 0,
+            "completed download must be a non-empty file"
+        );
+        assert!(outcome_b.bytes > 0);
+        assert!(!download_is_active("key-a".into()));
+        assert!(!download_is_active("key-b".into()));
+        assert_dir_empty(&out_a, "cancelled download left files");
+    }
+
+    #[tokio::test]
+    async fn plain_download_track_is_never_registered_or_cancelled() {
+        let dir = tempfile::tempdir().unwrap();
+        let track = offline_download_track(dir.path(), "plain-track");
+        let out_plain = dir.path().join("out-plain");
+        let out_keyed = dir.path().join("out-keyed");
+        download_cancel(track.id.clone());
+        let keyed = tokio::spawn(download_track_cancellable(
+            offline_download_request(&track, &out_keyed),
+            VpnMode::DirectOnly,
+            None,
+            "keyed:1".into(),
+        ));
+        let plain = tokio::spawn(download_track(
+            offline_download_request(&track, &out_plain),
+            VpnMode::DirectOnly,
+            None,
+        ));
+        wait_for_active(&["keyed:1"]).await;
+        assert!(
+            !download_is_active(track.id.clone()),
+            "plain download_track must not register a cancel key"
+        );
+        download_cancel(track.id.clone());
+        assert!(
+            download_is_active("keyed:1".into()),
+            "arbitrary cancels must not disturb the active keyed download"
+        );
+        let plain_outcome = plain
+            .await
+            .unwrap()
+            .expect("plain download must never be cancelled");
+        assert!(Path::new(&plain_outcome.output_path).is_file());
+        let keyed_outcome = keyed
+            .await
+            .unwrap()
+            .expect("plain track-id cancels must not reach a keyed download");
+        assert!(Path::new(&keyed_outcome.output_path).is_file());
+        assert!(!download_is_active("keyed:1".into()));
+    }
+
+    #[tokio::test]
+    async fn cancel_keys_must_be_non_empty_unique_and_are_reusable_after_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let track = offline_download_track(dir.path(), "key-rules");
+        let out_one = dir.path().join("out-one");
+        let out_two = dir.path().join("out-two");
+        let empty = download_track_cancellable(
+            offline_download_request(&track, &out_one),
+            VpnMode::DirectOnly,
+            None,
+            "   ".into(),
+        )
+        .await
+        .expect_err("empty key must be rejected");
+        assert!(empty.contains("cancel_key"), "unexpected error: {empty}");
+
+        let first = tokio::spawn(download_track_cancellable(
+            offline_download_request(&track, &out_one),
+            VpnMode::DirectOnly,
+            None,
+            "dup-key".into(),
+        ));
+        wait_for_active(&["dup-key"]).await;
+        let duplicate = download_track_cancellable(
+            offline_download_request(&track, &out_two),
+            VpnMode::DirectOnly,
+            None,
+            "dup-key".into(),
+        )
+        .await
+        .expect_err("duplicate active key must be rejected");
+        assert!(
+            duplicate.contains("already active"),
+            "unexpected error: {duplicate}"
+        );
+        download_cancel("dup-key".into());
+        assert_eq!(
+            first
+                .await
+                .unwrap()
+                .expect_err("cancelled first call must fail"),
+            downloader_core::DOWNLOAD_CANCELLED_ERROR
+        );
+        assert!(
+            !download_is_active("dup-key".into()),
+            "the guard must release the key on exit"
+        );
+        let reused = download_track_cancellable(
+            offline_download_request(&track, &out_two),
+            VpnMode::DirectOnly,
+            None,
+            "dup-key".into(),
+        )
+        .await
+        .expect("released key must be reusable");
+        assert!(Path::new(&reused.output_path).is_file());
+        assert!(!download_is_active("dup-key".into()));
+    }
+
+    #[tokio::test]
+    async fn cast_dial_validates_location_urls_and_app_names() {
+        for bad in [
+            "",
+            "   ",
+            "ftp://192.168.1.20/desc.xml",
+            "file:///tmp/desc.xml",
+            "not a url",
+            "http://",
+            "https://",
+        ] {
+            let apps_error = cast_dial_apps(bad.into())
+                .await
+                .expect_err("invalid DIAL location must fail for apps");
+            assert!(
+                apps_error.contains("DIAL location"),
+                "apps error for {bad:?}: {apps_error}"
+            );
+            let launch_error = cast_dial_launch(bad.into(), "YouTube".into(), None)
+                .await
+                .expect_err("invalid DIAL location must fail for launch");
+            assert!(
+                launch_error.contains("DIAL location"),
+                "launch error for {bad:?}: {launch_error}"
+            );
+        }
+        let name_error = cast_dial_launch(
+            "http://192.168.1.20:8008/ssdp/device-desc.xml".into(),
+            "../evil".into(),
+            None,
+        )
+        .await
+        .expect_err("unsafe DIAL app name must be rejected");
+        assert!(
+            name_error.contains("invalid DIAL app name"),
+            "unexpected error: {name_error}"
         );
     }
 }

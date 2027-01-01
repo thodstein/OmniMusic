@@ -1,8 +1,53 @@
-# OmniMusic 0.8.0 — релизные заметки
+# OmniMusic 0.8.1 — релизные заметки
 
-Дата подготовки: 2027-01-01. Версия: `0.8.0` (schema SQLite v5).
+Дата подготовки: 2027-01-01. Версия: `0.8.1` (schema SQLite v5).
+
+## 0.8.1 — закрытие оставшихся хвостов 0.8.0
+
+- **MPD `consume`:** плеер реально удаляет завершённый трек из очереди (`PlayerState.consume`),
+  корректно обрабатывает `repeat all` (переход на начало), `repeat one` (удаление и следующий),
+  конец очереди (полный сброс состояния как `stop()`, без Smart Autoplay); защита от гонки
+  `next()`/`playQueue()` во время `_finalizeSession`; команда MPD `flags consume` включает режим.
+- **Авто-синхронизация и офлайн-очередь:** настройки `autoSyncEnabled`/`autoSyncIntervalMinutes`
+  (5–1440 мин), фоновый таймер и повтор при возобновлении приложения, тихий режим без
+  busy/info/error, сериализация параллельных `syncNow`; снимок строится из живых таблиц
+  (плейлисты с треками, избранное, тема) + `sync_documents` с LWW-слиянием, сравнение по
+  детерминированному дайджесту, сохранение pending/ошибок, применение remote-документов обратно
+  в таблицы (плейлисты/треки/избранное, tombstone-удаления), статусы «Требуется вход» и
+  «Ошибка синхронизации · повторим позже», карточка автосинка на экране синхронизации.
+- **Smart-плейлисты:** визуальный редактор правил (поля title/artist/album/year/bpm/camelot/
+  energy/explicit/duration_ms/favorite/played_recently, операторы contains/not_contains/equals/
+  greater_than/less_than/between, match all/any, ≤20 правил), строгая валидация JSON
+  `schema_version:1`, живой предпросмотр, оценка в Dart с кэшем контекста и превью; полная
+  совместимость с legacy-правилами Wave (`SmartPlaylistRules`): оценка legacy в Dart, баннер и
+  заметки о непереносимых полях, преобразование в v1 только по кнопке «Сохранить»; Wave
+  «Подобрать» корректно оценивает v1-правила; ошибки правил и `updatePlaylistSmartRules == false`
+  показываются явно.
+- **Отмена загрузок:** реальный abort в Rust (`AtomicBool`, `tokio::select!` на resolve и
+  заголовках, чанковое локальное копирование, очистка `.part`), реестр отмены по уникальному
+  ключу попытки (прекэш и очередь одного трека больше не отменяют друг друга), точная
+  классификация `download cancelled` (сетевые «canceled» ошибки остаются failed), поздняя
+  отмена/пауза после успешного коммита файла не скрывает готовую загрузку.
+- **Cast DIAL:** `fetch_dial_apps`/`dial_launch` (XML `<app>`, `POST /apps/<app>`, лимит тела
+  64 КБ, валидация URL/app, `no_proxy` для LAN), UI «DIAL-приложения» в «Расширениях»
+  (загрузка списка, payload, запуск, сброс busy при смене устройства/ошибке).
+- **Native Android:** UniFFI-методы TLS-синхронизации (`sync_*_tls`, `sync_probe_tls`,
+  `sync_spki_fingerprint_pem`) и LAN-auth (`lan_pairing_*`, `lan_server_start_authenticated` с
+  реальным LAN-IP вместо loopback и сериализацией start/stop, `lan_server_set_state_json`,
+  `lan_client_*`), Sync UI с выбором TLS-режима/SPKI-пином и LAN-сервером/клиентом (HMAC-пейринг,
+  TLS, Ping, получить/отправить состояние, персист в `SecureSecretStore`), виджет на главном
+  экране (`OmniWidgetProvider`, prev/toggle/next, обновление из `PlaybackService`, receiver
+  `exported=false` и фильтрация transport-действий, `STOP_FOREGROUND_REMOVE`).
+- **Ревью-фиксы:** гонка consume и сброс состояния, DIAL busy, LAN-адрес Handoff, безопасность
+  виджета, отсутствие висячих уведомлений, дедупликация таймера автосинка.
+- **Честные ограничения 0.8.1:** Flutter-локализация ru/en через ARB не внедрена (UI на русском,
+  native-строки ru/en); распознавание с микрофона не реализовано; живое устройство/DHU/AVRCP и
+  YouTube из РФ недоступны в среде; полный `flutter build windows`/`assembleRelease` проверяются
+  CI/Release.
 
 ## 0.8.0 — экосистема: плагины, Cast/DLNA, Discord/MPD, экраны расширений и полный плеер
+
+Дата подготовки: 2027-01-01. Версия: `0.8.0` (schema SQLite v5).
 
 - **Плагины:** новый крейт `plugins` (Boa JS-движок, песочница с лимитами итераций/стека/таймаута,
   `omni.fetch` только через разрешённые хосты и сетевой маршрут, подпись ed25519, установка из

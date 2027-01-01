@@ -1479,6 +1479,285 @@ impl NativeCore {
         block_on(sync.logout(&session)).map_err(bridge_err)
     }
 
+    // ---- TLS-pinned sync (system / pinned / self_signed SPKI pin) --------------------------
+
+    /// Registers a sync account over HTTPS with optional SPKI certificate pinning.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_register_tls(
+        &self,
+        server_url: String,
+        username: String,
+        password: String,
+        tls_mode: Option<String>,
+        tls_pin_sha256: Option<String>,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<(), BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let keys = sync_engine::derive_key_material(&username, &password).map_err(bridge_err)?;
+        let sync = make_sync_client(mode, socks_port, server_url, tls_mode, tls_pin_sha256)?;
+        block_on(sync.register(&username, &keys.auth_hash_hex)).map_err(bridge_err)
+    }
+
+    /// Logs in over HTTPS verifying the TLS pin before any credential is sent.
+    #[allow(clippy::too_many_arguments)]
+    pub fn sync_login_json_tls(
+        &self,
+        server_url: String,
+        username: String,
+        password: String,
+        tls_mode: Option<String>,
+        tls_pin_sha256: Option<String>,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let sync = make_sync_client(mode, socks_port, server_url, tls_mode, tls_pin_sha256)?;
+        let session = block_on(sync.login(&username, &password)).map_err(bridge_err)?;
+        serde_json::to_string(&session).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    /// Pushes an encrypted snapshot over HTTPS with optional SPKI certificate pinning.
+    pub fn sync_push_json_tls(
+        &self,
+        session_json: String,
+        snapshot_json: String,
+        tls_mode: Option<String>,
+        tls_pin_sha256: Option<String>,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<(), BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let session: core_models::SyncSession =
+            serde_json::from_str(&session_json).map_err(|e| bridge_err(e.to_string()))?;
+        let snapshot: core_models::EncryptedSnapshot =
+            serde_json::from_str(&snapshot_json).map_err(|e| bridge_err(e.to_string()))?;
+        let sync = make_sync_client(
+            mode,
+            socks_port,
+            session.server_url.clone(),
+            tls_mode,
+            tls_pin_sha256,
+        )?;
+        block_on(sync.push(&session, &snapshot)).map_err(bridge_err)
+    }
+
+    /// Pulls the latest encrypted snapshot over HTTPS with optional SPKI certificate pinning.
+    pub fn sync_pull_json_tls(
+        &self,
+        session_json: String,
+        tls_mode: Option<String>,
+        tls_pin_sha256: Option<String>,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<Option<String>, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let session: core_models::SyncSession =
+            serde_json::from_str(&session_json).map_err(|e| bridge_err(e.to_string()))?;
+        let sync = make_sync_client(
+            mode,
+            socks_port,
+            session.server_url.clone(),
+            tls_mode,
+            tls_pin_sha256,
+        )?;
+        match block_on(sync.pull(&session)).map_err(bridge_err)? {
+            Some(snapshot) => Ok(Some(
+                serde_json::to_string(&snapshot).map_err(|e| bridge_err(e.to_string()))?,
+            )),
+            None => Ok(None),
+        }
+    }
+
+    /// Logs out over HTTPS with optional SPKI certificate pinning.
+    pub fn sync_logout_json_tls(
+        &self,
+        session_json: String,
+        tls_mode: Option<String>,
+        tls_pin_sha256: Option<String>,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<(), BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let session: core_models::SyncSession =
+            serde_json::from_str(&session_json).map_err(|e| bridge_err(e.to_string()))?;
+        let sync = make_sync_client(
+            mode,
+            socks_port,
+            session.server_url.clone(),
+            tls_mode,
+            tls_pin_sha256,
+        )?;
+        block_on(sync.logout(&session)).map_err(bridge_err)
+    }
+
+    /// Performs a TLS handshake against the sync server with the configured mode/pin and returns
+    /// the peer certificate JSON (`spki_sha256_hex`, subject, issuer, validity) or `"none"` for
+    /// plain HTTP / system TLS.
+    pub fn sync_probe_tls(
+        &self,
+        server_url: String,
+        tls_mode: Option<String>,
+        tls_pin_sha256: Option<String>,
+        mode: String,
+        socks_port: Option<u16>,
+    ) -> Result<String, BridgeError> {
+        let mode = parse_mode(&mode)?;
+        let sync = make_sync_client(mode, socks_port, server_url, tls_mode, tls_pin_sha256)?;
+        match block_on(sync.probe_server_tls()).map_err(bridge_err)? {
+            Some(info) => serde_json::to_string(&info).map_err(|e| bridge_err(e.to_string())),
+            None => Ok("none".to_string()),
+        }
+    }
+
+    /// Computes the lowercase hex SHA-256 SPKI fingerprint of a PEM-encoded X.509 certificate.
+    pub fn sync_spki_fingerprint_pem(&self, pem: String) -> Result<String, BridgeError> {
+        sync_engine::spki_sha256_hex_from_pem(&pem).map_err(bridge_err)
+    }
+
+    // ---- Authenticated LAN Handoff / Jam (HMAC pairing + optional TLS) ---------------------
+
+    /// Generates a LAN pairing payload JSON `{peerId, lanToken, certFingerprint?}`.
+    pub fn lan_pairing_generate(&self) -> Result<String, BridgeError> {
+        sync_engine::LanPairing::generate()
+            .and_then(|pairing| pairing.to_json())
+            .map_err(bridge_err)
+    }
+
+    /// Parses and normalizes a pairing payload JSON.
+    pub fn lan_pairing_parse(&self, pairing_json: String) -> Result<String, BridgeError> {
+        sync_engine::LanPairing::from_json(&pairing_json)
+            .and_then(|pairing| pairing.normalized()?.to_json())
+            .map_err(bridge_err)
+    }
+
+    /// Starts the LAN/Handoff server with HMAC pairing auth and optional TLS. Returns JSON
+    /// `{addr, pairing}` (the pairing carries the certificate fingerprint when TLS is enabled).
+    ///
+    /// With `bind_lan` the server binds `0.0.0.0` and `addr` advertises the first routable LAN
+    /// IPv4 address (falling back to `127.0.0.1` when no LAN interface is available); without
+    /// it the server binds loopback and `addr` is `127.0.0.1:<port>`.
+    pub fn lan_server_start_authenticated(
+        &self,
+        port: u16,
+        initial_json: String,
+        pairing_json: Option<String>,
+        bind_lan: bool,
+        use_tls: bool,
+    ) -> Result<String, BridgeError> {
+        let initial: core_models::LanPlaybackState = serde_json::from_str(&initial_json)
+            .map_err(|e| bridge_err(format!("invalid LAN state JSON: {e}")))?;
+        let pairing = match pairing_json.filter(|s| !s.trim().is_empty()) {
+            Some(json) => sync_engine::LanPairing::from_json(&json).map_err(bridge_err)?,
+            None => sync_engine::LanPairing::generate().map_err(bridge_err)?,
+        };
+        let bind_ip: std::net::IpAddr = if bind_lan {
+            std::net::Ipv4Addr::UNSPECIFIED.into()
+        } else {
+            std::net::Ipv4Addr::LOCALHOST.into()
+        };
+        let mut config = sync_engine::LanServerConfig::with_pairing(bind_ip, port, pairing)
+            .map_err(bridge_err)?
+            .with_mdns(bind_lan);
+        if use_tls {
+            let identity = sync_engine::LanTlsIdentity::generate(&[]).map_err(bridge_err)?;
+            config = config.with_tls(identity);
+        }
+        // Hold the slot lock across stop-old -> start-new -> store so concurrent start/stop
+        // calls are serialized and a stop can never report `false` while a new server is
+        // still being published afterwards.
+        let mut slot = lan_server_slot().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(old) = slot.take() {
+            old.stop();
+        }
+        let server = start_lan_server_with_retry(config, initial)?;
+        let actual_port = server.local_addr().port();
+        let addr = if bind_lan {
+            match discover_local_lan_ipv4() {
+                Some(host) => format!("{host}:{actual_port}"),
+                None => server.connect_addr().to_string(),
+            }
+        } else {
+            server.connect_addr().to_string()
+        };
+        let pairing_json = server
+            .pairing()
+            .and_then(|p| p.to_json().ok())
+            .unwrap_or_default();
+        *slot = Some(server);
+        serde_json::to_string(&serde_json::json!({"addr": addr, "pairing": pairing_json}))
+            .map_err(|e| bridge_err(e.to_string()))
+    }
+
+    /// Stops the running LAN server; returns `false` when no server was active.
+    pub fn lan_server_stop(&self) -> bool {
+        let mut slot = lan_server_slot().lock().unwrap_or_else(|e| e.into_inner());
+        match slot.take() {
+            Some(server) => {
+                server.stop();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Current pairing JSON of the running LAN server (includes the TLS fingerprint when on).
+    pub fn lan_server_pairing(&self) -> Option<String> {
+        let slot = lan_server_slot().lock().unwrap_or_else(|e| e.into_inner());
+        slot.as_ref()
+            .and_then(|server| server.pairing())
+            .and_then(|pairing| pairing.to_json().ok())
+    }
+
+    /// Updates the state served by the running LAN server (errors when the server is stopped).
+    pub fn lan_server_set_state_json(&self, state_json: String) -> Result<(), BridgeError> {
+        let state: core_models::LanPlaybackState = serde_json::from_str(&state_json)
+            .map_err(|e| bridge_err(format!("invalid LAN state JSON: {e}")))?;
+        let slot = lan_server_slot().lock().unwrap_or_else(|e| e.into_inner());
+        let server = slot
+            .as_ref()
+            .ok_or_else(|| bridge_err("LAN server is not running"))?;
+        server.set_state(state);
+        Ok(())
+    }
+
+    /// Fetches the playback state from a paired LAN peer (returns the state JSON).
+    pub fn lan_client_get_state_json(
+        &self,
+        addr: String,
+        pairing_json: String,
+    ) -> Result<String, BridgeError> {
+        let client = lan_client_for(&pairing_json)?;
+        let state = block_on(client.get_state(&addr)).map_err(bridge_err)?;
+        serde_json::to_string(&state).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    /// Pushes playback state to a paired LAN peer and returns the accepted state JSON
+    /// (last-write-wins: an older `updated_at_ms` keeps the peer's state).
+    pub fn lan_client_set_state_json(
+        &self,
+        addr: String,
+        state_json: String,
+        pairing_json: String,
+    ) -> Result<String, BridgeError> {
+        let state: core_models::LanPlaybackState = serde_json::from_str(&state_json)
+            .map_err(|e| bridge_err(format!("invalid LAN state JSON: {e}")))?;
+        let client = lan_client_for(&pairing_json)?;
+        let accepted = block_on(client.set_state(&addr, &state)).map_err(bridge_err)?;
+        serde_json::to_string(&accepted).map_err(|e| bridge_err(e.to_string()))
+    }
+
+    /// NTP-style clock sample to a paired LAN peer (returns `{rtt_ms, offset_ms, server_time_ms}`).
+    pub fn lan_client_ping_json(
+        &self,
+        addr: String,
+        pairing_json: String,
+    ) -> Result<String, BridgeError> {
+        let client = lan_client_for(&pairing_json)?;
+        let clock = block_on(client.ping(&addr)).map_err(bridge_err)?;
+        serde_json::to_string(&clock).map_err(|e| bridge_err(e.to_string()))
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn opensubsonic_search_json(
         &self,
@@ -1925,6 +2204,106 @@ fn parse_mode(mode: &str) -> Result<VpnMode, BridgeError> {
     }
 }
 
+/// Maps the Kotlin-facing TLS mode string (`system` / `pinned` / `self_signed`) to a sync client
+/// TLS config; pinned modes require a 64-hex SHA-256 SPKI fingerprint.
+fn sync_tls_config(
+    tls_mode: Option<String>,
+    tls_pin_sha256: Option<String>,
+) -> Result<sync_engine::SyncTlsConfig, BridgeError> {
+    let mode = tls_mode.unwrap_or_default();
+    let pin = tls_pin_sha256.unwrap_or_default();
+    match mode.trim().to_ascii_lowercase().as_str() {
+        "" | "system" => Ok(sync_engine::SyncTlsConfig::system()),
+        "pinned" => sync_engine::SyncTlsConfig::pinned(pin).map_err(bridge_err),
+        "self_signed" | "self-signed" => {
+            sync_engine::SyncTlsConfig::self_signed(pin).map_err(bridge_err)
+        }
+        other => Err(bridge_err(format!(
+            "unsupported TLS mode '{other}' (expected system|pinned|self_signed)"
+        ))),
+    }
+}
+
+fn make_sync_client(
+    mode: VpnMode,
+    socks_port: Option<u16>,
+    server_url: String,
+    tls_mode: Option<String>,
+    tls_pin_sha256: Option<String>,
+) -> Result<sync_engine::SyncClient, BridgeError> {
+    let client = make_client(mode, socks_port)?;
+    let tls = sync_tls_config(tls_mode, tls_pin_sha256)?;
+    sync_engine::SyncClient::with_tls(client, server_url, tls).map_err(bridge_err)
+}
+
+fn lan_server_slot() -> &'static Mutex<Option<sync_engine::LanServer>> {
+    static SERVER: OnceLock<Mutex<Option<sync_engine::LanServer>>> = OnceLock::new();
+    SERVER.get_or_init(|| Mutex::new(None))
+}
+
+/// Selects the first routable LAN IPv4 address from interface candidates.
+///
+/// Loopback (`127.0.0.0/8`), unspecified (`0.0.0.0`), link-local (`169.254.0.0/16`),
+/// multicast/broadcast, invalid strings and IPv6 addresses are ignored. Returns `None` when no
+/// usable LAN IPv4 candidate exists so callers can fall back to `127.0.0.1`.
+pub fn advertised_lan_host(candidates: &[String]) -> Option<String> {
+    candidates.iter().find_map(|candidate| {
+        let ip: std::net::Ipv4Addr = candidate.trim().parse().ok()?;
+        let usable = !ip.is_loopback()
+            && !ip.is_unspecified()
+            && !ip.is_link_local()
+            && !ip.is_multicast()
+            && !ip.is_broadcast();
+        usable.then(|| ip.to_string())
+    })
+}
+
+/// Starts the LAN server, retrying briefly when the previous server's listener is still being
+/// torn down asynchronously by the runtime after `stop()` aborted its accept task.
+fn start_lan_server_with_retry(
+    config: sync_engine::LanServerConfig,
+    initial: core_models::LanPlaybackState,
+) -> Result<sync_engine::LanServer, BridgeError> {
+    const BIND_RETRY_ATTEMPTS: usize = 30;
+    const BIND_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(5);
+    let mut last_err = String::new();
+    for attempt in 0..BIND_RETRY_ATTEMPTS {
+        match block_on(sync_engine::LanServer::start_with_config(
+            config.clone(),
+            initial.clone(),
+        )) {
+            Ok(server) => return Ok(server),
+            Err(err) => {
+                let retryable = err.contains("LAN bind failed");
+                last_err = err;
+                if !retryable || attempt + 1 == BIND_RETRY_ATTEMPTS {
+                    break;
+                }
+                std::thread::sleep(BIND_RETRY_DELAY);
+            }
+        }
+    }
+    Err(bridge_err(last_err))
+}
+
+/// Discovers the local IPv4 address used for the default route.
+///
+/// A UDP socket connected to a TEST-NET-1 address only performs a route lookup (no packet is
+/// sent) and reports the source address of the outbound interface.
+fn discover_local_lan_ipv4() -> Option<String> {
+    let socket = std::net::UdpSocket::bind((std::net::Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket
+        .connect((std::net::Ipv4Addr::new(192, 0, 2, 1), 9))
+        .ok()?;
+    let ip = socket.local_addr().ok()?.ip().to_string();
+    advertised_lan_host(&[ip])
+}
+
+fn lan_client_for(pairing_json: &str) -> Result<sync_engine::LanClient, BridgeError> {
+    let pairing = sync_engine::LanPairing::from_json(pairing_json).map_err(bridge_err)?;
+    sync_engine::LanClient::new(pairing).map_err(bridge_err)
+}
+
 fn mode_str(mode: VpnMode) -> &'static str {
     match mode {
         VpnMode::Auto => "auto",
@@ -2198,5 +2577,371 @@ mod tests {
             .unwrap();
         assert_eq!(report.audio_files, 0);
         assert!(report.tracks.is_empty());
+    }
+
+    #[test]
+    fn sync_tls_config_normalizes_modes_and_requires_valid_pin() {
+        let system = sync_tls_config(None, None).unwrap();
+        assert_eq!(system.mode, sync_engine::TlsMode::System);
+        assert!(system.pin_sha256.is_none());
+        let pinned = sync_tls_config(Some("Pinned".into()), Some("AB".repeat(32))).unwrap();
+        assert_eq!(pinned.mode, sync_engine::TlsMode::Pinned);
+        assert_eq!(pinned.pin_sha256.as_deref(), Some("ab".repeat(32).as_str()));
+        let self_signed =
+            sync_tls_config(Some("self-signed".into()), Some("cd".repeat(32))).unwrap();
+        assert_eq!(self_signed.mode, sync_engine::TlsMode::SelfSigned);
+        assert!(sync_tls_config(Some("pinned".into()), None).is_err());
+        assert!(sync_tls_config(Some("self_signed".into()), Some("not-hex".into())).is_err());
+        assert!(sync_tls_config(Some("bogus".into()), None).is_err());
+    }
+
+    #[test]
+    fn sync_probe_tls_returns_none_for_http_and_rejects_unknown_mode() {
+        let core = NativeCore::new();
+        let http = core
+            .sync_probe_tls(
+                "http://127.0.0.1:8787".into(),
+                Some("pinned".into()),
+                Some("ab".repeat(32)),
+                "direct_only".into(),
+                None,
+            )
+            .unwrap();
+        assert_eq!(http, "none");
+        assert!(core
+            .sync_probe_tls(
+                "https://sync.example.test".into(),
+                Some("bogus".into()),
+                None,
+                "direct_only".into(),
+                None,
+            )
+            .is_err());
+        assert!(core
+            .sync_login_json_tls(
+                "https://sync.example.test".into(),
+                "alice".into(),
+                "hunter2".into(),
+                Some("pinned".into()),
+                None,
+                "direct_only".into(),
+                None,
+            )
+            .is_err());
+    }
+
+    #[test]
+    fn sync_spki_fingerprint_pem_matches_generated_identity() {
+        let identity = sync_engine::generate_self_signed_identity(&[]).unwrap();
+        let core = NativeCore::new();
+        let pem_fp = core
+            .sync_spki_fingerprint_pem(identity.cert_pem.clone())
+            .unwrap();
+        assert_eq!(pem_fp, identity.spki_sha256_hex);
+        assert_eq!(pem_fp.len(), 64);
+        assert!(core.sync_spki_fingerprint_pem("not a pem".into()).is_err());
+    }
+
+    #[test]
+    fn lan_pairing_roundtrip_through_bridge() {
+        let core = NativeCore::new();
+        let raw = core.lan_pairing_generate().unwrap();
+        let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(parsed["lanToken"].as_str().unwrap().len(), 64);
+        assert!(parsed["peerId"].as_str().unwrap().starts_with("omnimusic-"));
+        assert!(parsed.get("certFingerprint").is_none());
+        let normalized = core.lan_pairing_parse(raw.clone()).unwrap();
+        assert_eq!(normalized, raw);
+        assert!(core
+            .lan_pairing_parse("{\"peerId\":\"a\",\"lanToken\":\"short\"}".into())
+            .is_err());
+    }
+
+    fn lan_initial_state() -> String {
+        let mut track = core_models::CanonicalTrack::new("Song", vec!["Artist".into()]);
+        track.id = "t1".into();
+        let state = core_models::LanPlaybackState {
+            track_id: Some("t1".into()),
+            track: Some(track.clone()),
+            position_ms: 10_000,
+            is_playing: true,
+            volume: 0.8,
+            queue: vec![track],
+            updated_at_ms: core_models::now_ms(),
+            host_name: "Test Android".into(),
+            jam_mode: false,
+        };
+        serde_json::to_string(&state).unwrap()
+    }
+
+    /// Mirrors `buildLanPlaybackStateJson` in the native Android client (NativeSyncCodec.kt).
+    #[test]
+    fn android_lan_state_fixture_deserializes_into_core_model() {
+        let fixture = r#"{
+            "track_id": "android:1a2b3c",
+            "track": {
+                "id": "android:1a2b3c",
+                "title": "Song",
+                "artists": ["Artist A", "Artist B"],
+                "album": null,
+                "year": null,
+                "track_number": null,
+                "duration_ms": 0,
+                "isrc": null,
+                "is_explicit": false,
+                "has_clean_version": false,
+                "cover_url": null,
+                "local_cover_path": null,
+                "local_path": null,
+                "cache_status": "none",
+                "bitrate_kbps": null,
+                "container": null,
+                "codec": null,
+                "added_at_ms": 1790000000000,
+                "source_hints": {},
+                "cue": null
+            },
+            "position_ms": 42000,
+            "is_playing": true,
+            "volume": 1.0,
+            "queue": [],
+            "updated_at_ms": 1790000000000,
+            "host_name": "Pixel",
+            "jam_mode": false
+        }"#;
+        let state: core_models::LanPlaybackState = serde_json::from_str(fixture).unwrap();
+        assert_eq!(state.track_id.as_deref(), Some("android:1a2b3c"));
+        assert_eq!(state.position_ms, 42_000);
+        assert!(state.is_playing);
+        assert_eq!(state.volume, 1.0);
+        assert_eq!(state.host_name, "Pixel");
+        let track = state.track.as_ref().unwrap();
+        assert_eq!(track.title, "Song");
+        assert_eq!(
+            track.artists,
+            vec!["Artist A".to_string(), "Artist B".to_string()]
+        );
+        assert_eq!(track.cache_status, core_models::CacheStatus::None);
+    }
+
+    /// The LAN server slot is process-global, so tests that start/stop it must not overlap.
+    fn lan_test_lock() -> std::sync::MutexGuard<'static, ()> {
+        static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    #[test]
+    fn lan_authenticated_server_roundtrip_over_plain_and_tls() {
+        let _lan_guard = lan_test_lock();
+        let core = NativeCore::new();
+        for use_tls in [false, true] {
+            let initial = lan_initial_state();
+            let started = core
+                .lan_server_start_authenticated(0, initial.clone(), None, false, use_tls)
+                .unwrap();
+            let value: serde_json::Value = serde_json::from_str(&started).unwrap();
+            let addr = value["addr"].as_str().unwrap().to_string();
+            let pairing = value["pairing"].as_str().unwrap().to_string();
+            assert!(addr.starts_with("127.0.0.1:"), "addr={addr}");
+
+            let parsed: serde_json::Value = serde_json::from_str(&pairing).unwrap();
+            assert_eq!(parsed["lanToken"].as_str().unwrap().len(), 64);
+            assert_eq!(
+                parsed.get("certFingerprint").is_some(),
+                use_tls,
+                "use_tls={use_tls} pairing={pairing}"
+            );
+
+            let ping: serde_json::Value = serde_json::from_str(
+                &core
+                    .lan_client_ping_json(addr.clone(), pairing.clone())
+                    .unwrap(),
+            )
+            .unwrap();
+            assert!(ping["server_time_ms"].as_i64().unwrap() > 0);
+            assert!(ping["rtt_ms"].as_u64().is_some());
+            assert!(ping["offset_ms"].as_i64().is_some());
+
+            let state: serde_json::Value = serde_json::from_str(
+                &core
+                    .lan_client_get_state_json(addr.clone(), pairing.clone())
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(state["track_id"].as_str(), Some("t1"));
+            assert_eq!(state["position_ms"].as_u64(), Some(10_000));
+
+            // Pushing a newer state wins under LWW.
+            let mut next: serde_json::Value = serde_json::from_str(&initial).unwrap();
+            next["position_ms"] = serde_json::json!(42_000);
+            next["updated_at_ms"] = serde_json::json!(core_models::now_ms() + 5_000);
+            let accepted: serde_json::Value = serde_json::from_str(
+                &core
+                    .lan_client_set_state_json(addr.clone(), next.to_string(), pairing.clone())
+                    .unwrap(),
+            )
+            .unwrap();
+            assert_eq!(accepted["position_ms"].as_u64(), Some(42_000));
+
+            // The running server exposes the same pairing for the UI.
+            assert_eq!(core.lan_server_pairing().as_deref(), Some(pairing.as_str()));
+
+            // A wrong token is rejected with 401 semantics and no state leak.
+            let mut wrong_pairing: serde_json::Value = serde_json::from_str(&pairing).unwrap();
+            wrong_pairing["lanToken"] = serde_json::json!("ff".repeat(32));
+            let error = core
+                .lan_client_get_state_json(addr.clone(), wrong_pairing.to_string())
+                .unwrap_err();
+            assert!(error.to_string().contains("401"), "{error}");
+        }
+        assert!(core.lan_server_stop());
+        assert!(!core.lan_server_stop());
+        assert!(core.lan_server_pairing().is_none());
+        assert!(core.lan_server_set_state_json(lan_initial_state()).is_err());
+    }
+
+    #[test]
+    fn advertised_lan_host_filters_non_lan_candidates_and_picks_first_ipv4() {
+        assert_eq!(crate::advertised_lan_host(&[]), None);
+        let only_loopback_and_invalid = vec![
+            "127.0.0.1".to_string(),
+            "127.10.20.30".to_string(),
+            "0.0.0.0".to_string(),
+            "::1".to_string(),
+            "fe80::1".to_string(),
+            "169.254.10.2".to_string(),
+            "not-an-ip".to_string(),
+            "".to_string(),
+            "224.0.0.251".to_string(),
+            "255.255.255.255".to_string(),
+        ];
+        assert_eq!(crate::advertised_lan_host(&only_loopback_and_invalid), None);
+
+        let candidates = vec![
+            "127.0.0.1".to_string(),
+            "0.0.0.0".to_string(),
+            "fe80::1".to_string(),
+            "not-an-ip".to_string(),
+            " 192.168.1.42 ".to_string(),
+            "10.0.0.7".to_string(),
+        ];
+        assert_eq!(
+            crate::advertised_lan_host(&candidates).as_deref(),
+            Some("192.168.1.42")
+        );
+        let ipv6_only = vec!["::1".to_string(), "fe80::abcd".to_string()];
+        assert_eq!(crate::advertised_lan_host(&ipv6_only), None);
+    }
+
+    #[test]
+    fn lan_authenticated_server_advertises_lan_addr_when_bound_to_lan() {
+        let _lan_guard = lan_test_lock();
+        let core = NativeCore::new();
+        let initial = lan_initial_state();
+        let started = core
+            .lan_server_start_authenticated(0, initial, None, true, false)
+            .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&started).unwrap();
+        let addr = value["addr"].as_str().unwrap().to_string();
+        let (host, port_text) = addr.rsplit_once(':').expect("addr must be host:port");
+        let port: u16 = port_text.parse().expect("addr must carry a numeric port");
+        assert!(port > 0);
+        if host != "127.0.0.1" {
+            // Advertised hosts must be routable LAN IPv4 addresses (never loopback/unspecified).
+            assert_eq!(
+                crate::advertised_lan_host(&[host.to_string()]).as_deref(),
+                Some(host)
+            );
+        }
+        let pairing = value["pairing"].as_str().unwrap().to_string();
+
+        // A 0.0.0.0 bind is always reachable through loopback on the same port.
+        let loopback_addr = format!("127.0.0.1:{port}");
+        let ping: serde_json::Value = serde_json::from_str(
+            &core
+                .lan_client_ping_json(loopback_addr, pairing.clone())
+                .unwrap(),
+        )
+        .unwrap();
+        assert!(ping["server_time_ms"].as_i64().unwrap() > 0);
+
+        assert!(core.lan_server_stop());
+        assert!(core.lan_server_pairing().is_none());
+    }
+
+    #[test]
+    fn lan_server_restart_reuses_fixed_port_without_leaking() {
+        let _lan_guard = lan_test_lock();
+        let core = NativeCore::new();
+        let initial = lan_initial_state();
+        // Reserve an ephemeral port and release it so the server can bind it.
+        let port = {
+            let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            listener.local_addr().unwrap().port()
+        };
+        for round in 0..5 {
+            let started = core
+                .lan_server_start_authenticated(port, initial.clone(), None, false, false)
+                .unwrap_or_else(|e| panic!("round {round} restart failed: {e}"));
+            let value: serde_json::Value = serde_json::from_str(&started).unwrap();
+            let addr = value["addr"].as_str().unwrap().to_string();
+            assert_eq!(addr, format!("127.0.0.1:{port}"));
+            let pairing = value["pairing"].as_str().unwrap().to_string();
+            let ping: serde_json::Value =
+                serde_json::from_str(&core.lan_client_ping_json(addr, pairing).unwrap()).unwrap();
+            assert!(ping["server_time_ms"].as_i64().unwrap() > 0);
+        }
+        assert!(core.lan_server_stop());
+        assert!(!core.lan_server_stop());
+        // After the final stop the port is released (the runtime drops the listener promptly).
+        let mut bound = None;
+        for _ in 0..100 {
+            match std::net::TcpListener::bind(("127.0.0.1", port)) {
+                Ok(listener) => {
+                    bound = Some(listener);
+                    break;
+                }
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(5)),
+            }
+        }
+        let listener = bound.expect("stopped LAN server must release its TCP port");
+        drop(listener);
+    }
+
+    #[test]
+    fn lan_server_start_and_stop_are_serialized_across_threads() {
+        let _lan_guard = lan_test_lock();
+        let core = NativeCore::new();
+        let initial = lan_initial_state();
+        for _ in 0..25 {
+            while core.lan_server_stop() {}
+            let barrier = std::sync::Barrier::new(2);
+            let (start_ok, stop_result) = std::thread::scope(|scope| {
+                let start_handle = scope.spawn(|| {
+                    barrier.wait();
+                    core.lan_server_start_authenticated(0, initial.clone(), None, false, false)
+                });
+                let stop_handle = scope.spawn(|| {
+                    barrier.wait();
+                    core.lan_server_stop()
+                });
+                (
+                    start_handle.join().unwrap().is_ok(),
+                    stop_handle.join().unwrap(),
+                )
+            });
+            assert!(start_ok, "loopback start must succeed on port 0");
+            let running = core.lan_server_pairing().is_some();
+            // Either stop linearized before the start (returns false, server stays) or after
+            // it (returns true and the started server is gone).
+            assert_eq!(running, !stop_result);
+            assert_eq!(
+                core.lan_server_set_state_json(initial.clone()).is_ok(),
+                running
+            );
+            assert_eq!(core.lan_server_stop(), running);
+            assert!(!core.lan_server_stop());
+            assert!(core.lan_server_pairing().is_none());
+        }
     }
 }

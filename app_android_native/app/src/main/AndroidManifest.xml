@@ -75,6 +75,21 @@
             android:enabled="true"
             android:exported="false" />
 
+        <!-- Home-screen playback widget (framework RemoteViews; no GMS). Not exported: the
+             system delivers APPWIDGET_UPDATE explicitly and transport clicks are explicit
+             PendingIntents created by this app. -->
+        <receiver
+            android:name="dev.thodstein.omnimusic.native.OmniWidgetProvider"
+            android:exported="false"
+            android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/omni_widget_info" />
+        </receiver>
+
         <!-- Re-arms persisted alarms after reboot / app update. -->
         <receiver
             android:name="dev.thodstein.omnimusic.native.BootReceiver"

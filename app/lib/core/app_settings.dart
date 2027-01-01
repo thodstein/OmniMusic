@@ -16,6 +16,13 @@ const int kLyricsOffsetMinMs = -30000;
 /// Upper bound of the persisted lyrics offset (delay by 30 s).
 const int kLyricsOffsetMaxMs = 30000;
 
+/// Bounds of the auto-sync timer interval in minutes (5 minutes .. 24 hours).
+const int kAutoSyncIntervalMinMinutes = 5;
+const int kAutoSyncIntervalMaxMinutes = 1440;
+
+/// Default auto-sync interval in minutes.
+const int kAutoSyncIntervalDefaultMinutes = 30;
+
 /// User-facing runtime switches introduced by Sprint 5/6 (persisted in the `settings` table).
 class AppSettingsState {
   const AppSettingsState({
@@ -55,6 +62,8 @@ class AppSettingsState {
     this.closeToTray = false,
     this.globalMediaKeys = false,
     this.hudClickThrough = false,
+    this.autoSyncEnabled = false,
+    this.autoSyncIntervalMinutes = kAutoSyncIntervalDefaultMinutes,
   });
 
   final bool ecoMode;
@@ -136,6 +145,12 @@ class AppSettingsState {
   /// Windows desktop: Mini-HUD lets mouse clicks pass through to windows below.
   final bool hudClickThrough;
 
+  /// Periodic background sync with the sync server (when credentials are saved).
+  final bool autoSyncEnabled;
+
+  /// Auto-sync timer interval in minutes, clamped to 5..1440.
+  final int autoSyncIntervalMinutes;
+
   bool get lowPower => ecoMode || travelMode;
 
   AppSettingsState copyWith({
@@ -175,6 +190,8 @@ class AppSettingsState {
     bool? closeToTray,
     bool? globalMediaKeys,
     bool? hudClickThrough,
+    bool? autoSyncEnabled,
+    int? autoSyncIntervalMinutes,
   }) => AppSettingsState(
     ecoMode: ecoMode ?? this.ecoMode,
     travelMode: travelMode ?? this.travelMode,
@@ -212,6 +229,12 @@ class AppSettingsState {
     closeToTray: closeToTray ?? this.closeToTray,
     globalMediaKeys: globalMediaKeys ?? this.globalMediaKeys,
     hudClickThrough: hudClickThrough ?? this.hudClickThrough,
+    autoSyncEnabled: autoSyncEnabled ?? this.autoSyncEnabled,
+    autoSyncIntervalMinutes:
+        (autoSyncIntervalMinutes ?? this.autoSyncIntervalMinutes).clamp(
+          kAutoSyncIntervalMinMinutes,
+          kAutoSyncIntervalMaxMinutes,
+        ),
   );
 
   Map<String, dynamic> toJson() => {
@@ -251,6 +274,8 @@ class AppSettingsState {
     'closeToTray': closeToTray,
     'globalMediaKeys': globalMediaKeys,
     'hudClickThrough': hudClickThrough,
+    'autoSyncEnabled': autoSyncEnabled,
+    'autoSyncIntervalMinutes': autoSyncIntervalMinutes,
   };
 
   static AppSettingsState fromJson(Map<String, dynamic> json) =>
@@ -301,6 +326,14 @@ class AppSettingsState {
         closeToTray: json['closeToTray'] == true,
         globalMediaKeys: json['globalMediaKeys'] == true,
         hudClickThrough: json['hudClickThrough'] == true,
+        autoSyncEnabled: json['autoSyncEnabled'] == true,
+        autoSyncIntervalMinutes:
+            ((json['autoSyncIntervalMinutes'] as num?)?.toInt() ??
+                    kAutoSyncIntervalDefaultMinutes)
+                .clamp(
+                  kAutoSyncIntervalMinMinutes,
+                  kAutoSyncIntervalMaxMinutes,
+                ),
       );
 }
 
@@ -476,6 +509,20 @@ class AppSettingsController extends Notifier<AppSettingsState> {
   /// Persists whether the Windows Mini-HUD ignores mouse clicks.
   Future<void> setHudClickThrough(bool enabled) =>
       update(state.copyWith(hudClickThrough: enabled));
+
+  /// Persists whether periodic auto-sync runs in the background.
+  Future<void> setAutoSyncEnabled(bool enabled) =>
+      update(state.copyWith(autoSyncEnabled: enabled));
+
+  /// Persists the auto-sync interval in minutes (clamped to 5..1440).
+  Future<void> setAutoSyncIntervalMinutes(int minutes) => update(
+    state.copyWith(
+      autoSyncIntervalMinutes: minutes.clamp(
+        kAutoSyncIntervalMinMinutes,
+        kAutoSyncIntervalMaxMinutes,
+      ),
+    ),
+  );
 }
 
 final appSettingsProvider =

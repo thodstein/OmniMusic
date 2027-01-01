@@ -26,4 +26,14 @@
     <string name="playback_notification_channel_name">Playback</string>
     <string name="playback_notification_channel_description">OmniMusic playback controls</string>
     <string name="playback_notification_text">OmniMusic player</string>
+
+    <!-- Home-screen playback widget -->
+    <string name="widget_label">OmniMusic</string>
+    <string name="widget_description">Control OmniMusic playback from the home screen</string>
+    <string name="widget_no_track">Nothing playing</string>
+    <string name="widget_idle_subtitle">Tap ▶ to resume</string>
+    <string name="widget_play">Play</string>
+    <string name="widget_pause">Pause</string>
+    <string name="widget_prev">Previous track</string>
+    <string name="widget_next">Next track</string>
 </resources>

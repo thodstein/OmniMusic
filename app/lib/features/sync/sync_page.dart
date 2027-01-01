@@ -5,8 +5,27 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/app_settings.dart';
 import '../../core/omni_tokens.dart';
 import 'sync_controller.dart';
+
+const List<int> _autoSyncIntervalPresets = [15, 30, 60, 240];
+
+String _formatSyncTimestamp(int? ms) {
+  if (ms == null || ms <= 0) return 'ещё не выполнялась';
+  final dt = DateTime.fromMillisecondsSinceEpoch(ms);
+  String two(int value) => value.toString().padLeft(2, '0');
+  return '${two(dt.day)}.${two(dt.month)}.${dt.year} '
+      '${two(dt.hour)}:${two(dt.minute)}';
+}
+
+String _intervalLabel(int minutes) {
+  if (minutes % 60 == 0) {
+    final hours = minutes ~/ 60;
+    return '$hours ч';
+  }
+  return '$minutes мин';
+}
 
 class SyncPage extends ConsumerStatefulWidget {
   const SyncPage({super.key});
@@ -43,6 +62,12 @@ class _SyncPageState extends ConsumerState<SyncPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       final controller = ref.read(syncControllerProvider.notifier);
       await controller.loadPersistedSecuritySettings();
+      if (!mounted) return;
+      await controller.loadSavedCredentials();
+      if (!mounted) return;
+      await controller.refreshPendingState();
+      if (!mounted) return;
+      await ref.read(appSettingsProvider.notifier).load();
       if (!mounted) return;
       final current = ref.read(syncControllerProvider);
       final session = current.session;
@@ -88,6 +113,8 @@ class _SyncPageState extends ConsumerState<SyncPage> {
   Widget build(BuildContext context) {
     final state = ref.watch(syncControllerProvider);
     final controller = ref.read(syncControllerProvider.notifier);
+    final settings = ref.watch(appSettingsProvider);
+    final settingsController = ref.read(appSettingsProvider.notifier);
     final scheme = Theme.of(context).colorScheme;
     final tlsSelected =
         (state.tlsMode == null ||
@@ -355,6 +382,164 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                         ),
                       ),
                     ],
+                  ],
+                ),
+              ),
+              const _SectionLabel('Автосинхронизация'),
+              _GlassCard(
+                title: 'Автосинхронизация и офлайн-очередь',
+                subtitle:
+                    'Периодическая синхронизация по таймеру и при возврате в приложение. '
+                    'Неотправленные локальные изменения остаются в очереди и повторяются автоматически.',
+                icon: Icons.cloud_sync_rounded,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                settings.autoSyncEnabled
+                                    ? 'Автосинхронизация включена'
+                                    : 'Автосинхронизация выключена',
+                                style: TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: scheme.onSurface,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                settings.autoSyncEnabled
+                                    ? 'Интервал: ${_intervalLabel(settings.autoSyncIntervalMinutes)}'
+                                    : 'Включите, чтобы синхронизировать изменения без ручного запуска',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: scheme.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Switch(
+                          key: const ValueKey('settings-auto-sync'),
+                          value: settings.autoSyncEnabled,
+                          onChanged: state.busy
+                              ? null
+                              : (value) async {
+                                  await settingsController.setAutoSyncEnabled(
+                                    value,
+                                  );
+                                },
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: OmniSpace.sm),
+                    Wrap(
+                      spacing: OmniSpace.sm,
+                      runSpacing: OmniSpace.xs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(
+                          'Интервал',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: scheme.onSurfaceVariant,
+                          ),
+                        ),
+                        for (final minutes
+                            in _autoSyncIntervalPresets.contains(
+                                  settings.autoSyncIntervalMinutes,
+                                )
+                                ? _autoSyncIntervalPresets
+                                : ([
+                                    ..._autoSyncIntervalPresets,
+                                    settings.autoSyncIntervalMinutes,
+                                  ]..sort()))
+                          ChoiceChip(
+                            key: ValueKey('sync-auto-interval-$minutes'),
+                            selected:
+                                settings.autoSyncIntervalMinutes == minutes,
+                            label: Text(_intervalLabel(minutes)),
+                            onSelected: (selected) async {
+                              if (!selected) return;
+                              await settingsController
+                                  .setAutoSyncIntervalMinutes(minutes);
+                            },
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: OmniSpace.md),
+                    FilledButton.icon(
+                      key: const ValueKey('sync-now'),
+                      onPressed: state.busy ? null : () => controller.syncNow(),
+                      icon: const Icon(Icons.sync_rounded, size: 18),
+                      label: const Text('Синхронизировать сейчас'),
+                    ),
+                    const SizedBox(height: OmniSpace.md),
+                    _InfoBox(
+                      icon: state.pendingSync
+                          ? Icons.cloud_off_rounded
+                          : Icons.cloud_done_rounded,
+                      color: state.lastAutoSyncError != null
+                          ? scheme.error
+                          : state.pendingSync
+                          ? scheme.tertiary
+                          : scheme.secondary,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Последняя синхронизация: '
+                            '${_formatSyncTimestamp(state.lastSyncedAtMs)}',
+                            key: const ValueKey('sync-auto-status'),
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          if (state.pendingSync) ...[
+                            const SizedBox(height: OmniSpace.xxs),
+                            Text(
+                              state.lastAutoSyncError != null
+                                  ? 'Есть неотправленные изменения · ожидает сети'
+                                  : 'Есть неотправленные изменения',
+                              key: const ValueKey('sync-auto-pending'),
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                          if ((state.autoSyncStatus ?? '').isNotEmpty) ...[
+                            const SizedBox(height: OmniSpace.xxs),
+                            Text(
+                              state.autoSyncStatus!,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                          if (state.lastAutoSyncError != null) ...[
+                            const SizedBox(height: OmniSpace.xxs),
+                            Text(
+                              'Ошибка: ${state.lastAutoSyncError}',
+                              key: const ValueKey('sync-auto-error'),
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: scheme.error,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),

@@ -8,7 +8,9 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
 
 use core_models::{
     AudioCodec, AudioStreamResult, AuditIssueItem, CanonicalTrack, DownloadOutcome,
@@ -20,6 +22,28 @@ use lofty::picture::{MimeType, Picture, PictureType};
 use lofty::probe::Probe;
 use lofty::tag::{Accessor, Tag, TagType};
 use network::NetworkClient;
+
+/// Error message returned when a cancellable download observes its cancel flag.
+pub const DOWNLOAD_CANCELLED_ERROR: &str = "download cancelled";
+const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(25);
+const COPY_CHUNK_BYTES: usize = 64 * 1024;
+
+fn cancelled_error() -> String {
+    DOWNLOAD_CANCELLED_ERROR.to_string()
+}
+
+fn is_cancelled(cancel: &AtomicBool) -> bool {
+    cancel.load(Ordering::SeqCst)
+}
+
+/// Resolves once `cancel` is set. Polled inside `tokio::select!` so an in-flight HTTP read,
+/// stream-header request or local copy read cannot delay cancellation for longer than
+/// [`CANCEL_POLL_INTERVAL`].
+pub async fn wait_until_cancelled(cancel: &AtomicBool) {
+    while !is_cancelled(cancel) {
+        tokio::time::sleep(CANCEL_POLL_INTERVAL).await;
+    }
+}
 
 #[derive(Debug, Clone)]
 pub struct Downloader {
@@ -41,6 +65,29 @@ impl Downloader {
         request: &DownloadRequest,
         stream: &AudioStreamResult,
     ) -> Result<DownloadOutcome, String> {
+        self.download_cancellable(request, stream, Arc::new(AtomicBool::new(false)))
+            .await
+    }
+
+    /// Same as [`Downloader::download`] but observes `cancel` between chunks and before writing
+    /// each chunk. On cancellation (or stream failure) the partial `.part` file is removed and
+    /// [`DOWNLOAD_CANCELLED_ERROR`] is returned; the final output path is only created by an
+    /// atomic rename of a complete file.
+    ///
+    /// Cancellation is checked: on entry, while awaiting the stream-header response (raced via
+    /// [`wait_until_cancelled`]), between every downloaded chunk (same race, so a stalled read
+    /// cannot delay cancellation), between every local-file copy chunk and before the final
+    /// atomic rename. Once the rename committed the final file the call returns success; a
+    /// cancel flag set afterwards has no retroactive effect.
+    pub async fn download_cancellable(
+        &self,
+        request: &DownloadRequest,
+        stream: &AudioStreamResult,
+        cancel: Arc<AtomicBool>,
+    ) -> Result<DownloadOutcome, String> {
+        if is_cancelled(&cancel) {
+            return Err(cancelled_error());
+        }
         if request.output_directory.trim().is_empty() {
             return Err("output_directory is empty".into());
         }
@@ -73,17 +120,19 @@ impl Downloader {
         let bytes = if stream.url_or_path.starts_with("http://")
             || stream.url_or_path.starts_with("https://")
         {
-            self.stream_to_file(&stream.url_or_path, &stream.headers, &part_path)
+            self.stream_to_file(&stream.url_or_path, &stream.headers, &part_path, &cancel)
                 .await?
         } else {
             let src = Path::new(&stream.url_or_path);
             if !src.is_file() {
                 return Err(format!("local stream file not found: {}", src.display()));
             }
-            tokio::fs::copy(src, &part_path)
-                .await
-                .map_err(|e| format!("cannot copy local stream: {e}"))?
+            self.copy_local_to_file(src, &part_path, &cancel).await?
         };
+        if is_cancelled(&cancel) {
+            let _ = tokio::fs::remove_file(&part_path).await;
+            return Err(cancelled_error());
+        }
         tokio::fs::rename(&part_path, &final_path)
             .await
             .map_err(|e| format!("cannot finalize download: {e}"))?;
@@ -123,32 +172,123 @@ impl Downloader {
         url: &str,
         headers: &HashMap<String, String>,
         path: &Path,
+        cancel: &AtomicBool,
     ) -> Result<u64, String> {
-        let mut response = self
-            .network
-            .get_stream_with_headers(url, headers)
-            .await
-            .map_err(|e| e.to_string())?;
+        if is_cancelled(cancel) {
+            return Err(cancelled_error());
+        }
+        // `wait_until_cancelled` is polled alongside the header request, so a server that never
+        // answers headers cannot block cancellation.
+        let mut response = tokio::select! {
+            biased;
+            _ = wait_until_cancelled(cancel) => return Err(cancelled_error()),
+            response = self.network.get_stream_with_headers(url, headers) => {
+                response.map_err(|e| e.to_string())?
+            }
+        };
+        if is_cancelled(cancel) {
+            return Err(cancelled_error());
+        }
         let mut file = tokio::fs::File::create(path)
             .await
             .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
         let mut total = 0u64;
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|e| format!("download error: {e}"))?
-        {
-            tokio::io::AsyncWriteExt::write_all(&mut file, &chunk)
+        let copy_result: Result<(), String> = async {
+            loop {
+                if is_cancelled(cancel) {
+                    return Err(cancelled_error());
+                }
+                let next_chunk = tokio::select! {
+                    biased;
+                    _ = wait_until_cancelled(cancel) => return Err(cancelled_error()),
+                    chunk = response.chunk() => chunk.map_err(|e| format!("download error: {e}"))?,
+                };
+                let Some(chunk) = next_chunk else {
+                    break;
+                };
+                if is_cancelled(cancel) {
+                    return Err(cancelled_error());
+                }
+                tokio::io::AsyncWriteExt::write_all(&mut file, &chunk)
+                    .await
+                    .map_err(|e| format!("write error: {e}"))?;
+                total += chunk.len() as u64;
+            }
+            tokio::io::AsyncWriteExt::flush(&mut file)
                 .await
-                .map_err(|e| format!("write error: {e}"))?;
-            total += chunk.len() as u64;
+                .map_err(|e| format!("flush error: {e}"))?;
+            Ok(())
         }
-        tokio::io::AsyncWriteExt::flush(&mut file)
-            .await
-            .map_err(|e| format!("flush error: {e}"))?;
+        .await;
+        if let Err(error) = copy_result {
+            drop(file);
+            let _ = tokio::fs::remove_file(path).await;
+            return Err(error);
+        }
         if total == 0 {
+            drop(file);
             let _ = tokio::fs::remove_file(path).await;
             return Err("downloaded stream was empty".into());
+        }
+        Ok(total)
+    }
+
+    /// Copies a local source file to `path` in [`COPY_CHUNK_BYTES`] chunks, checking `cancel`
+    /// before every chunk and racing each read against [`wait_until_cancelled`]. The partial file
+    /// is removed on cancellation or failure.
+    async fn copy_local_to_file(
+        &self,
+        src: &Path,
+        path: &Path,
+        cancel: &AtomicBool,
+    ) -> Result<u64, String> {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        if is_cancelled(cancel) {
+            return Err(cancelled_error());
+        }
+        let mut reader = tokio::fs::File::open(src)
+            .await
+            .map_err(|e| format!("cannot open local stream: {e}"))?;
+        let mut writer = tokio::fs::File::create(path)
+            .await
+            .map_err(|e| format!("cannot create {}: {e}", path.display()))?;
+        let mut buffer = vec![0u8; COPY_CHUNK_BYTES];
+        let mut total = 0u64;
+        let copy_result: Result<(), String> = async {
+            loop {
+                if is_cancelled(cancel) {
+                    return Err(cancelled_error());
+                }
+                let read = tokio::select! {
+                    biased;
+                    _ = wait_until_cancelled(cancel) => return Err(cancelled_error()),
+                    read = reader.read(&mut buffer) => {
+                        read.map_err(|e| format!("local stream read error: {e}"))?
+                    }
+                };
+                if read == 0 {
+                    break;
+                }
+                if is_cancelled(cancel) {
+                    return Err(cancelled_error());
+                }
+                writer
+                    .write_all(&buffer[..read])
+                    .await
+                    .map_err(|e| format!("write error: {e}"))?;
+                total += read as u64;
+            }
+            writer
+                .flush()
+                .await
+                .map_err(|e| format!("flush error: {e}"))?;
+            Ok(())
+        }
+        .await;
+        if let Err(error) = copy_result {
+            drop(writer);
+            let _ = tokio::fs::remove_file(path).await;
+            return Err(error);
         }
         Ok(total)
     }
@@ -1277,6 +1417,173 @@ mod tests {
             .any(|e| e.file_name().to_string_lossy().ends_with(".part"));
         assert!(!leftover_part);
         server.await.unwrap();
+    }
+
+    async fn spawn_slow_http_server(
+        total_bytes: usize,
+        chunk: usize,
+        delay: Duration,
+    ) -> (tokio::task::JoinHandle<()>, String) {
+        use tokio::io::AsyncWriteExt;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let url = format!("http://{addr}/slow.mp3");
+        let handle = tokio::spawn(async move {
+            let Ok((mut socket, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buf = [0u8; 1024];
+            let _ = tokio::io::AsyncReadExt::read(&mut socket, &mut buf).await;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {total_bytes}\r\nConnection: close\r\n\r\n"
+            );
+            if socket.write_all(response.as_bytes()).await.is_err() {
+                return;
+            }
+            let payload = vec![b'a'; chunk];
+            let mut written = 0usize;
+            while written < total_bytes {
+                let next = chunk.min(total_bytes - written);
+                if socket.write_all(&payload[..next]).await.is_err() {
+                    return;
+                }
+                if socket.flush().await.is_err() {
+                    return;
+                }
+                written += next;
+                if written < total_bytes {
+                    tokio::time::sleep(delay).await;
+                }
+            }
+        });
+        (handle, url)
+    }
+
+    fn http_request(track: CanonicalTrack) -> DownloadRequest {
+        DownloadRequest {
+            track,
+            output_directory: String::new(),
+            format: "auto".into(),
+            max_bitrate_kbps: None,
+            embed_cover: false,
+            save_lrc: false,
+            lrc_text: None,
+            index: 0,
+        }
+    }
+
+    #[tokio::test]
+    async fn cancellable_download_aborts_mid_stream_and_removes_partial_file() {
+        let (server, url) = spawn_slow_http_server(64 * 1024, 512, Duration::from_millis(40)).await;
+        let client = NetworkClient::new(
+            core_models::VpnMode::DirectOnly,
+            None,
+            network::SplitRouter::default(),
+            "OmniMusic/test",
+        )
+        .unwrap();
+        let downloader = Downloader::new(client);
+        let out_dir = tempfile::tempdir().unwrap();
+        let mut req_track = track("Cancel Song", "Cancel Artist");
+        req_track.cache_status = CacheStatus::Metadata;
+        let mut request = http_request(req_track);
+        request.output_directory = out_dir.path().to_string_lossy().to_string();
+
+        let cancel = Arc::new(AtomicBool::new(false));
+        let cancel_flag = cancel.clone();
+        let trigger = tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(140)).await;
+            cancel_flag.store(true, Ordering::SeqCst);
+        });
+        let result = tokio::time::timeout(
+            Duration::from_secs(5),
+            downloader.download_cancellable(
+                &request,
+                &stream(&url, AudioCodec::Mp3, false),
+                cancel,
+            ),
+        )
+        .await
+        .expect("cancellation must settle promptly");
+        trigger.await.unwrap();
+        let error = result.expect_err("cancelled download must fail");
+        assert!(error.contains("cancelled"), "unexpected error: {error}");
+        let leftover: Vec<String> = std::fs::read_dir(out_dir.path())
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().to_string())
+            .collect();
+        assert!(
+            leftover.is_empty(),
+            "partial files must be cleaned up: {leftover:?}"
+        );
+        server.abort();
+        let _ = server.await;
+    }
+
+    #[tokio::test]
+    async fn cancellable_download_succeeds_when_flag_is_never_set() {
+        let (server, url) = spawn_slow_http_server(2048, 1024, Duration::from_millis(5)).await;
+        let client = NetworkClient::new(
+            core_models::VpnMode::DirectOnly,
+            None,
+            network::SplitRouter::default(),
+            "OmniMusic/test",
+        )
+        .unwrap();
+        let downloader = Downloader::new(client);
+        let out_dir = tempfile::tempdir().unwrap();
+        let mut req_track = track("Normal Song", "Normal Artist");
+        req_track.cache_status = CacheStatus::Metadata;
+        let mut request = http_request(req_track);
+        request.output_directory = out_dir.path().to_string_lossy().to_string();
+        let outcome = downloader
+            .download_cancellable(
+                &request,
+                &stream(&url, AudioCodec::Mp3, false),
+                Arc::new(AtomicBool::new(false)),
+            )
+            .await
+            .expect("normal download must succeed");
+        assert_eq!(outcome.bytes, 2048);
+        assert!(Path::new(&outcome.output_path).is_file());
+        let leftover_part = std::fs::read_dir(out_dir.path())
+            .unwrap()
+            .flatten()
+            .any(|entry| entry.file_name().to_string_lossy().ends_with(".part"));
+        assert!(!leftover_part);
+        server.abort();
+        let _ = server.await;
+    }
+
+    #[tokio::test]
+    async fn local_copy_observes_cancel_flag_and_cleans_partial_file() {
+        let client = NetworkClient::new(
+            core_models::VpnMode::DirectOnly,
+            None,
+            network::SplitRouter::default(),
+            "OmniMusic/test",
+        )
+        .unwrap();
+        let downloader = Downloader::new(client);
+        let dir = tempfile::tempdir().unwrap();
+        let src = dir.path().join("source.bin");
+        std::fs::write(&src, vec![b'x'; 300 * 1024]).unwrap();
+        let dst = dir.path().join("copy.bin.part");
+        let cancelled = AtomicBool::new(true);
+        let error = downloader
+            .copy_local_to_file(&src, &dst, &cancelled)
+            .await
+            .expect_err("cancel flag must abort the local copy");
+        assert_eq!(error, DOWNLOAD_CANCELLED_ERROR);
+        assert!(!dst.exists(), "partial file must be cleaned up");
+        let active = AtomicBool::new(false);
+        let bytes = downloader
+            .copy_local_to_file(&src, &dst, &active)
+            .await
+            .unwrap();
+        assert_eq!(bytes, 300 * 1024);
+        assert_eq!(std::fs::metadata(&dst).unwrap().len(), 300 * 1024);
     }
 
     #[test]

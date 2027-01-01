@@ -26,6 +26,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
   final _castProxyUrl = TextEditingController();
   final _castSeekSeconds = TextEditingController();
   final _castVolume = TextEditingController();
+  final _castDialPayload = TextEditingController();
   final _mpdPort = TextEditingController(text: '6600');
   final _discordClientId = TextEditingController();
   ExtensionsController? _extensions;
@@ -62,6 +63,7 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
     _castProxyUrl.dispose();
     _castSeekSeconds.dispose();
     _castVolume.dispose();
+    _castDialPayload.dispose();
     _mpdPort.dispose();
     _discordClientId.dispose();
     try {
@@ -669,6 +671,58 @@ class _ExtensionsPageState extends ConsumerState<ExtensionsPage> {
                 ],
               ),
             ),
+          ],
+          if (cast.selected != null) ...[
+            const SizedBox(height: OmniSpace.lg),
+            _SubHeading('DIAL-приложения'),
+            const SizedBox(height: OmniSpace.xs),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Expanded(
+                  child: TextField(
+                    key: const ValueKey('extensions-dial-payload'),
+                    controller: _castDialPayload,
+                    decoration: const InputDecoration(
+                      isDense: true,
+                      labelText: 'Payload запуска (необязательно)',
+                      prefixIcon: Icon(Icons.data_object_rounded, size: 18),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: OmniSpace.sm),
+                OutlinedButton.icon(
+                  key: const ValueKey('extensions-dial-refresh'),
+                  onPressed: cast.busy
+                      ? null
+                      : () => unawaited(notifier.refreshDialApps()),
+                  icon: const Icon(Icons.apps_rounded, size: 18),
+                  label: const Text('Загрузить приложения'),
+                ),
+              ],
+            ),
+            if (cast.dialApps.isNotEmpty) ...[
+              const SizedBox(height: OmniSpace.sm),
+              Wrap(
+                spacing: OmniSpace.sm,
+                runSpacing: OmniSpace.xs,
+                children: [
+                  for (var index = 0; index < cast.dialApps.length; index++)
+                    ActionChip(
+                      key: ValueKey('extensions-dial-app-$index'),
+                      label: Text(cast.dialApps[index]),
+                      onPressed: cast.busy
+                          ? null
+                          : () => unawaited(
+                              notifier.launchDialApp(
+                                cast.dialApps[index],
+                                payload: _castDialPayload.text,
+                              ),
+                            ),
+                    ),
+                ],
+              ),
+            ],
           ],
           const SizedBox(height: OmniSpace.lg),
           _SubHeading('Локальный медиасервер'),

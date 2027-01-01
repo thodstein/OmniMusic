@@ -184,6 +184,20 @@ pub async fn discover_devices(timeout: Duration) -> Vec<CastDevice> {
     discover_devices_at(discovery_target(), timeout).await
 }
 
+/// Returns whether a discovered device advertises the DIAL search target.
+pub fn is_dial_device(device: &CastDevice) -> bool {
+    device.st.eq_ignore_ascii_case(M_SEARCH_DIAL)
+}
+
+/// Discovers DIAL multiscreen devices over SSDP, filtering out non-DIAL renderers.
+pub async fn discover_dial_devices(timeout: Duration) -> Vec<CastDevice> {
+    discover_devices(timeout)
+        .await
+        .into_iter()
+        .filter(is_dial_device)
+        .collect()
+}
+
 /// Same as [`discover_devices`] but sends the `M-SEARCH` requests to an explicit target address.
 pub async fn discover_devices_at(target: SocketAddr, timeout: Duration) -> Vec<CastDevice> {
     let bind_addr = if target.ip().is_loopback() {

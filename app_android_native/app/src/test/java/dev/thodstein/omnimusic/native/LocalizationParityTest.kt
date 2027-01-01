@@ -132,6 +132,14 @@ class LocalizationParityTest {
                 "playback_notification_channel_name",
                 "playback_notification_channel_description",
                 "playback_notification_text",
+                "widget_label",
+                "widget_description",
+                "widget_no_track",
+                "widget_idle_subtitle",
+                "widget_play",
+                "widget_pause",
+                "widget_prev",
+                "widget_next",
             )
         for (localeDir in listOf("values", "values-en")) {
             val keys = stringFiles(File(res, localeDir)).flatMap { parseStrings(it).keys }.toSet()

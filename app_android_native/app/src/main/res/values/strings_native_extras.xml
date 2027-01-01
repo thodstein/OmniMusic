@@ -26,4 +26,14 @@
     <string name="playback_notification_channel_name">Воспроизведение</string>
     <string name="playback_notification_channel_description">Управление воспроизведением OmniMusic</string>
     <string name="playback_notification_text">Плеер OmniMusic</string>
+
+    <!-- Home-screen playback widget -->
+    <string name="widget_label">OmniMusic</string>
+    <string name="widget_description">Управление воспроизведением OmniMusic с главного экрана</string>
+    <string name="widget_no_track">Ничего не играет</string>
+    <string name="widget_idle_subtitle">Нажмите ▶, чтобы продолжить</string>
+    <string name="widget_play">Воспроизвести</string>
+    <string name="widget_pause">Пауза</string>
+    <string name="widget_prev">Предыдущий трек</string>
+    <string name="widget_next">Следующий трек</string>
 </resources>

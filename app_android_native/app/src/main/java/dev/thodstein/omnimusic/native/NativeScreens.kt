@@ -2,6 +2,7 @@
 
 package dev.thodstein.omnimusic.native
 
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.horizontalScroll
@@ -22,17 +23,21 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -73,9 +78,26 @@ internal const val SECRET_SYNC_SERVER = "sync.serverUrl"
 internal const val SECRET_SYNC_USER = "sync.username"
 internal const val SECRET_SYNC_PASSWORD = "sync.password"
 internal const val SECRET_SYNC_SESSION = "sync.session"
+internal const val SECRET_SYNC_TLS_MODE = "sync.tlsMode"
+internal const val SECRET_SYNC_TLS_PIN = "sync.tlsPin"
+internal const val SECRET_LAN_SERVER_PAIRING = "lan.serverPairing"
+internal const val SECRET_LAN_SERVER_ADDR = "lan.serverAddr"
+internal const val SECRET_LAN_CLIENT_ADDR = "lan.clientAddr"
+internal const val SECRET_LAN_CLIENT_PAIRING = "lan.clientPairing"
 internal const val SECRET_SUBSONIC_BASE = "subsonic.baseUrl"
 internal const val SECRET_SUBSONIC_USER = "subsonic.username"
 internal const val SECRET_SUBSONIC_PASSWORD = "subsonic.password"
+
+internal fun copyToClipboard(
+    context: android.content.Context,
+    label: String,
+    text: String,
+) {
+    val manager =
+        context.applicationContext.getSystemService(android.content.ClipboardManager::class.java)
+            ?: return
+    manager.setPrimaryClip(ClipData.newPlainText(label, text))
+}
 
 internal suspend fun performCatalogDownload(
     context: android.content.Context,
@@ -798,18 +820,71 @@ internal fun SyncTab(
     var busy by remember { mutableStateOf(false) }
     var statusText by remember { mutableStateOf<String?>(null) }
 
+    var tlsMode by remember { mutableStateOf(SyncTlsMode.SYSTEM) }
+    var tlsPin by remember { mutableStateOf("") }
+    var tlsProbeText by remember { mutableStateOf<String?>(null) }
+    var tlsBusy by remember { mutableStateOf(false) }
+
     var backupPassword by remember { mutableStateOf("") }
     var backupPlain by remember { mutableStateOf("") }
     var backupEnvelope by remember { mutableStateOf("") }
 
+    var lanServerEnabled by rememberSaveable { mutableStateOf(true) }
+    var lanUseTls by rememberSaveable { mutableStateOf(false) }
+    var lanServerBusy by remember { mutableStateOf(false) }
+    var lanRunning by remember { mutableStateOf(false) }
+    var lanPort by rememberSaveable { mutableStateOf(LAN_DEFAULT_PORT.toString()) }
+    var lanAddr by remember { mutableStateOf("") }
+    var lanPairing by remember { mutableStateOf<String?>(null) }
+    var lanServerPairingStored by remember { mutableStateOf<String?>(null) }
+    var lanServerStatus by remember { mutableStateOf<String?>(null) }
+    var lanClientAddr by remember { mutableStateOf("") }
+    var lanClientPairing by remember { mutableStateOf("") }
+    var lanClientBusy by remember { mutableStateOf(false) }
+    var lanPingText by remember { mutableStateOf<String?>(null) }
+    var lanRemoteStateText by remember { mutableStateOf<String?>(null) }
+    var lanSendResultText by remember { mutableStateOf<String?>(null) }
     var peers by remember { mutableStateOf<List<String>>(emptyList()) }
     var lanBusy by remember { mutableStateOf(false) }
+
+    var stateLoaded by remember { mutableStateOf(false) }
+
+    fun persistTls() {
+        SecureSecretStore.put(context, SECRET_SYNC_TLS_MODE, SyncTlsMode.normalize(tlsMode))
+        val cleanPin = tlsPin.trim()
+        if (cleanPin.isEmpty()) {
+            SecureSecretStore.remove(context, SECRET_SYNC_TLS_PIN)
+        } else {
+            SecureSecretStore.put(context, SECRET_SYNC_TLS_PIN, cleanPin)
+        }
+    }
 
     LaunchedEffect(Unit) {
         serverUrl = SecureSecretStore.get(context, SECRET_SYNC_SERVER).orEmpty()
         username = SecureSecretStore.get(context, SECRET_SYNC_USER).orEmpty()
         password = SecureSecretStore.get(context, SECRET_SYNC_PASSWORD).orEmpty()
         sessionJson = SecureSecretStore.get(context, SECRET_SYNC_SESSION)
+        tlsMode = SyncTlsMode.normalize(SecureSecretStore.get(context, SECRET_SYNC_TLS_MODE))
+        tlsPin = SecureSecretStore.get(context, SECRET_SYNC_TLS_PIN).orEmpty()
+        lanServerPairingStored = SecureSecretStore.get(context, SECRET_LAN_SERVER_PAIRING)
+        lanAddr = SecureSecretStore.get(context, SECRET_LAN_SERVER_ADDR).orEmpty()
+        lanClientAddr = SecureSecretStore.get(context, SECRET_LAN_CLIENT_ADDR).orEmpty()
+        lanClientPairing = SecureSecretStore.get(context, SECRET_LAN_CLIENT_PAIRING).orEmpty()
+        // A LAN server started earlier in this process keeps serving; restore its pairing.
+        val runningPairing = core.lanServerPairing().getOrNull()
+        if (runningPairing != null) {
+            lanRunning = true
+            lanPairing = runningPairing
+            lanServerPairingStored = runningPairing
+        }
+        stateLoaded = true
+    }
+
+    LaunchedEffect(tlsMode, tlsPin, stateLoaded) {
+        if (!stateLoaded) return@LaunchedEffect
+        // Debounce so typing a fingerprint does not touch Android Keystore on every keystroke.
+        delay(350)
+        persistTls()
     }
 
     fun rememberCreds() {
@@ -832,9 +907,60 @@ internal fun SyncTab(
         ) {
             return Result.success(current!!)
         }
-        return core.syncLoginJson(serverUrl.trim(), username.trim(), password).onSuccess {
-            saveSession(it)
-            rememberCreds()
+        return core
+            .syncLoginJsonTls(
+                serverUrl.trim(),
+                username.trim(),
+                password,
+                tlsMode,
+                tlsPin.trim().takeIf { it.isNotEmpty() },
+            ).onSuccess {
+                saveSession(it)
+                rememberCreds()
+            }
+    }
+
+    fun probeTls() {
+        if (tlsBusy) return
+        val url = serverUrl.trim()
+        if (url.isEmpty()) {
+            onMessage("Укажите URL сервера синхронизации")
+            return
+        }
+        persistTls()
+        val mode = tlsMode
+        val pin = tlsPin.trim().takeIf { it.isNotEmpty() }
+        tlsBusy = true
+        scope.launch {
+            core.syncProbeTls(url, mode, pin).fold(
+                onSuccess = { raw ->
+                    tlsProbeText =
+                        when (val outcome = parseTlsProbe(raw)) {
+                            is TlsProbeOutcome.NotApplicable ->
+                                "TLS: не применяется (HTTP или режим System)"
+                            is TlsProbeOutcome.Invalid ->
+                                "TLS: неожиданный ответ ядра: ${outcome.raw}"
+                            is TlsProbeOutcome.Peer -> {
+                                val info = outcome.info
+                                buildString {
+                                    appendLine("SPKI SHA-256: ${info.spkiSha256Hex}")
+                                    if (info.subject.isNotEmpty()) appendLine("Subject: ${info.subject}")
+                                    if (info.issuer.isNotEmpty()) appendLine("Issuer: ${info.issuer}")
+                                    append(
+                                        "Действует: ${formatTlsTimestamp(info.notBeforeMs)} — " +
+                                            formatTlsTimestamp(info.notAfterMs),
+                                    )
+                                }
+                            }
+                        }
+                    onMessage("TLS-проверка выполнена")
+                },
+                onFailure = {
+                    tlsProbeText = "Ошибка TLS-проверки: ${it.message}"
+                    onMessage(tlsProbeText!!)
+                },
+            )
+            tlsBusy = false
         }
     }
 
@@ -846,6 +972,7 @@ internal fun SyncTab(
             onMessage("Укажите сервер, логин и пароль")
             return
         }
+        persistTls()
         busy = true
         scope.launch {
             val sessionResult = ensureSession()
@@ -871,17 +998,23 @@ internal fun SyncTab(
                 busy = false
                 return@launch
             }
-            core.syncPushJson(session, snapshot).fold(
-                onSuccess = {
-                    val count = parseSyncDocuments(localDocsJson).size
-                    statusText = "Отправлено документов: $count"
-                    onMessage(statusText!!)
-                },
-                onFailure = {
-                    statusText = "Ошибка push: ${it.message}"
-                    onMessage(statusText!!)
-                },
-            )
+            core
+                .syncPushJsonTls(
+                    session,
+                    snapshot,
+                    tlsMode,
+                    tlsPin.trim().takeIf { it.isNotEmpty() },
+                ).fold(
+                    onSuccess = {
+                        val count = parseSyncDocuments(localDocsJson).size
+                        statusText = "Отправлено документов: $count"
+                        onMessage(statusText!!)
+                    },
+                    onFailure = {
+                        statusText = "Ошибка push: ${it.message}"
+                        onMessage(statusText!!)
+                    },
+                )
             busy = false
         }
     }
@@ -894,6 +1027,7 @@ internal fun SyncTab(
             onMessage("Укажите сервер, логин и пароль")
             return
         }
+        persistTls()
         busy = true
         scope.launch {
             val sessionResult = ensureSession()
@@ -910,13 +1044,18 @@ internal fun SyncTab(
                 return@launch
             }
             val remoteSnapshot =
-                core.syncPullJson(session).fold(
-                    onSuccess = { it },
-                    onFailure = {
-                        onMessage("Ошибка pull: ${it.message}")
-                        null
-                    },
-                )
+                core
+                    .syncPullJsonTls(
+                        session,
+                        tlsMode,
+                        tlsPin.trim().takeIf { it.isNotEmpty() },
+                    ).fold(
+                        onSuccess = { it },
+                        onFailure = {
+                            onMessage("Ошибка pull: ${it.message}")
+                            null
+                        },
+                    )
             if (remoteSnapshot == null) {
                 if (statusText == null) statusText = "На сервере нет снимка"
                 busy = false
@@ -947,6 +1086,278 @@ internal fun SyncTab(
         }
     }
 
+    // ---- LAN Handoff / Jam -----------------------------------------------------------------
+
+    fun localLanStateJson(): String {
+        // Must run on the main thread (reads the live Media3 player snapshot).
+        val snapshot = PlaybackService.currentPlaybackSnapshot()
+        return buildLanPlaybackStateJson(
+            title = snapshot?.title,
+            artist = snapshot?.artist,
+            isPlaying = snapshot?.isPlaying ?: false,
+            positionMs = snapshot?.positionMs ?: 0L,
+            hostName =
+                android.os.Build.MODEL
+                    ?.takeIf { it.isNotBlank() } ?: "OmniMusic Android",
+            updatedAtMs = System.currentTimeMillis(),
+        )
+    }
+
+    fun storeServerResult(started: LanServerStart) {
+        lanRunning = true
+        lanAddr = started.addr
+        lanClientAddr = started.addr
+        lanPairing = started.pairing
+        lanServerPairingStored = started.pairing
+        SecureSecretStore.put(context, SECRET_LAN_SERVER_PAIRING, started.pairing)
+        SecureSecretStore.put(context, SECRET_LAN_SERVER_ADDR, started.addr)
+        SecureSecretStore.put(context, SECRET_LAN_CLIENT_ADDR, started.addr)
+    }
+
+    fun startLanServer() {
+        if (lanServerBusy) return
+        val port = lanPort.trim().toIntOrNull()
+        if (port == null || port !in 1..65535) {
+            onMessage("Укажите порт LAN-сервера (1–65535)")
+            return
+        }
+        val useTls = lanUseTls
+        val pairingForStart = lanServerPairingForStart(lanServerPairingStored, useTls)
+        lanServerBusy = true
+        scope.launch {
+            val initial = localLanStateJson()
+            core
+                .lanServerStartAuthenticated(
+                    port = port.toUShort(),
+                    initialJson = initial,
+                    pairingJson = pairingForStart,
+                    bindLan = true,
+                    useTls = useTls,
+                ).fold(
+                    onSuccess = { raw ->
+                        val started = parseLanServerStart(raw)
+                        if (started == null) {
+                            // Stop the server instead of leaving it running with a pairing we
+                            // could not capture for the UI and SecureSecretStore.
+                            core.lanServerStop()
+                            lanRunning = false
+                            lanServerStatus = "LAN-сервер: неожиданный ответ ядра"
+                        } else {
+                            storeServerResult(started)
+                            lanServerStatus =
+                                "LAN-сервер запущен: ${started.addr}${if (useTls) " (TLS)" else ""}"
+                        }
+                    },
+                    onFailure = {
+                        lanRunning = false
+                        lanServerStatus = "LAN-сервер: ${it.message}"
+                    },
+                )
+            onMessage(lanServerStatus ?: "LAN-сервер")
+            lanServerBusy = false
+        }
+    }
+
+    fun stopLanServer() {
+        if (lanServerBusy) return
+        lanServerBusy = true
+        scope.launch {
+            core.lanServerStop().fold(
+                onSuccess = { stopped ->
+                    lanRunning = false
+                    lanServerStatus =
+                        if (stopped) "LAN-сервер остановлен" else "LAN-сервер не был запущен"
+                },
+                onFailure = { lanServerStatus = "Остановка LAN-сервера: ${it.message}" },
+            )
+            onMessage(lanServerStatus ?: "LAN-сервер")
+            lanServerBusy = false
+        }
+    }
+
+    fun generateLanPairing() {
+        if (lanServerBusy) return
+        val wasRunning = lanRunning
+        val requestedPort = lanPort.trim().toIntOrNull()?.takeIf { it in 1..65535 }
+        if (wasRunning && requestedPort == null) {
+            // Invalid port while running: keep the running server and stored pairing untouched.
+            onMessage("Укажите порт LAN-сервера (1–65535)")
+            return
+        }
+        val restartPort = requestedPort ?: LAN_DEFAULT_PORT
+        val useTls = lanUseTls
+        lanServerBusy = true
+        scope.launch {
+            val generated = core.lanPairingGenerate().getOrNull()
+            if (generated == null) {
+                lanServerStatus = "Не удалось сгенерировать пейринг"
+                onMessage(lanServerStatus!!)
+                lanServerBusy = false
+                return@launch
+            }
+            if (wasRunning) {
+                // Restart with the fresh pairing BEFORE persisting anything: only the canonical
+                // pairing returned by the server (TLS fingerprint included) is stored, so the
+                // stored pairing can never desync from the running server.
+                val initial = localLanStateJson()
+                core
+                    .lanServerStartAuthenticated(
+                        port = restartPort.toUShort(),
+                        initialJson = initial,
+                        pairingJson = generated,
+                        bindLan = true,
+                        useTls = useTls,
+                    ).fold(
+                        onSuccess = { raw ->
+                            val started = parseLanServerStart(raw)
+                            if (started == null) {
+                                core.lanServerStop()
+                                lanRunning = false
+                                lanServerStatus = "LAN-сервер: неожиданный ответ ядра"
+                            } else {
+                                storeServerResult(started)
+                                lanServerStatus = "LAN-сервер перезапущен с новым пейрингом: ${started.addr}"
+                            }
+                        },
+                        onFailure = {
+                            // The previous server was stopped by the failed restart; the stored
+                            // pairing stays as it was so a later start reuses it consistently.
+                            lanRunning = false
+                            lanServerStatus = "Перезапуск LAN-сервера: ${it.message}"
+                        },
+                    )
+            } else {
+                val canonical = core.lanPairingParse(generated).getOrNull()
+                if (canonical == null) {
+                    lanServerStatus = "Не удалось нормализовать пейринг"
+                } else {
+                    lanPairing = canonical
+                    lanServerPairingStored = canonical
+                    SecureSecretStore.put(context, SECRET_LAN_SERVER_PAIRING, canonical)
+                    lanServerStatus = "Сгенерирован новый пейринг (сервер не запущен)"
+                }
+            }
+            onMessage(lanServerStatus ?: "Пейринг")
+            lanServerBusy = false
+        }
+    }
+
+    fun persistClientInputs(
+        addr: String,
+        pairingJson: String,
+    ) {
+        SecureSecretStore.put(context, SECRET_LAN_CLIENT_ADDR, addr)
+        SecureSecretStore.put(context, SECRET_LAN_CLIENT_PAIRING, pairingJson)
+    }
+
+    fun requireClientInputs(): Pair<String, String>? {
+        val addr = lanClientAddr.trim()
+        val pairing = lanClientPairing.trim()
+        if (addr.isEmpty() || pairing.isEmpty()) {
+            onMessage("Укажите адрес пира и pairing JSON")
+            return null
+        }
+        return addr to pairing
+    }
+
+    suspend fun normalizedClientPairing(raw: String): String? =
+        core.lanPairingParse(raw).fold(
+            onSuccess = { it },
+            onFailure = {
+                onMessage("Некорректный pairing: ${it.message}")
+                null
+            },
+        )
+
+    fun lanClientPing() {
+        if (lanClientBusy) return
+        val inputs = requireClientInputs() ?: return
+        val (addr, rawPairing) = inputs
+        lanClientBusy = true
+        scope.launch {
+            val pairing = normalizedClientPairing(rawPairing)
+            if (pairing == null) {
+                lanClientBusy = false
+                return@launch
+            }
+            persistClientInputs(addr, pairing)
+            core.lanClientPingJson(addr, pairing).fold(
+                onSuccess = { raw ->
+                    val summary = parseLanPing(raw)
+                    lanPingText =
+                        if (summary == null) {
+                            "Ping: неожиданный ответ ядра: $raw"
+                        } else {
+                            "Ping $addr: RTT ${summary.rttMs} мс · смещение ${summary.offsetMs} мс · " +
+                                "время пира ${summary.serverTimeMs} мс"
+                        }
+                },
+                onFailure = { lanPingText = "Ping: ${it.message}" },
+            )
+            onMessage(lanPingText ?: "Ping")
+            lanClientBusy = false
+        }
+    }
+
+    fun lanClientFetchState() {
+        if (lanClientBusy) return
+        val inputs = requireClientInputs() ?: return
+        val (addr, rawPairing) = inputs
+        lanClientBusy = true
+        scope.launch {
+            val pairing = normalizedClientPairing(rawPairing)
+            if (pairing == null) {
+                lanClientBusy = false
+                return@launch
+            }
+            persistClientInputs(addr, pairing)
+            core.lanClientGetStateJson(addr, pairing).fold(
+                onSuccess = { raw ->
+                    val summary = parseLanPlaybackState(raw)
+                    lanRemoteStateText =
+                        if (summary == null) {
+                            "Состояние пира: неожиданный ответ ядра: $raw"
+                        } else {
+                            "Состояние пира: ${describeLanPlayback(summary)}"
+                        }
+                },
+                onFailure = { lanRemoteStateText = "Получение состояния: ${it.message}" },
+            )
+            onMessage(lanRemoteStateText ?: "Состояние пира")
+            lanClientBusy = false
+        }
+    }
+
+    fun lanClientSendState() {
+        if (lanClientBusy) return
+        val inputs = requireClientInputs() ?: return
+        val (addr, rawPairing) = inputs
+        lanClientBusy = true
+        scope.launch {
+            val pairing = normalizedClientPairing(rawPairing)
+            if (pairing == null) {
+                lanClientBusy = false
+                return@launch
+            }
+            persistClientInputs(addr, pairing)
+            val payload = localLanStateJson()
+            core.lanClientSetStateJson(addr, payload, pairing).fold(
+                onSuccess = { raw ->
+                    val summary = parseLanPlaybackState(raw)
+                    lanSendResultText =
+                        if (summary == null) {
+                            "Отправлено; ответ пира: $raw"
+                        } else {
+                            "Пир принял LWW-состояние: ${describeLanPlayback(summary)}"
+                        }
+                },
+                onFailure = { lanSendResultText = "Отправка состояния: ${it.message}" },
+            )
+            onMessage(lanSendResultText ?: "Состояние отправлено")
+            lanClientBusy = false
+        }
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
@@ -969,6 +1380,62 @@ internal fun SyncTab(
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                Text("TLS / сертификат сервера", style = MaterialTheme.typography.titleSmall)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SyncTlsMode.ALL.forEach { mode ->
+                        FilterChip(
+                            selected = SyncTlsMode.normalize(tlsMode) == mode,
+                            onClick = {
+                                tlsMode = mode
+                                tlsProbeText = null
+                            },
+                            label = { Text(SyncTlsMode.label(mode)) },
+                            enabled = !busy && !tlsBusy,
+                        )
+                    }
+                }
+                if (SyncTlsMode.requiresPin(tlsMode)) {
+                    OutlinedTextField(
+                        value = tlsPin,
+                        onValueChange = { tlsPin = it },
+                        label = { Text("SPKI SHA-256 pin (64 hex)") },
+                        singleLine = true,
+                        enabled = !busy && !tlsBusy,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        "Pin проверяется TLS-рукопожатием до отправки логина/пароля; " +
+                            "hostname и срок действия сертификата всё равно валидируются.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    Text(
+                        "System: системные корневые сертификаты (публичный CA). " +
+                            "Для самоподписанного сервера выберите Pinned или Self-signed и укажите SPKI pin.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { probeTls() },
+                        enabled = !busy && !tlsBusy,
+                        modifier = Modifier.weight(1f),
+                    ) { Text(if (tlsBusy) "Проверка TLS…" else "Проверить TLS") }
+                }
+                tlsProbeText?.let { text ->
+                    SelectionContainer {
+                        Text(
+                            text,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                }
                 OutlinedTextField(
                     value = username,
                     onValueChange = { username = it },
@@ -995,9 +1462,12 @@ internal fun SyncTab(
                                 onMessage("Укажите сервер, логин и пароль")
                                 return@OutlinedButton
                             }
+                            persistTls()
                             busy = true
+                            val pin = tlsPin.trim().takeIf { it.isNotEmpty() }
+                            val mode = tlsMode
                             scope.launch {
-                                core.syncRegister(url, user, password).fold(
+                                core.syncRegisterTls(url, user, password, mode, pin).fold(
                                     onSuccess = {
                                         rememberCreds()
                                         statusText = "Пользователь зарегистрирован"
@@ -1023,9 +1493,12 @@ internal fun SyncTab(
                                 onMessage("Укажите сервер, логин и пароль")
                                 return@OutlinedButton
                             }
+                            persistTls()
                             busy = true
+                            val pin = tlsPin.trim().takeIf { it.isNotEmpty() }
+                            val mode = tlsMode
                             scope.launch {
-                                core.syncLoginJson(url, user, password).fold(
+                                core.syncLoginJsonTls(url, user, password, mode, pin).fold(
                                     onSuccess = {
                                         saveSession(it)
                                         rememberCreds()
@@ -1062,8 +1535,10 @@ internal fun SyncTab(
                             val session = sessionJson ?: return@OutlinedButton
                             if (busy) return@OutlinedButton
                             busy = true
+                            val pin = tlsPin.trim().takeIf { it.isNotEmpty() }
+                            val mode = tlsMode
                             scope.launch {
-                                core.syncLogoutJson(session).fold(
+                                core.syncLogoutJsonTls(session, mode, pin).fold(
                                     onSuccess = {
                                         SecureSecretStore.remove(context, SECRET_SYNC_SESSION)
                                         sessionJson = null
@@ -1171,21 +1646,125 @@ internal fun SyncTab(
         item(key = "lan") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 HorizontalDivider()
-                Text("LAN-обнаружение", style = MaterialTheme.typography.titleSmall)
+                Text("LAN Handoff / Jam", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "UDP-поиск пиров OmniMusic в локальной сети (порт 8765). " +
-                        "Сервер/приём LAN-состояния не экспортирован в UniFFI — доступно только обнаружение.",
+                    "Приём и передача состояния воспроизведения по локальной сети: " +
+                        "HMAC-SHA256 подпись запросов, pairing-токен, защита от повторов и " +
+                        "опциональный TLS с pin сертификата в pairing.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "LAN-приём (HMAC + pairing)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Switch(
+                        checked = lanServerEnabled,
+                        onCheckedChange = { enabled ->
+                            lanServerEnabled = enabled
+                            if (!enabled && lanRunning) stopLanServer()
+                        },
+                        enabled = !lanServerBusy,
+                    )
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        "TLS (самоподписанный сертификат + pin в pairing)",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Checkbox(
+                        checked = lanUseTls,
+                        onCheckedChange = { lanUseTls = it },
+                        enabled = !lanServerBusy && !lanRunning,
+                    )
+                }
+                OutlinedTextField(
+                    value = lanPort,
+                    onValueChange = { lanPort = it.filter { ch -> ch.isDigit() }.take(5) },
+                    label = { Text("Порт LAN-сервера") },
+                    singleLine = true,
+                    enabled = lanServerEnabled && !lanServerBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(
+                        onClick = { startLanServer() },
+                        enabled = lanServerEnabled && !lanServerBusy,
+                        modifier = Modifier.weight(1f),
+                    ) { Text(if (lanRunning) "Перезапустить" else "Запустить LAN-сервер") }
+                    OutlinedButton(
+                        onClick = { stopLanServer() },
+                        enabled = lanRunning && !lanServerBusy,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Стоп") }
+                }
+                OutlinedButton(
+                    onClick = { generateLanPairing() },
+                    enabled = !lanServerBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Новый пейринг") }
+                lanServerStatus?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                if (lanRunning && lanAddr.isNotBlank()) {
+                    Text(
+                        "Адрес LAN-сервера: $lanAddr",
+                        style = MaterialTheme.typography.bodySmall,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+                lanPairing?.let { pairing ->
+                    Text("Pairing JSON (передайте пиру):", style = MaterialTheme.typography.bodySmall)
+                    SelectionContainer {
+                        Text(
+                            pairing,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontFamily = FontFamily.Monospace,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { copyToClipboard(context, "OmniMusic LAN pairing", pairing) },
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Копировать pairing") }
+                        OutlinedButton(
+                            onClick = {
+                                if (lanAddr.isNotBlank()) {
+                                    lanClientAddr = lanAddr
+                                    lanClientPairing = pairing
+                                    persistClientInputs(lanAddr, pairing)
+                                }
+                            },
+                            enabled = lanAddr.isNotBlank(),
+                            modifier = Modifier.weight(1f),
+                        ) { Text("Заполнить клиента") }
+                    }
+                }
+                if (lanRunning) {
+                    Text(
+                        "Состояние LAN-сервера обновляется при смене трека и воспроизведения.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                HorizontalDivider()
+                Text("LAN-обнаружение (UDP + mDNS)", style = MaterialTheme.typography.titleSmall)
                 OutlinedButton(
                     onClick = {
                         if (lanBusy) return@OutlinedButton
+                        val port = lanPort.trim().toIntOrNull()?.takeIf { it in 1..65535 } ?: LAN_DEFAULT_PORT
                         lanBusy = true
                         scope.launch {
-                            core.lanDiscover(1500uL, 8765u).fold(
+                            core.lanDiscover(1500uL, port.toUShort()).fold(
                                 onSuccess = { hosts ->
-                                    peers = hosts.map { "$it:8765" }
+                                    peers = hosts.map { "$it:$port" }
                                     if (peers.isEmpty()) onMessage("LAN: пиры не найдены")
                                 },
                                 onFailure = { onMessage(it.message ?: "LAN discovery failed") },
@@ -1198,6 +1777,54 @@ internal fun SyncTab(
                 ) { Text(if (lanBusy) "Поиск…" else "Найти пиры") }
                 peers.forEach { peer ->
                     Text("Пир: $peer", style = MaterialTheme.typography.bodySmall)
+                }
+                HorizontalDivider()
+                Text("LAN-клиент (Handoff)", style = MaterialTheme.typography.titleSmall)
+                OutlinedTextField(
+                    value = lanClientAddr,
+                    onValueChange = { lanClientAddr = it },
+                    label = { Text("Адрес пира (ip:порт)") },
+                    singleLine = true,
+                    enabled = !lanClientBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = lanClientPairing,
+                    onValueChange = { lanClientPairing = it },
+                    label = { Text("Pairing JSON (из QR / буфера обмена)") },
+                    enabled = !lanClientBusy,
+                    minLines = 2,
+                    maxLines = 4,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = { lanClientPing() },
+                        enabled = !lanClientBusy,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Ping") }
+                    OutlinedButton(
+                        onClick = { lanClientFetchState() },
+                        enabled = !lanClientBusy,
+                        modifier = Modifier.weight(1f),
+                    ) { Text("Получить состояние") }
+                }
+                Button(
+                    onClick = { lanClientSendState() },
+                    enabled = !lanClientBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text("Отправить состояние") }
+                if (lanClientBusy) {
+                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                }
+                lanPingText?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall, fontFamily = FontFamily.Monospace)
+                }
+                lanRemoteStateText?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall)
+                }
+                lanSendResultText?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall)
                 }
             }
         }

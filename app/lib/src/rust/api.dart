@@ -7,9 +7,9 @@ import 'frb_generated.dart';
 
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
-// These functions are ignored because they are not marked as `pub`: `base_for`, `build_cascade_scoped`, `cast_http_client`, `cast_media_slot`, `clear`, `crash_log_dir`, `current_config`, `discord_slot`, `endpoint_base`, `endpoints_lock`, `endpoints`, `ensure_vpn_engine`, `extra_str`, `file_modified_ms`, `get`, `insert`, `lan_client_for`, `lan_server_slot`, `lastfm_base_url`, `lastfm_client`, `listenbrainz_base_url`, `looks_like_playable_prefix`, `mpd_slot`, `network_client`, `new`, `new`, `plugin_manager`, `plugin_slot`, `push`, `recording_engines`, `router`, `sanitize_diagnostics_text`, `snapshot`, `spectrum_cache`, `sync_tls_config`, `timed_probe`, `track_index_by_id`, `vpn_settings`, `vpn_slot`, `with_state`, `ytm_base_url`
-// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AutoEqPreset`, `CoreMpdBackend`, `DownloadStatus`, `EqPreset`, `HttpStreamValidator`, `IcyStreamMetadata`, `MpdRuntime`, `SpectrumPcmCache`, `SpectrumPcmEntry`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `add`, `clear`, `move_pos`, `next`, `pause`, `play_id`, `play_index`, `previous`, `remove_id`, `remove`, `scan`, `seek_id`, `seek`, `set_flags`, `set_volume`, `shuffle`, `state`, `stop`, `swap`, `validate`
+// These functions are ignored because they are not marked as `pub`: `base_for`, `build_cascade_scoped`, `cast_http_client`, `cast_media_slot`, `clear`, `crash_log_dir`, `current_config`, `discord_slot`, `download_cancel_registry`, `endpoint_base`, `endpoints_lock`, `endpoints`, `ensure_vpn_engine`, `extra_str`, `file_modified_ms`, `get`, `insert`, `lan_client_for`, `lan_server_slot`, `lastfm_base_url`, `lastfm_client`, `listenbrainz_base_url`, `looks_like_playable_prefix`, `mpd_slot`, `network_client`, `new`, `new`, `plugin_manager`, `plugin_slot`, `push`, `recording_engines`, `router`, `run_download`, `sanitize_diagnostics_text`, `snapshot`, `spectrum_cache`, `sync_tls_config`, `timed_probe`, `track_index_by_id`, `validate_dial_location`, `vpn_settings`, `vpn_slot`, `with_state`, `ytm_base_url`
+// These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `AutoEqPreset`, `CoreMpdBackend`, `DownloadCancelGuard`, `DownloadStatus`, `EqPreset`, `HttpStreamValidator`, `IcyStreamMetadata`, `MpdRuntime`, `SpectrumPcmCache`, `SpectrumPcmEntry`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `add`, `clear`, `drop`, `move_pos`, `next`, `pause`, `play_id`, `play_index`, `previous`, `remove_id`, `remove`, `scan`, `seek_id`, `seek`, `set_flags`, `set_volume`, `shuffle`, `state`, `stop`, `swap`, `validate`
 
 /// Returns the Rust core version string shown on the diagnostics screen.
 String coreVersion() => RustLib.instance.api.crateApiCoreVersion();
@@ -793,6 +793,18 @@ String radioRecordingStop({required String stationId}) =>
 RadioRecordingStatus? radioRecordingStatus({required String stationId}) =>
     RustLib.instance.api.crateApiRadioRecordingStatus(stationId: stationId);
 
+/// Sets the cancel flag registered under `cancel_key` and removes it from the active registry.
+/// Safe to call when no download is registered under that key (no-op).
+void downloadCancel({required String cancelKey}) =>
+    RustLib.instance.api.crateApiDownloadCancel(cancelKey: cancelKey);
+
+/// Returns whether a cancellable download is currently registered under `cancel_key`.
+bool downloadIsActive({required String cancelKey}) =>
+    RustLib.instance.api.crateApiDownloadIsActive(cancelKey: cancelKey);
+
+/// Downloads a track without registering for cancellation (Smart Pre-cache, legacy callers).
+/// The call can never be cancelled through [`download_cancel`] and never occupies a
+/// cancellation key, so it cannot be affected by (or affect) queued cancellable downloads.
 Future<DownloadOutcome> downloadTrack({
   required DownloadRequest request,
   required VpnMode mode,
@@ -801,6 +813,23 @@ Future<DownloadOutcome> downloadTrack({
   request: request,
   mode: mode,
   socksPort: socksPort,
+);
+
+/// Downloads a track registered for cancellation under `cancel_key` (caller-supplied, non-empty,
+/// unique among active downloads). [`download_cancel`] with the same key aborts this call only;
+/// other concurrent downloads — even of the same track id under a different key — are unaffected.
+/// Returns [`downloader_core::DOWNLOAD_CANCELLED_ERROR`] when cancelled before the atomic rename
+/// committed the final file; once the call returns success the file is complete and persisted.
+Future<DownloadOutcome> downloadTrackCancellable({
+  required DownloadRequest request,
+  required VpnMode mode,
+  int? socksPort,
+  required String cancelKey,
+}) => RustLib.instance.api.crateApiDownloadTrackCancellable(
+  request: request,
+  mode: mode,
+  socksPort: socksPort,
+  cancelKey: cancelKey,
 );
 
 Future<List<CanonicalTrack>> opensubsonicSearch({
@@ -1538,6 +1567,24 @@ Future<String> castDiscover({required BigInt timeoutMs}) =>
 /// Fetches and parses a UPnP device description XML (`friendlyName`, services, control URLs).
 Future<String> castDeviceInfo({required String locationUrl}) =>
     RustLib.instance.api.crateApiCastDeviceInfo(locationUrl: locationUrl);
+
+/// Fetches the DIAL application list of a device from its SSDP `LOCATION` URL.
+/// Returns a JSON array of application names (for example `["YouTube","Netflix"]`).
+Future<String> castDialApps({required String locationUrl}) =>
+    RustLib.instance.api.crateApiCastDialApps(locationUrl: locationUrl);
+
+/// Launches a DIAL application on a device (`POST <origin>/apps/<app>`).
+/// `app` must be 1..=64 ASCII letters, digits, `-`, `_` or `.`; `payload` is optional.
+/// Returns JSON `{"ok":true}` on a 2xx response.
+Future<String> castDialLaunch({
+  required String locationUrl,
+  required String app,
+  String? payload,
+}) => RustLib.instance.api.crateApiCastDialLaunch(
+  locationUrl: locationUrl,
+  app: app,
+  payload: payload,
+);
 
 /// Starts the local LAN media server used to feed audio to DLNA renderers. Returns JSON
 /// `{port, token, base_url}`.

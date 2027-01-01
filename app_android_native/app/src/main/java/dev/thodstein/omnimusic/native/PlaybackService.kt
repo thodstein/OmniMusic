@@ -58,6 +58,14 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+/** Live playback snapshot used to build LAN Handoff/Jam state (see [OmniCore.lanClientSetStateJson]). */
+internal data class PlaybackSnapshot(
+    val title: String?,
+    val artist: String?,
+    val isPlaying: Boolean,
+    val positionMs: Long,
+)
+
 /**
  * Media3 [MediaLibraryService] backing the native OmniMusic client.
  *
@@ -162,11 +170,15 @@ class PlaybackService : MediaLibraryService() {
                         grantArtworkToControllers(mediaItem)
                     }
                     refreshCustomButtons()
+                    publishWidgetState(mediaItem, mediaItem != null && player.isPlaying)
+                    syncLanServerState()
                 }
 
                 override fun onIsPlayingChanged(isPlaying: Boolean) {
                     scrobbleTracker.onIsPlayingChanged(isPlaying)
                     publishPlayingState(isPlaying)
+                    publishWidgetState(player.currentMediaItem, isPlaying && player.currentMediaItem != null)
+                    syncLanServerState()
                     if (!isPlaying) {
                         cancelFadeIn(restoreVolume = true)
                         persistCurrentState()
@@ -202,6 +214,7 @@ class PlaybackService : MediaLibraryService() {
         publishPlayingState(false)
         if (::player.isInitialized) {
             persistCurrentState()
+            publishWidgetState(player.currentMediaItem, false)
         }
         if (instance === this) instance = null
         streamHeaders.clear()
@@ -234,6 +247,9 @@ class PlaybackService : MediaLibraryService() {
                 handleAlarmIntent(intent, promoted)
             }
             ACTION_TOGGLE_PLAYBACK -> handleTogglePlaybackIntent()
+            ACTION_WIDGET_TOGGLE -> handleTogglePlaybackIntent()
+            ACTION_WIDGET_PREV -> handleSkipIntent(previous = true)
+            ACTION_WIDGET_NEXT -> handleSkipIntent(previous = false)
             else -> Unit
         }
         return result
@@ -337,6 +353,47 @@ class PlaybackService : MediaLibraryService() {
         }
         return true
     }
+
+    /** Home-screen widget previous/next actions; mirrors the toggle foreground handling. */
+    private fun handleSkipIntent(previous: Boolean) {
+        val playingBefore = isPlaying
+        if (!playingBefore) {
+            // The widget starts the service with startForegroundService(): post a transient
+            // foreground notification immediately; Media3 replaces it once playback starts.
+            NativeNotifications.startPlaybackForeground(this)
+        }
+        scope.launch {
+            val handled = skipTrack(previous)
+            if (!handled && !isPlaying && !playingBefore) {
+                runCatching { stopForeground(Service.STOP_FOREGROUND_REMOVE) }
+                NativeNotifications.cancelPlaybackNotification(this@PlaybackService)
+                if (onPlayerThread { player.mediaItemCount == 0 }) stopSelf()
+            }
+        }
+    }
+
+    /** Skips to the previous/next queue item; returns false when there is nothing to skip to. */
+    private suspend fun skipTrack(previous: Boolean): Boolean =
+        onPlayerThread {
+            when {
+                player.mediaItemCount == 0 -> false
+                previous -> {
+                    if (player.hasPreviousMediaItem()) {
+                        player.seekToPreviousMediaItem()
+                        if (!player.isPlaying) player.play()
+                    } else {
+                        player.seekTo(0L)
+                    }
+                    true
+                }
+                player.hasNextMediaItem() -> {
+                    player.seekToNextMediaItem()
+                    if (!player.isPlaying) player.play()
+                    true
+                }
+                else -> false
+            }
+        }
 
     private suspend fun resolveAlarmItems(
         sourceType: String,
@@ -1231,6 +1288,62 @@ class PlaybackService : MediaLibraryService() {
         persistPlaybackState(item, player.currentPosition.coerceAtLeast(0L))
     }
 
+    /** Publishes title/artist/playing to the home-screen widget preferences and redraws it. */
+    private fun publishWidgetState(
+        mediaItem: MediaItem?,
+        isPlaying: Boolean,
+    ) {
+        val meta = mediaItem?.mediaMetadata
+        OmniWidgetProvider.publishState(
+            applicationContext,
+            meta?.title?.toString(),
+            meta?.artist?.toString(),
+            isPlaying && mediaItem != null,
+        )
+    }
+
+    /**
+     * Keeps a running LAN Handoff server in sync with the live player. When no server is
+     * running the Rust bridge rejects the update, which is silently ignored.
+     */
+    private fun syncLanServerState() {
+        if (!::core.isInitialized) return
+        val snapshot = playbackSnapshot()
+        val stateJson =
+            buildLanPlaybackStateJson(
+                title = snapshot?.title,
+                artist = snapshot?.artist,
+                isPlaying = snapshot?.isPlaying ?: false,
+                positionMs = snapshot?.positionMs ?: 0L,
+                hostName =
+                    android.os.Build.MODEL
+                        ?.takeIf { it.isNotBlank() } ?: "OmniMusic Android",
+                updatedAtMs = System.currentTimeMillis(),
+            )
+        scope.launch { core.lanServerSetStateJson(stateJson) }
+    }
+
+    /** Live player snapshot for LAN Handoff/Jam state (main thread only). */
+    private fun playbackSnapshot(): PlaybackSnapshot? {
+        if (!::player.isInitialized) return null
+        val item = player.currentMediaItem ?: return null
+        val meta = item.mediaMetadata
+        return PlaybackSnapshot(
+            title =
+                meta.title
+                    ?.toString()
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() },
+            artist =
+                meta.artist
+                    ?.toString()
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() },
+            isPlaying = player.isPlaying,
+            positionMs = player.currentPosition.coerceAtLeast(0L),
+        )
+    }
+
     private fun persistPlaybackState(
         item: MediaItem,
         positionMs: Long,
@@ -1724,6 +1837,9 @@ class PlaybackService : MediaLibraryService() {
             instance?.flushTrackers()
         }
 
+        /** Current player title/artist/playing/position for LAN Handoff state (main thread). */
+        internal fun currentPlaybackSnapshot(): PlaybackSnapshot? = instance?.playbackSnapshot()
+
         /** Persists the full DspConfig JSON and re-applies EQ immediately if the service is alive. */
         fun applyDspConfig(
             context: Context,
@@ -1748,6 +1864,9 @@ class PlaybackService : MediaLibraryService() {
         const val ACTION_SMART_REPLACE = "dev.thodstein.omnimusic.native.action.SMART_REPLACE"
         const val ACTION_PLAY_ALARM = "dev.thodstein.omnimusic.native.action.PLAY_ALARM"
         const val ACTION_TOGGLE_PLAYBACK = "dev.thodstein.omnimusic.native.action.TOGGLE_PLAYBACK"
+        const val ACTION_WIDGET_PREV = "dev.thodstein.omnimusic.native.action.WIDGET_PREV"
+        const val ACTION_WIDGET_TOGGLE = "dev.thodstein.omnimusic.native.action.WIDGET_TOGGLE"
+        const val ACTION_WIDGET_NEXT = "dev.thodstein.omnimusic.native.action.WIDGET_NEXT"
 
         private const val ALARM_STREAM_MEDIA_ID = "alarm:stream"
         private const val MAX_FADE_SECONDS = 300
