@@ -6336,10 +6336,10 @@ mod tests {
     /// downloader without any network access.
     fn offline_download_track(dir: &Path, id: &str) -> CanonicalTrack {
         let source = dir.join(format!("{id}-source.wav"));
-        // A multi-megabyte fixture keeps the chunked local copy in flight long enough for the
-        // test to observe active cancel keys and cancel one call deterministically; a tiny WAV
-        // can finish before the polling task is scheduled on fast CI runners.
-        downloader_core::write_test_tone_wav(&source, 3_000, 440.0).unwrap();
+        // A multi-megabyte fixture (60 s stereo 16-bit = ~10.6 MB) keeps the chunked local copy
+        // in flight long enough for the test to observe active cancel keys and cancel one call
+        // deterministically; a tiny WAV can finish before the polling task is scheduled.
+        downloader_core::write_test_tone_wav(&source, 60_000, 440.0).unwrap();
         let mut track = CanonicalTrack::new("Keyed Song", vec!["Tester".into()]);
         track.id = id.into();
         track.local_path = Some(source.to_string_lossy().to_string());
@@ -6359,10 +6359,14 @@ mod tests {
         }
     }
 
-    /// Yields to the scheduler (without sleeping, so fast downloads cannot finish unseen) until
-    /// every key in `keys` is registered, with a real-time deadline.
+    /// Polls until every key in `keys` is registered under a real-time deadline.
+    ///
+    /// The download tests run on a multi-thread runtime with a multi-megabyte fixture, so the
+    /// spawned downloads progress on worker threads while this poll sleeps 1 ms per iteration;
+    /// a busy `yield_now` loop on a single-thread runtime could starve the spawned tasks (or
+    /// miss a fast download entirely), which made this check flaky on fast CI runners.
     async fn wait_for_active(keys: &[&str]) {
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(30);
         loop {
             if keys.iter().all(|key| download_is_active((*key).into())) {
                 return;
@@ -6371,7 +6375,7 @@ mod tests {
                 tokio::time::Instant::now() < deadline,
                 "downloads were not registered under keys: {keys:?}"
             );
-            tokio::task::yield_now().await;
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
         }
     }
 
@@ -6387,7 +6391,7 @@ mod tests {
         assert!(leftovers.is_empty(), "{context}: {leftovers:?}");
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn cancellable_downloads_are_isolated_by_cancel_key_not_track_id() {
         let dir = tempfile::tempdir().unwrap();
         let track = offline_download_track(dir.path(), "shared-track");
@@ -6434,7 +6438,7 @@ mod tests {
         assert_dir_empty(&out_a, "cancelled download left files");
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn plain_download_track_is_never_registered_or_cancelled() {
         let dir = tempfile::tempdir().unwrap();
         let track = offline_download_track(dir.path(), "plain-track");
@@ -6475,7 +6479,7 @@ mod tests {
         assert!(!download_is_active("keyed:1".into()));
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn cancel_keys_must_be_non_empty_unique_and_are_reusable_after_release() {
         let dir = tempfile::tempdir().unwrap();
         let track = offline_download_track(dir.path(), "key-rules");
