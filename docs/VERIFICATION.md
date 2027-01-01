@@ -1267,3 +1267,36 @@ signature ... ED25519 SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`), по
   `configureStoredSources`; ручная валидация редиректов импорта (SSRF) в `network`/`service_import`.
 
 После исправлений все проверки §19.2 перезапущены и зелёные.
+
+### 19.4. Релиз 1.0.0
+
+- **Git:** релизный коммит `086fdeda530a10ef17aa72fe0b878a4efee045eb` в `main` (подписан:
+  `Good "git" signature for thodstein@omnimusic with ED25519 key
+SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`), подписанный тег `v1.0.0` указывает на
+  `086fded`. В ходе релиза CI/Release выявили и исправили: `1535ce3` — импорт
+  `android.webkit.CookieManager` в `app/android/.../MainActivity.kt` (падение
+  `:app:compileReleaseKotlin` в `app/android`-сборке) и детерминизация тестов отменяемых загрузок
+  (multi-thread tokio runtime, WAV ~10.6 МБ, опрос 1 мс/дедлайн 30 с); `086fded` — сериализация
+  тестов общего кэша Spotify (`shared_auth_cache_*`) мьютексом (гонка `clear_spotify_auth_cache()`).
+  Тег `v1.0.0` переставлен на `086fded` до публикации релиза (первые прогоны CI `53121079148` /
+  Release `53121085214` на `09f69b3` и CI `53135958433` / Release `53135962948` на `1535ce3` —
+  failure, заменены финальными зелёными).
+- **CI:** run `53136768967` на `086fded` — **success** (`check-all`, `native-android`, `bench`).
+- **Release workflow:** run `53136773700` на теге `v1.0.0` — **success**
+  (`verify` → `android-arm64` + `windows-x64` → `publish-release`).
+  GitHub Release https://github.com/thodstein/OmniMusic/releases/tag/v1.0.0
+  (`latest.json` 76 358 байт, `tag=v1.0.0`, `version=1.0.0`, published 2027-01-01T12:35:42Z):
+  - `omnimusic-1.0.0-android-arm64-v8a.apk` — 53 032 059 байт (50.6 MiB),
+    SHA-256 `2e653bd5f52932823352d02c24a055451bbee928f9651b3c61b33a392f3abe98`;
+  - `omnimusic-1.0.0-windows-x64.zip` — 75 111 917 байт (71.6 MiB, 44 записи,
+    `omnimusic.exe` и `sing-box.exe` присутствуют),
+    SHA-256 `7142214c866995f53fc46c597acda686d5fb564a2b7318cd5b431a19ca664076`;
+  - `SHA256SUMS` (202 байта, SHA-256 `eb5c81f236a4e566f1a28ba7780edfc54764ea75cbc2e5e254457b8edf9ca754`)
+    и `latest.json` (SHA-256 `f57c66c1527d3780f458f8358d7480c53310a26ac9dff84d44ab4152de7ade11`)
+    совпадают с фактическими SHA-256 скачанных файлов (проверено локально);
+  - локальная проверка APK (`aapt2 dump badging`, build-tools 36.0.0):
+    `package='dev.thodstein.omnimusic'`, `versionCode='2015' versionName='1.0.0'`,
+    `minSdkVersion:'26'`, `targetSdkVersion:'36'`, `native-code: 'arm64-v8a'`;
+  - `apksigner verify --verbose --print-certs --min-sdk-version 23`: v1=true, v2=true, v3=true;
+    `CN=OmniMusic, OU=Personal, O=OmniMusic, L=Local, ST=Local, C=RU`, SHA-256
+    `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5`.

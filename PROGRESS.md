@@ -129,7 +129,9 @@ Metrolist, Namida, SimpMusic, OuterTune, MusicPod):
   `l10n:catalogs` (1602 сообщения в синхроне); native — **115 JVM-тестов** в 12 сьютах
   (`:app:testDebugUnitTest --offline`, `LocalizationParityTest` 3/3); `cargo xtask health-smoke`
   (live) — все 7 источников OK; ревью 1.0.0 (P1–P3) закрыто (см. `docs/VERIFICATION.md` §19.3);
-  релиз `1.0.0` (tag `v1.0.0`). Provenance — `THIRD_PARTY_NOTICES.md`.
+  релиз `1.0.0` (подписанный коммит `086fded`, tag `v1.0.0`; CI `53136768967` success, Release
+  `53136773700` success, GitHub Release `v1.0.0`; хеши и доказательства — `docs/VERIFICATION.md`
+  §19.4). Provenance — `THIRD_PARTY_NOTICES.md`.
 - **Честные ограничения 1.0.0:** живые аккаунты сервисов и реальный микрофон в среде сборки
   недоступны (mock/fixture-тесты); WebView-рендер на устройстве не проверялся; серверное Deezer
   History API отсутствует в донорах; на Windows нет встроенного WebView-логина (ручной ввод);
