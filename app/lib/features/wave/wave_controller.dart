@@ -405,6 +405,9 @@ class WaveController extends Notifier<WaveState> {
     Map<String, double> weights,
   ) {
     final seeds = <String>[];
+    final excluded = {
+      for (final artist in config.excludeArtists) artist.trim().toLowerCase(),
+    };
     // Taste weights are keyed as `artist:<name>` / `track:<id>` / `genre:<name>`.
     // Only the artist name is a usable search seed: a raw `artist:кино` query (and any
     // `track:<uuid>` key) makes the catalog return unrelated junk, which then fails the
@@ -420,6 +423,7 @@ class WaveController extends Notifier<WaveState> {
       if (value.length < 2 || value.contains('|') || value.contains(':')) {
         continue;
       }
+      if (excluded.contains(value.toLowerCase())) continue;
       artists.add((value, entry.value));
     }
     artists.sort((a, b) => b.$2.compareTo(a.$2));
@@ -431,9 +435,50 @@ class WaveController extends Notifier<WaveState> {
       seeds.addAll(const ['Кино', 'Земфира', 'Мираж', 'Макс Корж', 'Сплин']);
     } else if (config.vocalMode == rust.VocalMode.instrumental) {
       seeds.addAll(const ['Hans Zimmer', 'Ludovico Einaudi', 'Tycho']);
+    } else if (config.vocalMode == rust.VocalMode.foreign) {
+      // «Европейская волна»: pure EU/foreign seeds per mood, so the foreign vocal filter
+      // never discards half of a RU-mixed seed list.
+      switch (config.mood) {
+        case rust.WaveMood.energetic:
+          seeds.addAll(const [
+            'Daft Punk',
+            'The Prodigy',
+            'Linkin Park',
+            'Avicii',
+          ]);
+        case rust.WaveMood.invigorating:
+          seeds.addAll(const [
+            'Dua Lipa',
+            'The Weeknd',
+            'Bruno Mars',
+            'Coldplay',
+          ]);
+        case rust.WaveMood.calm:
+          seeds.addAll(const [
+            'Coldplay',
+            'Norah Jones',
+            'Adele',
+            'Jack Johnson',
+          ]);
+        case rust.WaveMood.focus:
+          seeds.addAll(const [
+            'Ólafur Arnalds',
+            'Bonobo',
+            'Brian Eno',
+            'Hans Zimmer',
+          ]);
+        case rust.WaveMood.any:
+          seeds.addAll(const [
+            'The Weeknd',
+            'Daft Punk',
+            'Coldplay',
+            'Rammstein',
+            'Adele',
+          ]);
+      }
     } else {
-      // «Любой» и «Зарубежный»: each mood mixes RU and EU artists so the wave always contains
-      // quality content from both scenes instead of a single-English list.
+      // «Любой»: each mood mixes RU and EU artists so the wave always contains quality
+      // content from both scenes instead of a single-English list.
       switch (config.mood) {
         case rust.WaveMood.energetic:
           seeds.addAll(const [
@@ -462,7 +507,89 @@ class WaveController extends Notifier<WaveState> {
           seeds.addAll(const ['The Weeknd', 'Кино', 'Daft Punk', 'Мираж']);
       }
     }
-    return seeds.toSet().take(6).toList();
+    return [
+      for (final seed in seeds.toSet())
+        if (!excluded.contains(seed.toLowerCase())) seed,
+    ].take(7).toList();
+  }
+
+  /// Backup artist seeds used for a second expansion wave when the first wave returned too few
+  /// new candidates (flaky/missing catalog provider or narrow seed overlap).
+  List<String> _fallbackSeeds(rust.WaveConfig config) {
+    if (config.vocalMode == rust.VocalMode.russian) {
+      return const [
+        'ДДТ',
+        'Агата Кристи',
+        'Наутилус Помпилиус',
+        'Ленинград',
+        'Мумий Тролль',
+        'Чиж & Co',
+      ];
+    }
+    if (config.vocalMode == rust.VocalMode.instrumental) {
+      return const ['Max Richter', 'Nils Frahm', 'Ryuichi Sakamoto'];
+    }
+    if (config.vocalMode == rust.VocalMode.foreign) {
+      return const [
+        'Linkin Park',
+        'Imagine Dragons',
+        'Ed Sheeran',
+        'Billie Eilish',
+        'Radiohead',
+        'Queen',
+      ];
+    }
+    return const [
+      'Кино',
+      'Daft Punk',
+      'The Weeknd',
+      'Земфира',
+      'Coldplay',
+      'Мираж',
+    ];
+  }
+
+  /// Runs one batch of catalog searches concurrently and appends unseen tracks to [pool].
+  /// Returns how many new candidates were added.
+  Future<int> _expandPoolFromSeeds({
+    required List<String> queries,
+    required List<rust.CanonicalTrack> pool,
+    required Set<String> seen,
+  }) async {
+    if (queries.isEmpty) return 0;
+    final (mode, proxy) = _route();
+    final responses = await Future.wait([
+      for (final query in queries)
+        _bridge
+            .catalogSearch(
+              query: query,
+              limit: 12,
+              mode: mode,
+              socksPort: proxy,
+              includeYtm: true,
+            )
+            .then<({String query, rust.CatalogSearchResponse response})>(
+              (response) => (query: query, response: response),
+            )
+            .catchError(
+              (_) => (query: query, response: _emptyCatalogResponse()),
+            ),
+    ]);
+    var added = 0;
+    for (final entry in responses) {
+      for (final track in entry.response.tracks) {
+        // Skip junk entries whose title is just the seed word repeated.
+        if (track.title.trim().isEmpty ||
+            track.title.trim().toLowerCase() == entry.query.toLowerCase()) {
+          continue;
+        }
+        if (seen.add(_dedupeKey(track.title, track.artists))) {
+          pool.add(track);
+          added++;
+        }
+      }
+    }
+    return added;
   }
 
   static String _dedupeKey(String title, List<String> artists) {
@@ -489,43 +616,32 @@ class WaveController extends Notifier<WaveState> {
               state.config.discoveryRatio > 0.15 ||
               state.weights.isNotEmpty);
       if (wantOnline) {
-        final (mode, proxy) = _route();
-        final queries = _onlineSeeds(
-          state.config,
-          state.weights,
-        ).take(5).toList();
         final seen = {for (final t in pool) _dedupeKey(t.title, t.artists)};
+        final seeds = _onlineSeeds(state.config, state.weights);
         // Run the seed searches concurrently: with per-provider timeouts inside the Rust
         // catalog the whole expansion stays within a couple of seconds.
-        final responses = await Future.wait([
-          for (final query in queries)
-            _bridge
-                .catalogSearch(
-                  query: query,
-                  limit: 12,
-                  mode: mode,
-                  socksPort: proxy,
-                  includeYtm: true,
-                )
-                .then<({String query, rust.CatalogSearchResponse response})>(
-                  (response) => (query: query, response: response),
-                )
-                .catchError(
-                  (_) => (query: query, response: _emptyCatalogResponse()),
-                ),
-        ]);
-        for (final entry in responses) {
-          for (final track in entry.response.tracks) {
-            // Skip junk entries whose title is just the seed word repeated.
-            if (track.title.trim().toLowerCase() == entry.query.toLowerCase()) {
-              continue;
-            }
-            if (seen.add(_dedupeKey(track.title, track.artists))) {
-              pool.add(track);
-            }
-          }
-          if (entry.response.tracks.isNotEmpty) expandedOnline = true;
+        final firstWave = seeds.take(5).toList();
+        var addedOnline = await _expandPoolFromSeeds(
+          queries: firstWave,
+          pool: pool,
+          seen: seen,
+        );
+        // Second wave with the remaining seeds + curated backup artists when the providers
+        // returned too little (flaky network, narrow overlap, blocked provider).
+        if (addedOnline < 12) {
+          final used = firstWave.toSet();
+          final secondWave = <String>{
+            ...seeds.where((seed) => !used.contains(seed)),
+            ..._fallbackSeeds(state.config)
+                .where((seed) => !used.contains(seed)),
+          }.take(5).toList();
+          addedOnline += await _expandPoolFromSeeds(
+            queries: secondWave,
+            pool: pool,
+            seen: seen,
+          );
         }
+        expandedOnline = addedOnline > 0;
       }
       if (pool.isEmpty && !settings.lowPower) {
         state = state.copyWith(

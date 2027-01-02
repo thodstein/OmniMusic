@@ -154,10 +154,16 @@ Metrolist, Namida, SimpMusic, OuterTune, MusicPod):
 - **Параллельный hedged-каскад в `resolver`:** одновременный запуск источников, окно 1.5 c для
   более приоритетных, таймаут 12 c; новые тесты (зависший источник, приоритет в окне, отказ
   валидатора).
-- **«Моя волна»:** пресеты «Русская волна»/«Европейская волна», смешанные RU/EU сиды, исправление
-  `_onlineSeeds` (ключи `artist:`/`track:<uuid>` больше не идут в каталог сырыми; до 5 сидов),
+- **«Моя волна»:** пресеты «Русская волна»/«Европейская волна», смешанные RU/EU сиды,
+  EU-сиды по настроениям для иностранной волны, исключённые исполнители не попадают в сиды,
+  исправление `_onlineSeeds` (ключи `artist:`/`track:<uuid>` больше не идут в каталог сырыми),
+  двухволновое расширение каталога (второй батч при < 12 новых кандидатов + запасные артисты),
+  разнообразие исполнителей в `wave_engine` (≤ 2 трека на артиста при пуле ≥ 4 артистов),
   обновлённое сообщение, авто-скип недоступных карточек каталога в `PlayerController`
-  (сокращённая ошибка), тесты `wave_seeds_test.dart` и `playback_recovery_test.dart`.
+  (сокращённая ошибка), тесты `wave_seeds_test.dart` (2) и `playback_recovery_test.dart`.
+- **Audius (keyless):** `sources/audius.rs` — публичный поиск `api.audius.co`, 302 на подписанный
+  MP3 creator-node, строгий матчинг (artist+title, ±8 c, без ремиксов/каверов); в каскаде после
+  Muzofond, статус/настройки Flutter и native, тесты 4; анализ кандидатов — `docs/SOURCES_ANALYSIS.md`.
 - **YTM по мотивам BloodyTube (MIT):** IPv6-фолбэк для InnerTube POST при транспортной
   ошибке/bot-check (`is_global_ipv6`, AAAA-резолв, `post_json_via_ipv6`, cooldown 60 c),
   запасной endpoint `visitor_id`, актуальные версии WEB_REMIX/WEB; тесты 39 (`ytm`).
@@ -171,8 +177,11 @@ Metrolist, Namida, SimpMusic, OuterTune, MusicPod):
   `libcore_api.so`), проверен на OPPO CPH2725 (Android 16): поиск/волна/радио/настройки — полные
   треки > 30 c (51–176 c), «Моя волна» 27 треков (Макс Корж), Muzofond/превью-выкл в UI, поиск
   «Daft Punk» → Daft Punk сверху. Подробно — `docs/VERIFICATION.md` §20.
-- **Проверки:** `cargo xtask check-all` — **21/21 PASS** (см. §20.2); `sources` 156, `resolver` 9,
-  `core_api` 32; native `NativeSourcesCodecTest` BUILD SUCCESSFUL.
+- **Проверки:** `cargo xtask check-all` — **21/21 PASS** (rust_core 712 тестов в 69 блоках,
+  xtask 30, sync_server 32, flutter 427, см. §20.2); `sources` 160 (`muzofond` 4, `audius` 4,
+  `ytm` 39), `resolver` 9, `core_api` 32, `wave_engine` 9; native `NativeSourcesCodecTest`
+  BUILD SUCCESSFUL; Android-сборка и проверка на OPPO CPH2725 выполнены дважды (после Muzofond и
+  после Audius/волны).
 - **Честные ограничения:** YouTube без VPN с РФ-egress недоступен (с активным VPN работает);
   SoundCloud HLS-сегменты CloudFront на этом egress не отдаются; Bandcamp — challenge; Muzofond —
   публичный HTML без API; живые аккаунты и микрофон не проверялись; локальный APK подписан

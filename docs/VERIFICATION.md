@@ -1327,6 +1327,14 @@ SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`), подписанный т�
   `route: direct_rf`, `timeout_ms: 8000`), `audio.muzofond.enabled=true`, суффикс `muzofond.fm` в
   `direct_rf_suffixes`; `sources_status_json` отдаёт `muzofond: {enabled, base_url}`; тесты каскада
   и статуса обновлены.
+- **Дополнительный keyless-источник Audius** (`rust_core/crates/sources/src/audius.rs`):
+  `GET /v1/tracks/search` (artist-uploaded треки, `is_streamable`), `GET /v1/tracks/{id}/stream`
+  → 302 на подписанный MP3 creator-node (`creatornode.audius.co`; проверка https + запрет
+  loopback/private), строгий матчинг для метаданных (нормализованные artist+title, длительность
+  ±8 с, отбрасывание remix/cover/karaoke/type beat). В каскаде после `muzofond` (перед
+  `preview`), статус JSON, настройки Flutter/native («Audius: полные треки без ключа»), тесты 4. Анализ остальных кандидатов (MP3Party — CDN отдаёт 29-байтную ошибку, Zaycev — закрытый
+  API/404, Hotplayer — каверы, Internet Archive — бутлеги, Jamendo/FMA — нужен ключ) —
+  `docs/SOURCES_ANALYSIS.md`.
 - **30-секундные превью отключены по умолчанию:** `audio.preview_fallback.enabled=false` в
   конфиге; `preview` остаётся последним уровнем только для ручной отладки. `run_download`
   отклоняет поток `source_id == "preview"` (не сохранять обрезанный файл). Тесты статуса в
@@ -1374,14 +1382,21 @@ SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`), подписанный т�
     сброс в новой сессии/`retryCurrent`), сокращённое сообщение об ошибке; тест
     `catalog cascade failure skips to the next playable track and all-failed queue shows concise error`;
   - «Моя волна»: пресеты «Русская волна»/«Европейская волна», смешанные RU/EU сиды по
-    настроениям, исправлен баг `_onlineSeeds` (веса вкуса `artist:…`/`track:<uuid>` больше не
-    уходят в каталог сырыми ключами — только имена артистов, до 2, + профильные сиды, до 5
-    запросов), новое сообщение о подборе из онлайн-каталога (Muzofond, SoundCloud, JioSaavn);
-    тест `app/test/wave_seeds_test.dart`;
+    настроениям; для «Европейской волны» — отдельные EU-сиды по каждому настроению; исключённые
+    исполнители не попадают в сиды; исправлен баг `_onlineSeeds` (веса вкуса `artist:…`/
+    `track:<uuid>` больше не уходят в каталог сырыми ключами — только имена артистов, до 2, +
+    профильные сиды); **двухволновое расширение каталога** (если первый батч из 5 сидов дал
+    < 12 новых кандидатов, параллельно запускается второй из оставшихся и курируемых запасных
+    артистов, до 10 запросов); новые сообщения о подборе из онлайн-каталога (Muzofond,
+    SoundCloud, JioSaavn); **разнообразие исполнителей** в `wave_engine::generate_wave` (при
+    пуле ≥ 4 артистов — не более 2 треков одного исполнителя, порядок по score); тесты
+    `app/test/wave_seeds_test.dart` (2) и `wave_engine` (9);
   - настройки источников: `muzofond` в порядке каскада по умолчанию и в чипах, статус-пилюля
-    «Muzofond: полные треки без ключа»; ARB-ключи ru/en, `cargo xtask l10n` — 1606 сообщений.
+    «Muzofond: полные треки без ключа», «Audius: полные треки без ключа»; ARB-ключи ru/en,
+    `cargo xtask l10n` — 1608 сообщений.
 - **Нативный Android-клиент:** `NativeSourcesCodec` (порядок каскада + `muzofond`,
-  `muzofondEnabled`/`muzofondBaseUrl` в `SourcesStatus` и парсере, метка `Muzofond`),
+  `muzofondEnabled`/`muzofondBaseUrl`, `audiusEnabled`/`audiusBaseUrl` в `SourcesStatus` и
+  парсере, метки `Muzofond`/`Audius`),
   `NativeScreens` — строка статуса Muzofond; тест `NativeSourcesCodecTest` обновлён.
 - **Сборка:** Cargokit (`app/rust_builder/cargokit/build_tool/lib/src/android_environment.dart`)
   транслирует NDK r28 `-mfix-cortex-a53-843419` в `-Wl,--fix-cortex-a53-843419` (включая
@@ -1391,16 +1406,18 @@ SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`), подписанный т�
 
 ### 20.2. Проверки
 
-- Rust-таргетно: `cargo test -p sources --quiet muzofond` → `4 passed`; `cargo test -p resolver`
-  → `9 passed`; `cargo test -p core_api --lib` → `31 passed; 0 failed`.
+- Rust-таргетно: `cargo test -p sources --quiet muzofond` → `4 passed`; `audius` → `4 passed`;
+  `cargo test -p resolver` → `9 passed`; `cargo test -p core_api --lib` → `32 passed; 0 failed`;
+  `cargo test -p wave_engine` → `9 passed`.
 - Flutter: `flutter analyze --no-pub` → `No issues found!`; `flutter test --no-pub
---concurrency=1` → `426: All tests passed!` (включая новые `wave_seeds_test.dart` и авто-скип в
+--concurrency=1` → `427: All tests passed!` (включая `wave_seeds_test.dart` — 2 теста: русская
+  волна с двухволновым расширением и иностранная волна с EU-сидами/исключениями — и авто-скип в
   `playback_recovery_test.dart`).
 - `cargo xtask check-all` → **21/21 PASS**, `check-all: ALL PASSED`: `audit:*` (7), `db:migrations`,
-  `l10n:catalogs` (1606 сообщений), `validate:health-assets`, rust fmt/clippy xtask+rust_core+
-  sync_server, `rust:test (xtask)` 30, `rust:test (rust_core)` **707 тестов в 69 блоках, 0 failed**
-  (`sources` 156, `resolver` 9, `core_api` 32, `ytm` 39), `rust:test (sync_server)` 32,
-  `flutter:analyze`, `flutter:test` (426).
+  `l10n:catalogs` (1608 сообщений), `validate:health-assets`, rust fmt/clippy xtask+rust_core+
+  sync_server, `rust:test (xtask)` 30, `rust:test (rust_core)` **712 тестов в 69 блоках, 0 failed**
+  (`sources` 160: `muzofond` 4, `audius` 4, `ytm` 39; `resolver` 9; `core_api` 32; `wave_engine`
+  9), `rust:test (sync_server)` 32, `flutter:analyze`, `flutter:test` (427).
 - Native: `.\gradlew.bat :app:testDebugUnitTest --tests
 "dev.thodstein.omnimusic.native.NativeSourcesCodecTest"` → `BUILD SUCCESSFUL`,
   `:app:compileDebugKotlin` без ошибок.
@@ -1423,9 +1440,12 @@ SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`), подписанный т�
     трек); далее очередь автоматически переходит к следующим трекам («Кукушка — Кино» доиграла
     до конца). До исправления `_onlineSeeds` волна сжималась до 1 трека («Тонуть — BIGVIZA»),
     который не находился ни в одном источнике — баг воспроизведён и закрыт.
-  - Настройки → «Источники полных треков»: чипы каскада включают «Muzofond» перед «Превью 30 с»;
-    пилюли «JioSaavn: полные треки без ключа», «Muzofond: полные треки без ключа»,
-    «SoundCloud: включён», «Bandcamp: включён», «Превью 30 с: выключено».
+  - Настройки → «Источники полных треков»: чипы каскада включают «Muzofond» и «Audius» перед
+    «Превью 30 с»; пилюли «JioSaavn: полные треки без ключа», «Muzofond: полные треки без
+    ключа», «Audius: полные треки без ключа», «SoundCloud: включён», «Bandcamp: включён»,
+    «Превью 30 с: выключено».
+  - «Европейская волна» (пресет применён на устройстве): `Слушать волну` → сразу играет
+    «Digital Love — Daft Punk», `state=PLAYING(3) position=59250` (> 30 c, полный трек).
   - Радио: станция «Radio Record» → `state=PLAYING(3) metadata=Radio Record, Интернет-радио, RU`.
   - Авто-скип и сокращённая ошибка недоступного трека покрыты unit-тестом
     `playback_recovery_test.dart`.

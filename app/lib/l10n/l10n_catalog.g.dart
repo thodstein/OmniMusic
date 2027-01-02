@@ -36,6 +36,8 @@ const Map<String, String> kEnglishMessages = <String, String>{
   'Am F C G\nТекст песни': 'Am F C G\nSong lyrics',
   'Application ID (из Discord Developer Portal)': 'Application ID (from Discord Developer Portal)',
   'Application ID: 10–25 цифр из Discord Developer Portal': 'Application ID: 10–25 digits from Discord Developer Portal',
+  'Audius: выключен': 'Audius: disabled',
+  'Audius: полные треки без ключа': 'Audius: full tracks without keys',
   'AutoEQ (офлайн-индекс 5000+ моделей)': 'AutoEQ (offline index of 5000+ models)',
   'Bandcamp: включён': 'Bandcamp: enabled',
   'Bandcamp: выключен': 'Bandcamp: disabled',

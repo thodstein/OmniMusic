@@ -36,7 +36,7 @@ use resolver::CascadeResolver;
 use serde_json::Value;
 use sources::{
     export_opml, export_playlist, export_radio_m3u, parse_deep_link, parse_import_input,
-    parse_opml, scan_directory, BandcampSource, JioSaavnSource, LosslessRelaySource,
+    parse_opml, scan_directory, AudiusSource, BandcampSource, JioSaavnSource, LosslessRelaySource,
     MonochromeConfig, MonochromeSource, MuzofondSource, OpenSubsonicSource, PodcastClient,
     QobuzCredentials, QobuzSource, SoundCloudSource, YoutubeVideoFallback, YtmSource,
 };
@@ -1733,7 +1733,7 @@ pub fn vpn_validate_config(json_config: String) -> Result<(), String> {
 // Configurable lossless / account sources (Deezer full, Qobuz, Monochrome, JioSaavn).
 // ---------------------------------------------------------------------------------------------
 
-const CASCADE_ORDER: [&str; 11] = [
+const CASCADE_ORDER: [&str; 12] = [
     "relays",
     "deezer",
     "qobuz",
@@ -1744,6 +1744,7 @@ const CASCADE_ORDER: [&str; 11] = [
     "bandcamp",
     "jiosaavn",
     "muzofond",
+    "audius",
     "preview",
 ];
 
@@ -1853,6 +1854,10 @@ pub fn sources_status_json() -> String {
         "muzofond": {
             "enabled": audio_enabled(&cfg, "/muzofond/enabled"),
             "base_url": base_for(&cfg, "muzofond", "https://muzofond.fm"),
+        },
+        "audius": {
+            "enabled": audio_enabled(&cfg, "/audius/enabled"),
+            "base_url": base_for(&cfg, "audius", "https://api.audius.co"),
         },
         "soundcloud": { "enabled": audio_enabled(&cfg, "/ru_sources/soundcloud/enabled") },
         "bandcamp": { "enabled": audio_enabled(&cfg, "/ru_sources/bandcamp/enabled") },
@@ -3023,6 +3028,12 @@ fn build_cascade_with_sources(
     if audio_enabled(cfg, "/muzofond/enabled") {
         let base = base_for(cfg, "muzofond", "https://muzofond.fm");
         sources.push(Arc::new(MuzofondSource::new(client.clone(), base)));
+    }
+    // Keyless decentralized catalogue (Audius): artist-uploaded full MP3 tracks with strict
+    // artist/title/duration matching. Sits below the mainstream catalogues, above previews.
+    if audio_enabled(cfg, "/audius/enabled") {
+        let base = base_for(cfg, "audius", "https://api.audius.co");
+        sources.push(Arc::new(AudiusSource::new(client.clone(), base)));
     }
     // Keyless 30-second previews (Deezer/iTunes) are the LAST resort: full-track sources
     // (lossless relays, Deezer, Qobuz, Monochrome, YTM, video fallback, SoundCloud, Bandcamp,
@@ -6962,6 +6973,7 @@ mod tests {
                 "bandcamp",
                 "jiosaavn",
                 "muzofond",
+                "audius",
                 "preview"
             ])
         );
@@ -7266,7 +7278,14 @@ mod tests {
         let empty = SourcesRuntime::default();
         assert_eq!(
             cascade_source_ids(&empty, false),
-            vec!["youtube", "soundcloud", "bandcamp", "jiosaavn", "muzofond"]
+            vec![
+                "youtube",
+                "soundcloud",
+                "bandcamp",
+                "jiosaavn",
+                "muzofond",
+                "audius"
+            ]
         );
         assert_eq!(
             cascade_source_ids(&empty, true),
@@ -7276,7 +7295,8 @@ mod tests {
                 "soundcloud",
                 "bandcamp",
                 "jiosaavn",
-                "muzofond"
+                "muzofond",
+                "audius"
             ]
         );
 
@@ -7302,7 +7322,8 @@ mod tests {
                 "soundcloud",
                 "bandcamp",
                 "jiosaavn",
-                "muzofond"
+                "muzofond",
+                "audius"
             ]
         );
         assert_eq!(
@@ -7316,7 +7337,8 @@ mod tests {
                 "soundcloud",
                 "bandcamp",
                 "jiosaavn",
-                "muzofond"
+                "muzofond",
+                "audius"
             ]
         );
 
@@ -7333,7 +7355,8 @@ mod tests {
                 "soundcloud",
                 "bandcamp",
                 "jiosaavn",
-                "muzofond"
+                "muzofond",
+                "audius"
             ]
         );
     }

@@ -82,6 +82,12 @@
       "route": "direct_rf",
       "timeout_ms": 8000
     },
+    "audius": {
+      "base_url": "https://api.audius.co",
+      "mirrors": ["https://api.audius.co"],
+      "route": "direct_rf",
+      "timeout_ms": 8000
+    },
     "monochrome": {
       "base_url": "https://tracks.monochrome.st",
       "mirrors": ["https://tracks.monochrome.st", "https://apiv2.monochrome.st", "https://monochrome.st"],
@@ -198,6 +204,10 @@
       "enabled": true,
       "note": "Keyless full-length MP3 catalog (RU-hosted, fast from RF egress): public HTML search plus direct CDN play URLs resolved at playback time. Used first by Smart Replace to play full tracks for RU and EU artists without keys or VPN."
     },
+    "audius": {
+      "enabled": true,
+      "note": "Keyless decentralized Audius catalogue (api.audius.co): public track search and 302 stream resolution to creator-node MP3 URLs. Strict artist/title/duration matching rejects remixes and covers; low-priority extra source below mainstream catalogues."
+    },
     "preview_fallback": {
       "enabled": false,
       "note": "Disabled by default: 30-second Deezer/iTunes previews are never played as tracks. Full-length audio is resolved through Muzofond, SoundCloud, JioSaavn, Bandcamp, YTM/relays or account sources; turn this on only to debug preview-only catalogs."
@@ -262,7 +272,8 @@
         "jiosaavn.com",
         "saavncdn.com",
         "monochrome.st",
-        "muzofond.fm"
+        "muzofond.fm",
+        "audius.co"
       ],
       "eu_proxy_suffixes": [
         "youtube.com",

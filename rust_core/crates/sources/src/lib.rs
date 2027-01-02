@@ -4,6 +4,7 @@
 //! YouTube Music InnerTube. Level 4: YouTube video-to-audio + SponsorBlock fallback. Level 5:
 //! SoundCloud and Bandcamp. Level 6: OpenSubsonic bridge.
 
+pub mod audius;
 pub mod bandcamp;
 pub mod bridges;
 pub mod charts;
@@ -25,6 +26,7 @@ pub mod youtube_rss;
 pub mod ytm;
 pub mod ytm_mirrors;
 
+pub use audius::AudiusSource;
 pub use bandcamp::BandcampSource;
 pub use bridges::{parse_bridge_availability, OpenSubsonicSource};
 pub use charts::{fetch_charts, parse_apple_charts, parse_deezer_chart, ChartProvider};

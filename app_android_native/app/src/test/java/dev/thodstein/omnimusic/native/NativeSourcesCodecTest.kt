@@ -13,7 +13,7 @@ class NativeSourcesCodecTest {
     private val fullStatus =
         """
         {
-          "cascade_order": ["relays", "deezer", "qobuz", "monochrome", "ytm", "yt_video", "soundcloud", "bandcamp", "jiosaavn", "muzofond", "preview"],
+          "cascade_order": ["relays", "deezer", "qobuz", "monochrome", "ytm", "yt_video", "soundcloud", "bandcamp", "jiosaavn", "muzofond", "audius", "preview"],
           "deezer": {
             "logged_in": true,
             "name": "Test User",
@@ -33,6 +33,7 @@ class NativeSourcesCodecTest {
           },
           "jiosaavn": {"enabled": true, "base_url": "https://www.jiosaavn.com"},
           "muzofond": {"enabled": true, "base_url": "https://muzofond.fm"},
+          "audius": {"enabled": true, "base_url": "https://api.audius.co"},
           "soundcloud": {"enabled": true},
           "bandcamp": {"enabled": false},
           "relays": {"count": 3},
@@ -63,6 +64,8 @@ class NativeSourcesCodecTest {
         assertEquals("https://www.jiosaavn.com", status.jiosaavnBaseUrl)
         assertTrue(status.muzofondEnabled)
         assertEquals("https://muzofond.fm", status.muzofondBaseUrl)
+        assertTrue(status.audiusEnabled)
+        assertEquals("https://api.audius.co", status.audiusBaseUrl)
         assertTrue(status.soundcloudEnabled)
         assertFalse(status.bandcampEnabled)
         assertEquals(3, status.relaysCount)
@@ -154,7 +157,8 @@ class NativeSourcesCodecTest {
         assertEquals("YouTube Music", labels.first { it.first == "ytm" }.second)
         assertEquals("JioSaavn", labels.first { it.first == "jiosaavn" }.second)
         assertEquals("Muzofond", labels.first { it.first == "muzofond" }.second)
-        assertFalse(labels.last().first == "muzofond")
+        assertEquals("Audius", labels.first { it.first == "audius" }.second)
+        assertFalse(labels.last().first == "audius")
 
         val withUnknown = cascadeLabels(listOf(" qobuz ", "", "custom_source"))
         assertEquals(listOf("qobuz" to "Qobuz FLAC", "custom_source" to "custom_source"), withUnknown)

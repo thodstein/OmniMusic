@@ -1001,6 +1001,8 @@
   "Европейская волна": "European wave",
   "Muzofond: полные треки без ключа": "Muzofond: full tracks without keys",
   "Muzofond: выключен": "Muzofond: disabled",
+  "Audius: полные треки без ключа": "Audius: full tracks without keys",
+  "Audius: выключен": "Audius: disabled",
   "Поддерживаются ссылки vless:// (Reality/TLS), vmess://, trojan://, ss://, hysteria2:// и sing-box JSON outbounds. Секреты хранятся только в flutter_secure_storage (Keystore / Credential Manager), не в SQLite.": "Supported links: vless:// (Reality/TLS), vmess://, trojan://, ss://, hysteria2:// and sing-box JSON outbounds. Secrets are stored only in flutter_secure_storage (Keystore / Credential Manager), never in SQLite.",
   "Поделиться": "Share",
   "Подкаст": "Podcast",

@@ -138,7 +138,8 @@ void main() {
 
     final queries = bridge.catalogQueries;
     expect(queries, isNotEmpty);
-    expect(queries.length, lessThanOrEqualTo(5));
+    // First wave (5 seeds) plus a backup wave because the stub adds only 5 candidates (< 12).
+    expect(queries.length, lessThanOrEqualTo(10));
     for (final query in queries) {
       expect(query.contains(':'), isFalse, reason: query);
       expect(query.contains('|'), isFalse, reason: query);
@@ -149,11 +150,87 @@ void main() {
     expect(queries, contains('BIGVIZA'));
     expect(queries, isNot(contains('Pentatonix')));
     expect(queries, containsAll(['Кино', 'Земфира', 'Мираж']));
+    // The backup wave brings curated Russian fallback artists when the first wave is thin.
+    expect(
+      queries.any(
+        const [
+          'ДДТ',
+          'Агата Кристи',
+          'Наутилус Помпилиус',
+          'Ленинград',
+          'Мумий Тролль',
+          'Чиж & Co',
+        ].contains,
+      ),
+      isTrue,
+      reason: '$queries',
+    );
 
     final state = container.read(waveControllerProvider);
     expect(state.error, isNull);
     expect(state.plan, isNotNull);
     expect(state.plan!.tracks, isNotEmpty);
     expect(state.info, contains('онлайн-каталога'));
+  });
+
+  test('foreign wave uses EU-only seeds, skips excluded artists and runs a backup wave', () async {
+    final (db, dir) = await _openDb();
+    addTearDown(() async {
+      await db.closeDatabase();
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    await db.saveTasteWeights('day', {
+      'artist:Кино': 5.0,
+      'artist:Daft Punk': 3.0,
+    });
+    final bridge = _SeedRecordingBridge();
+    final container = _container(db: db, dir: dir, bridge: bridge);
+    addTearDown(container.dispose);
+    await container
+        .read(appSettingsProvider.notifier)
+        .setWaveConfig(
+          mood: 'any',
+          vocalMode: 'foreign',
+          discoveryRatio: 0.35,
+          historyHours: 72,
+        );
+    final controller = container.read(waveControllerProvider.notifier);
+    controller.updateConfig(
+      const rust.WaveConfig(
+        mood: rust.WaveMood.any,
+        discoveryRatio: 0.35,
+        vocalMode: rust.VocalMode.foreign,
+        excludeArtists: ['Кино'],
+        historyWindowHours: 72,
+      ),
+    );
+    await controller.generate();
+
+    final queries = bridge.catalogQueries;
+    expect(queries, contains('Daft Punk'));
+    // Excluded artist must not be used as a seed; foreign mode never mixes Russian seeds.
+    expect(queries, isNot(contains('Кино')));
+    expect(
+      queries,
+      containsAll(['The Weeknd', 'Coldplay']),
+      reason: '$queries',
+    );
+    expect(
+      queries.any(
+        const [
+          'Linkin Park',
+          'Imagine Dragons',
+          'Ed Sheeran',
+          'Billie Eilish',
+          'Radiohead',
+          'Queen',
+        ].contains,
+      ),
+      isTrue,
+      reason: 'backup wave must add foreign fallback seeds: $queries',
+    );
+    final state = container.read(waveControllerProvider);
+    expect(state.error, isNull);
+    expect(state.plan!.tracks, isNotEmpty);
   });
 }

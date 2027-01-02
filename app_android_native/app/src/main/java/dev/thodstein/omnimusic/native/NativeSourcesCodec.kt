@@ -54,6 +54,7 @@ internal val DEFAULT_CASCADE_ORDER: List<String> =
         "bandcamp",
         "jiosaavn",
         "muzofond",
+        "audius",
         "preview",
     )
 
@@ -74,6 +75,8 @@ internal data class SourcesStatus(
     val jiosaavnBaseUrl: String = "",
     val muzofondEnabled: Boolean = false,
     val muzofondBaseUrl: String = "",
+    val audiusEnabled: Boolean = false,
+    val audiusBaseUrl: String = "",
     val soundcloudEnabled: Boolean = false,
     val bandcampEnabled: Boolean = false,
     val relaysCount: Int = 0,
@@ -122,6 +125,7 @@ internal fun parseStatus(json: String): SourcesStatus {
         val monochrome = obj.objectOrNull("monochrome")
         val jiosaavn = obj.objectOrNull("jiosaavn")
         val muzofond = obj.objectOrNull("muzofond")
+        val audius = obj.objectOrNull("audius")
         val soundcloud = obj.objectOrNull("soundcloud")
         val bandcamp = obj.objectOrNull("bandcamp")
         val relays = obj.objectOrNull("relays")
@@ -143,6 +147,8 @@ internal fun parseStatus(json: String): SourcesStatus {
             jiosaavnBaseUrl = jiosaavn.optTextOrNull("base_url") ?: "",
             muzofondEnabled = muzofond.optBool("enabled"),
             muzofondBaseUrl = muzofond.optTextOrNull("base_url") ?: "",
+            audiusEnabled = audius.optBool("enabled"),
+            audiusBaseUrl = audius.optTextOrNull("base_url") ?: "",
             soundcloudEnabled = soundcloud.optBool("enabled"),
             bandcampEnabled = bandcamp.optBool("enabled"),
             relaysCount = relays.optIntValue("count").coerceAtLeast(0),
@@ -408,6 +414,7 @@ private val CASCADE_LABELS: Map<String, String> =
         "bandcamp" to "Bandcamp",
         "jiosaavn" to "JioSaavn",
         "muzofond" to "Muzofond",
+        "audius" to "Audius",
         "preview" to "Превью 30 с",
     )
 

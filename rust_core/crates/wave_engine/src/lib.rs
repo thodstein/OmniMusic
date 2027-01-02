@@ -176,8 +176,35 @@ pub fn generate_wave(
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| a.0.id.cmp(&b.0.id))
     });
-    let tracks: Vec<CanonicalTrack> = scored.iter().map(|(t, _)| t.clone()).collect();
-    let scores: Vec<f64> = scored.iter().map(|(_, s)| *s).collect();
+    // Artist diversity: when the pool has at least four distinct artists, at most two tracks
+    // from one artist enter the plan so a single favourite cannot flood the whole wave.
+    let distinct_artists: HashSet<String> = scored
+        .iter()
+        .filter_map(|(t, _)| t.artists.first())
+        .map(|name| name.to_lowercase())
+        .collect();
+    let max_per_artist = if distinct_artists.len() >= 4 {
+        2usize
+    } else {
+        usize::MAX
+    };
+    let mut artist_counts: HashMap<String, usize> = HashMap::new();
+    let mut picked: Vec<(CanonicalTrack, f64)> = Vec::with_capacity(scored.len());
+    for (track, score) in scored {
+        let key = track
+            .artists
+            .first()
+            .map(|name| name.to_lowercase())
+            .unwrap_or_default();
+        let count = artist_counts.entry(key).or_insert(0);
+        if *count >= max_per_artist {
+            continue;
+        }
+        *count += 1;
+        picked.push((track, score));
+    }
+    let tracks: Vec<CanonicalTrack> = picked.iter().map(|(t, _)| t.clone()).collect();
+    let scores: Vec<f64> = picked.iter().map(|(_, s)| *s).collect();
     WavePlan {
         reason: format!(
             "mood={:?}, discovery={:.2}, vocal={:?}, candidates={}, banned={}, recent_window_h={}",
@@ -899,6 +926,47 @@ mod tests {
         };
         let plan_calm = generate_wave(&calm, &[a, b], &profile, &history, &[], now);
         assert_eq!(plan_calm.tracks[0].id, "b");
+    }
+
+    #[test]
+    fn wave_caps_tracks_per_artist_when_pool_is_diverse() {
+        let config = WaveConfig {
+            mood: WaveMood::Any,
+            discovery_ratio: 0.3,
+            vocal_mode: VocalMode::Any,
+            exclude_artists: vec![],
+            history_window_hours: 72,
+        };
+        let profile = TasteProfile::default();
+        let diverse = vec![
+            track("k1", "Группа крови", "Кино"),
+            track("k2", "Кукушка", "Кино"),
+            track("k3", "Апрель", "Кино"),
+            track("m1", "Шантаж", "Макс Корж"),
+            track("d1", "One More Time", "Daft Punk"),
+            track("w1", "Blinding Lights", "The Weeknd"),
+            track("a1", "Hello", "Adele"),
+        ];
+        let plan = generate_wave(&config, &diverse, &profile, &[], &[], 2_000_000);
+        let kino = plan
+            .tracks
+            .iter()
+            .filter(|t| t.artists.first().map(String::as_str) == Some("Кино"))
+            .count();
+        assert_eq!(kino, 2);
+        // The other four artists keep their tracks: 2 + 4 = 6 of 7 candidates.
+        assert_eq!(plan.tracks.len(), 6);
+        assert_eq!(plan.scores.len(), 6);
+
+        // Pools with fewer than four distinct artists are not capped.
+        let narrow = vec![
+            track("k1", "Группа крови", "Кино"),
+            track("k2", "Кукушка", "Кино"),
+            track("k3", "Апрель", "Кино"),
+            track("m1", "Шантаж", "Макс Корж"),
+        ];
+        let plan_narrow = generate_wave(&config, &narrow, &profile, &[], &[], 2_000_000);
+        assert_eq!(plan_narrow.tracks.len(), 4);
     }
 
     #[test]

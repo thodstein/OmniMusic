@@ -35,6 +35,7 @@ const List<String> kDefaultCascadeOrder = [
   'bandcamp',
   'jiosaavn',
   'muzofond',
+  'audius',
   'preview',
 ];
 
@@ -57,6 +58,7 @@ class SourcesState {
     this.monochromeBaseUrl = '',
     this.jiosaavnEnabled = false,
     this.muzofondEnabled = false,
+    this.audiusEnabled = false,
     this.relaysCount = 0,
     this.previewEnabled = false,
     this.cascadeOrder = kDefaultCascadeOrder,
@@ -86,6 +88,7 @@ class SourcesState {
 
   final bool jiosaavnEnabled;
   final bool muzofondEnabled;
+  final bool audiusEnabled;
   final int relaysCount;
   final bool previewEnabled;
   final List<String> cascadeOrder;
@@ -117,6 +120,7 @@ class SourcesState {
     String? monochromeBaseUrl,
     bool? jiosaavnEnabled,
     bool? muzofondEnabled,
+    bool? audiusEnabled,
     int? relaysCount,
     bool? previewEnabled,
     List<String>? cascadeOrder,
@@ -143,6 +147,7 @@ class SourcesState {
       monochromeBaseUrl: monochromeBaseUrl ?? this.monochromeBaseUrl,
       jiosaavnEnabled: jiosaavnEnabled ?? this.jiosaavnEnabled,
       muzofondEnabled: muzofondEnabled ?? this.muzofondEnabled,
+      audiusEnabled: audiusEnabled ?? this.audiusEnabled,
       relaysCount: relaysCount ?? this.relaysCount,
       previewEnabled: previewEnabled ?? this.previewEnabled,
       cascadeOrder: cascadeOrder ?? this.cascadeOrder,
@@ -799,6 +804,7 @@ class SourcesController extends Notifier<SourcesState> {
     final monochrome = _decodeMap(map['monochrome']);
     final jiosaavn = _decodeMap(map['jiosaavn']);
     final muzofond = _decodeMap(map['muzofond']);
+    final audius = _decodeMap(map['audius']);
     final soundcloud = _decodeMap(map['soundcloud']);
     final bandcamp = _decodeMap(map['bandcamp']);
     final relays = _decodeMap(map['relays']);
@@ -829,6 +835,7 @@ class SourcesController extends Notifier<SourcesState> {
       monochromeBaseUrl: monoBaseUrl ?? state.monochromeBaseUrl,
       jiosaavnEnabled: _asBool(jiosaavn?['enabled']),
       muzofondEnabled: _asBool(muzofond?['enabled']),
+      audiusEnabled: _asBool(audius?['enabled']),
       relaysCount: _asInt(relays?['count']),
       previewEnabled: _asBool(preview?['enabled']),
       soundcloudEnabled: _asBool(soundcloud?['enabled']),
