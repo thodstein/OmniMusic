@@ -405,36 +405,64 @@ class WaveController extends Notifier<WaveState> {
     Map<String, double> weights,
   ) {
     final seeds = <String>[];
-    final top =
-        weights.entries
-            .where(
-              (e) => e.value > 0 && !e.key.contains('|') && e.key.length > 1,
-            )
-            .toList()
-          ..sort((a, b) => b.value.compareTo(a.value));
-    // Artist keys are stored lower-cased; search is case-insensitive anyway.
-    for (final entry in top.take(3)) {
-      seeds.add(entry.key);
+    // Taste weights are keyed as `artist:<name>` / `track:<id>` / `genre:<name>`.
+    // Only the artist name is a usable search seed: a raw `artist:кино` query (and any
+    // `track:<uuid>` key) makes the catalog return unrelated junk, which then fails the
+    // mood/vocal filters and collapses the wave to one or two tracks.
+    final artists = <(String, double)>[];
+    for (final entry in weights.entries) {
+      if (entry.value <= 0) continue;
+      final key = entry.key;
+      final sep = key.indexOf(':');
+      final type = sep > 0 ? key.substring(0, sep) : '';
+      final value = (sep > 0 ? key.substring(sep + 1) : key).trim();
+      if (type.isNotEmpty && type != 'artist') continue;
+      if (value.length < 2 || value.contains('|') || value.contains(':')) {
+        continue;
+      }
+      artists.add((value, entry.value));
+    }
+    artists.sort((a, b) => b.$2.compareTo(a.$2));
+    for (final (name, _) in artists.take(2)) {
+      seeds.add(name);
     }
     if (config.vocalMode == rust.VocalMode.russian) {
-      seeds.addAll(const ['Кино', 'Земфира', 'Сплин']);
+      // Russian-language wave: proven RU catalog seeds (full tracks resolve via the keyless catalog sources).
+      seeds.addAll(const ['Кино', 'Земфира', 'Мираж', 'Макс Корж', 'Сплин']);
     } else if (config.vocalMode == rust.VocalMode.instrumental) {
       seeds.addAll(const ['Hans Zimmer', 'Ludovico Einaudi', 'Tycho']);
     } else {
+      // «Любой» и «Зарубежный»: each mood mixes RU and EU artists so the wave always contains
+      // quality content from both scenes instead of a single-English list.
       switch (config.mood) {
         case rust.WaveMood.energetic:
-          seeds.addAll(const ['Daft Punk', 'The Prodigy', 'Avicii']);
+          seeds.addAll(const [
+            'Daft Punk',
+            'The Prodigy',
+            'Мумий Тролль',
+            'Инстасамка',
+          ]);
         case rust.WaveMood.invigorating:
-          seeds.addAll(const ['Dua Lipa', 'The Weeknd', 'Bruno Mars']);
+          seeds.addAll(const [
+            'Dua Lipa',
+            'The Weeknd',
+            'Макс Корж',
+            'Земфира',
+          ]);
         case rust.WaveMood.calm:
-          seeds.addAll(const ['Coldplay', 'Norah Jones', 'Jack Johnson']);
+          seeds.addAll(const ['Coldplay', 'Земфира', 'Norah Jones', 'Кино']);
         case rust.WaveMood.focus:
-          seeds.addAll(const ['Ólafur Arnalds', 'Bonobo', 'Brian Eno']);
+          seeds.addAll(const [
+            'Ólafur Arnalds',
+            'Bonobo',
+            'Сплин',
+            'Brian Eno',
+          ]);
         case rust.WaveMood.any:
-          seeds.addAll(const ['Daft Punk', 'The Weeknd', 'Coldplay']);
+          seeds.addAll(const ['The Weeknd', 'Кино', 'Daft Punk', 'Мираж']);
       }
     }
-    return seeds.toSet().take(4).toList();
+    return seeds.toSet().take(6).toList();
   }
 
   static String _dedupeKey(String title, List<String> artists) {
@@ -465,7 +493,7 @@ class WaveController extends Notifier<WaveState> {
         final queries = _onlineSeeds(
           state.config,
           state.weights,
-        ).take(3).toList();
+        ).take(5).toList();
         final seen = {for (final t in pool) _dedupeKey(t.title, t.artists)};
         // Run the seed searches concurrently: with per-provider timeouts inside the Rust
         // catalog the whole expansion stays within a couple of seconds.
@@ -525,8 +553,8 @@ class WaveController extends Notifier<WaveState> {
         candidates: pool,
         busy: false,
         info: expandedOnline && local.isEmpty
-            ? 'Подборка собрана из каталога Deezer/iTunes — воспроизведение работает через '
-                  'встроенный резерв (30-секундные превью), а с VPN доступны полные треки.'
+            ? 'Подборка собрана из онлайн-каталога — полные версии треков подбираются '
+                  'автоматически (Muzofond, SoundCloud, JioSaavn).'
             : null,
       );
       final hour = DateTime.now().hour;

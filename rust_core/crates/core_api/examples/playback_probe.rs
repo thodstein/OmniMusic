@@ -37,8 +37,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
 
     // Stage 1: unified catalog -> cascade resolve -> first audio bytes. This is the primary
-    // user path and must always work: full track when YouTube/SoundCloud are reachable, or a
-    // keyless 30-second preview (Deezer/iTunes) when the network blocks YouTube without VPN.
+    // user path and must always return a full-length stream: when YouTube is blocked by the
+    // network, Smart Replace resolves the track through SoundCloud HLS / JioSaavn / Bandcamp.
+    // 30-second previews are rejected by the probe on purpose.
     let catalog = run_stage("Catalog->cascade->audio", async {
         cascade_stage(&query, mode, socks_port).await
     })
@@ -69,8 +70,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     if ytm.1.is_err() {
         println!(
-            "playback-smoke: catalog cascade + radio OK; YTM direct blocked (enable the in-app VPN \
-             for full YouTube tracks) — preview fallback keeps playback working"
+            "playback-smoke: catalog full-track cascade + radio OK; YTM direct blocked (enable the \
+             in-app VPN for YouTube Music)"
         );
     } else {
         println!("playback-smoke: search -> resolve -> audio bytes OK on every stage");
@@ -112,16 +113,20 @@ async fn cascade_stage(
     socks_port: Option<u16>,
 ) -> Result<String, String> {
     let catalog = api::catalog_search(query.to_string(), 5, mode, socks_port, true).await?;
-    // Prefer a track that has hints from the keyless catalogs (Deezer/iTunes), since the
-    // catalog preview fallback works even when YouTube is blocked.
+    // Resolve the top catalog hit exactly like the app does when the user taps the first result.
     let track = catalog
         .tracks
-        .iter()
-        .find(|t| t.source_hints.contains_key("deezer") || t.source_hints.contains_key("itunes"))
-        .or_else(|| catalog.tracks.first())
+        .first()
         .ok_or("catalog returned no tracks")?
         .clone();
     let stream = api::resolve_track(track.clone(), mode, socks_port, true, None, true).await?;
+    if stream.source_id == "preview" {
+        return Err(format!(
+            "30-second preview returned for {} - {}: full-track playback is required",
+            track.artists.join(", "),
+            track.title
+        ));
+    }
     let probe = fetch_audio_bytes(&stream, true).await?;
     Ok(format!(
         "{} - {} via {} ({:?}, {}kbps); {probe}",
@@ -175,6 +180,9 @@ fn validate_audio_magic(bytes: &[u8]) -> Result<&'static str, String> {
     }
     if bytes.starts_with(b"ID3") || (bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0) {
         return Ok("mp3/aac-adts");
+    }
+    if bytes.starts_with(b"#EXTM3U") {
+        return Ok("hls/m3u8 playlist");
     }
     if bytes.starts_with(b"OggS") {
         return Ok("ogg/opus");

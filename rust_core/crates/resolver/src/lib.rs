@@ -9,6 +9,32 @@ use core_models::{
 };
 use plugin_traits::{MusicSource, SourceError};
 
+/// Hard budget for one Smart Replace provider search. A blocked YouTube egress typically times
+/// out after 8 s per request; bounding every provider keeps full-track resolution responsive.
+const SMART_SEARCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(7);
+/// Hard budget for one candidate × provider stream resolution attempt.
+const SMART_RESOLVE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+/// Hedged cascade: every source resolves concurrently, and after the first provider yields a
+/// stream the higher-priority providers get this grace window to answer before the lower-priority
+/// winner is accepted. Keeps playback fast on egresses where high-priority providers hang.
+const CASCADE_GRACE: std::time::Duration = std::time::Duration::from_millis(1_500);
+/// Hard budget for a single cascade source attempt (a hanging provider never blocks resolution
+/// for longer than this, even when every provider is unreachable).
+const CASCADE_SOURCE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
+
+/// Result of one Smart Replace provider search task with its cascade index.
+type ProviderSearchOutcome = (
+    usize,
+    String,
+    Result<Result<Vec<CanonicalTrack>, SourceError>, tokio::time::error::Elapsed>,
+);
+/// Result of one Smart Replace candidate × provider stream resolve task.
+type ProviderResolveOutcome = (
+    usize,
+    String,
+    Result<Result<AudioStreamResult, SourceError>, tokio::time::error::Elapsed>,
+);
+
 /// Error returned when no cascade level can produce a playable stream.
 #[derive(Debug, thiserror::Error)]
 pub enum ResolveError {
@@ -85,7 +111,7 @@ impl CascadeResolver {
                     track.title
                 );
                 let filter = core_models::SearchFilter {
-                    limit: 8,
+                    limit: 15,
                     include_explicit: true,
                     country: None,
                 };
@@ -98,27 +124,60 @@ impl CascadeResolver {
                     .collect();
                 let mut candidates: Vec<CanonicalTrack> = Vec::new();
                 let mut try_attempts = attempts.clone();
-                for source in &self.sources {
+                // Search every remaining provider concurrently with a hard per-provider timeout:
+                // a blocked YouTube egress must never delay SoundCloud/JioSaavn full-track
+                // candidates by tens of seconds.
+                let mut search_set = tokio::task::JoinSet::new();
+                for (index, source) in self.sources.iter().enumerate() {
                     if disabled_sources.iter().any(|s| s == source.source_id()) {
                         continue;
                     }
-                    match source.search(query.trim(), &filter).await {
-                        Ok(mut found) => {
+                    let source = Arc::clone(source);
+                    let query = query.trim().to_string();
+                    let filter = filter.clone();
+                    search_set.spawn(async move {
+                        let outcome = tokio::time::timeout(
+                            SMART_SEARCH_TIMEOUT,
+                            source.search(&query, &filter),
+                        )
+                        .await;
+                        (index, source.source_id().to_string(), outcome)
+                    });
+                }
+                let mut search_outcomes: Vec<ProviderSearchOutcome> = Vec::new();
+                while let Some(joined) = search_set.join_next().await {
+                    if let Ok(outcome) = joined {
+                        search_outcomes.push(outcome);
+                    }
+                }
+                // Keep cascade order deterministic regardless of task completion order.
+                search_outcomes.sort_by_key(|(index, _, _)| *index);
+                for (_, source_id, outcome) in search_outcomes {
+                    match outcome {
+                        Ok(Ok(mut found)) => {
                             for candidate in &mut found {
                                 // Preserve provenance even if a provider did not add its hint.
                                 candidate
                                     .source_hints
-                                    .entry(source.source_id().to_string())
+                                    .entry(source_id.clone())
                                     .or_insert_with(|| candidate.id.clone());
                             }
                             candidates.extend(found);
                         }
-                        Err(err) => {
-                            let line = format!("{} search: {err}", source.source_id());
-                            if is_egress_blocked(&line)
-                                && !disabled_sources.iter().any(|s| s == source.source_id())
-                            {
-                                disabled_sources.push(source.source_id().to_string());
+                        Ok(Err(err)) => {
+                            let line = format!("{source_id} search: {err}");
+                            if is_egress_blocked(&line) && !disabled_sources.contains(&source_id) {
+                                disabled_sources.push(source_id);
+                            }
+                            try_attempts.push(line);
+                        }
+                        Err(_) => {
+                            let line = format!(
+                                "{source_id} search: timed out after {}s",
+                                SMART_SEARCH_TIMEOUT.as_secs()
+                            );
+                            if !disabled_sources.contains(&source_id) {
+                                disabled_sources.push(source_id);
                             }
                             try_attempts.push(line);
                         }
@@ -128,45 +187,69 @@ impl CascadeResolver {
                 // Bounded fan-out: 3 best candidates × enabled providers keeps the fallback fast
                 // and avoids triggering anti-bot rate limits on any single provider.
                 for (candidate, score) in ranked.into_iter().take(3) {
-                    for source in &self.sources {
+                    let mut resolve_set = tokio::task::JoinSet::new();
+                    for (index, source) in self.sources.iter().enumerate() {
                         if disabled_sources.iter().any(|s| s == source.source_id()) {
                             continue;
                         }
-                        match source.resolve_stream(candidate, quality).await {
-                            Ok(stream) => {
+                        let source = Arc::clone(source);
+                        let candidate = candidate.clone();
+                        let quality = quality.clone();
+                        resolve_set.spawn(async move {
+                            let outcome = tokio::time::timeout(
+                                SMART_RESOLVE_TIMEOUT,
+                                source.resolve_stream(&candidate, &quality),
+                            )
+                            .await;
+                            (index, source.source_id().to_string(), outcome)
+                        });
+                    }
+                    let mut outcomes: Vec<ProviderResolveOutcome> = Vec::new();
+                    while let Some(joined) = resolve_set.join_next().await {
+                        if let Ok(outcome) = joined {
+                            outcomes.push(outcome);
+                        }
+                    }
+                    outcomes.sort_by_key(|(index, _, _)| *index);
+                    for (_, source_id, outcome) in outcomes {
+                        match outcome {
+                            Ok(Ok(stream)) => {
                                 if let Some(check) = validator {
                                     if !check.validate(&stream).await {
                                         try_attempts.push(format!(
                                             "smart-replace {} via {}: stream rejected by HTTP check",
-                                            candidate.title,
-                                            source.source_id()
+                                            candidate.title, source_id
                                         ));
                                         continue;
                                     }
                                 }
                                 try_attempts.push(format!(
                                     "smart-replace: {} via {} (score {score})",
-                                    candidate.title,
-                                    source.source_id()
+                                    candidate.title, source_id
                                 ));
                                 return Ok(ResolvedStream {
                                     stream,
                                     attempts: try_attempts,
                                 });
                             }
-                            Err(err) => {
+                            Ok(Err(err)) => {
                                 let line = format!(
                                     "smart-replace {} via {}: {err}",
-                                    candidate.title,
-                                    source.source_id()
+                                    candidate.title, source_id
                                 );
                                 if is_egress_blocked(&line)
-                                    && !disabled_sources.iter().any(|s| s == source.source_id())
+                                    && !disabled_sources.contains(&source_id)
                                 {
-                                    disabled_sources.push(source.source_id().to_string());
+                                    disabled_sources.push(source_id);
                                 }
                                 try_attempts.push(line);
                             }
+                            Err(_) => try_attempts.push(format!(
+                                "smart-replace {} via {}: timed out after {}s",
+                                candidate.title,
+                                source_id,
+                                SMART_RESOLVE_TIMEOUT.as_secs()
+                            )),
                         }
                     }
                 }
@@ -202,37 +285,124 @@ impl CascadeResolver {
         }
         attempts.push("local: miss".to_string());
 
-        let mut last_error: Option<ResolveError> = None;
-        for source in &self.sources {
-            match source.resolve_stream(track, quality).await {
-                Ok(stream) => {
-                    if let Some(check) = validator {
-                        if !check.validate(&stream).await {
-                            attempts.push(format!(
-                                "{}: stream rejected by HTTP check",
-                                source.source_id()
-                            ));
-                            continue;
+        if self.sources.is_empty() {
+            return Err(ResolveError::NoPlayableSource);
+        }
+
+        // Hedged parallel cascade: every source resolves concurrently, so a hanging high-priority
+        // provider (e.g. YouTube on a blocked egress) never delays a fast lower-priority one.
+        // Priority is still honoured: after the first provider yields a stream, the higher-priority
+        // providers keep a short grace window to answer before the lower-priority winner is taken.
+        enum CascadeSlot {
+            Pending,
+            Success(AudioStreamResult),
+            Rejected,
+            Failed(String),
+        }
+
+        fn slot_attempt_line(source_id: &str, slot: &CascadeSlot) -> String {
+            match slot {
+                CascadeSlot::Pending => format!("{source_id}: no outcome"),
+                CascadeSlot::Success(_) => format!("{source_id}: ok"),
+                CascadeSlot::Rejected => format!("{source_id}: stream rejected by HTTP check"),
+                CascadeSlot::Failed(line) => line.clone(),
+            }
+        }
+
+        let total = self.sources.len();
+        let mut slots: Vec<CascadeSlot> = (0..total).map(|_| CascadeSlot::Pending).collect();
+        let mut pending = total;
+        let mut set = tokio::task::JoinSet::new();
+        for (index, source) in self.sources.iter().enumerate() {
+            let source = Arc::clone(source);
+            let track = track.clone();
+            let quality = quality.clone();
+            set.spawn(async move {
+                let outcome = tokio::time::timeout(
+                    CASCADE_SOURCE_TIMEOUT,
+                    source.resolve_stream(&track, &quality),
+                )
+                .await;
+                (index, source.source_id().to_string(), outcome)
+            });
+        }
+
+        let mut grace_deadline: Option<tokio::time::Instant> = None;
+        let mut deadline_passed = false;
+        loop {
+            let grace_expired = deadline_passed
+                || grace_deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline);
+            if let Some(index) = slots
+                .iter()
+                .position(|slot| matches!(slot, CascadeSlot::Success(_)))
+            {
+                let settled_before = slots[..index]
+                    .iter()
+                    .all(|slot| !matches!(slot, CascadeSlot::Pending));
+                if settled_before || grace_expired {
+                    let stream = match &slots[index] {
+                        CascadeSlot::Success(stream) => stream.clone(),
+                        _ => unreachable!("slot was matched as Success"),
+                    };
+                    let accepted = match validator {
+                        Some(check) => check.validate(&stream).await,
+                        None => true,
+                    };
+                    if accepted {
+                        for i in 0..index {
+                            attempts
+                                .push(slot_attempt_line(self.sources[i].source_id(), &slots[i]));
                         }
+                        attempts.push(format!("{}: ok", self.sources[index].source_id()));
+                        return Ok(ResolvedStream { stream, attempts });
                     }
-                    attempts.push(format!("{}: ok", source.source_id()));
-                    return Ok(ResolvedStream { stream, attempts });
+                    slots[index] = CascadeSlot::Rejected;
+                    continue;
                 }
-                Err(err) => {
-                    attempts.push(format!("{}: {err}", source.source_id()));
-                    if matches!(err, SourceError::ProxyUnavailable) {
-                        last_error = Some(ResolveError::CascadeExhausted(attempts.clone()));
+            }
+            if pending == 0 {
+                for (index, slot) in slots.iter().enumerate() {
+                    attempts.push(slot_attempt_line(self.sources[index].source_id(), slot));
+                }
+                return Err(ResolveError::CascadeExhausted(attempts));
+            }
+            let next = if deadline_passed {
+                set.join_next().await
+            } else if let Some(deadline) = grace_deadline {
+                tokio::select! {
+                    joined = set.join_next() => joined,
+                    _ = tokio::time::sleep_until(deadline) => {
+                        deadline_passed = true;
+                        continue;
                     }
+                }
+            } else {
+                set.join_next().await
+            };
+            let Some(joined) = next else {
+                pending = 0;
+                continue;
+            };
+            pending = pending.saturating_sub(1);
+            let Ok((index, source_id, outcome)) = joined else {
+                continue;
+            };
+            match outcome {
+                Ok(Ok(stream)) => {
+                    slots[index] = CascadeSlot::Success(stream);
+                    if grace_deadline.is_none() {
+                        grace_deadline = Some(tokio::time::Instant::now() + CASCADE_GRACE);
+                    }
+                }
+                Ok(Err(err)) => slots[index] = CascadeSlot::Failed(format!("{source_id}: {err}")),
+                Err(_) => {
+                    slots[index] = CascadeSlot::Failed(format!(
+                        "{source_id}: timed out after {}s",
+                        CASCADE_SOURCE_TIMEOUT.as_secs()
+                    ))
                 }
             }
         }
-        if let Some(err) = last_error {
-            return Err(err);
-        }
-        if attempts.len() == 1 {
-            return Err(ResolveError::NoPlayableSource);
-        }
-        Err(ResolveError::CascadeExhausted(attempts))
     }
 }
 
@@ -733,5 +903,127 @@ mod tests {
             none.resolve(&target, &QualityProfile::default()).await,
             Err(ResolveError::NoPlayableSource)
         ));
+    }
+
+    struct TimedSource {
+        id: String,
+        delay: std::time::Duration,
+    }
+
+    impl TimedSource {
+        fn new(id: &str, delay_ms: u64) -> Self {
+            Self {
+                id: id.to_string(),
+                delay: std::time::Duration::from_millis(delay_ms),
+            }
+        }
+    }
+
+    #[async_trait]
+    impl MusicSource for TimedSource {
+        fn source_id(&self) -> &str {
+            &self.id
+        }
+        async fn search(
+            &self,
+            _: &str,
+            _: &SearchFilter,
+        ) -> Result<Vec<CanonicalTrack>, SourceError> {
+            Ok(Vec::new())
+        }
+        async fn resolve_stream(
+            &self,
+            _: &CanonicalTrack,
+            _: &QualityProfile,
+        ) -> Result<AudioStreamResult, SourceError> {
+            tokio::time::sleep(self.delay).await;
+            Ok(AudioStreamResult {
+                url_or_path: format!("https://example.invalid/{}", self.id),
+                codec: AudioCodec::Mp3,
+                container: "mp3".into(),
+                bitrate_kbps: 320,
+                sample_rate_hz: 44_100,
+                bit_depth: None,
+                replay_gain_db: None,
+                source_id: self.id.clone(),
+                is_lossless: false,
+                sponsorblock_skip_ranges: vec![],
+                headers: HashMap::new(),
+                expires_at_ms: None,
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn hedged_cascade_does_not_wait_for_hanging_high_priority_source() {
+        let resolver = CascadeResolver::new(vec![
+            Arc::new(TimedSource::new("hanging", 30_000)),
+            Arc::new(TimedSource::new("fast", 10)),
+        ]);
+        let target = track("Song", "Artist", 1_000);
+        let started = std::time::Instant::now();
+        let resolved = resolver
+            .resolve(&target, &QualityProfile::default())
+            .await
+            .unwrap();
+        assert_eq!(resolved.stream.source_id, "fast");
+        // 10 ms fallback + 1.5 s grace window, far below the 30 s hanging provider.
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(4),
+            "took {:?}",
+            started.elapsed()
+        );
+        assert_eq!(
+            resolved.attempts.first().map(String::as_str),
+            Some("local: miss")
+        );
+        assert!(resolved.attempts.iter().any(|line| line == "fast: ok"));
+    }
+
+    #[tokio::test]
+    async fn hedged_cascade_prefers_higher_priority_provider_within_grace() {
+        let resolver = CascadeResolver::new(vec![
+            Arc::new(TimedSource::new("primary", 250)),
+            Arc::new(TimedSource::new("fallback", 10)),
+        ]);
+        let target = track("Song", "Artist", 1_000);
+        let resolved = resolver
+            .resolve(&target, &QualityProfile::default())
+            .await
+            .unwrap();
+        assert_eq!(resolved.stream.source_id, "primary");
+        assert_eq!(resolved.attempts.len(), 2);
+        assert_eq!(resolved.attempts[1], "primary: ok");
+    }
+
+    struct RejectingValidator;
+
+    impl StreamValidator for RejectingValidator {
+        fn validate<'a>(&'a self, stream: &'a AudioStreamResult) -> BoxFuture<'a, bool> {
+            Box::pin(async move { stream.source_id != "primary" })
+        }
+    }
+
+    #[tokio::test]
+    async fn hedged_cascade_falls_through_when_validator_rejects_stream() {
+        let resolver = CascadeResolver::new(vec![
+            Arc::new(TimedSource::new("primary", 10)),
+            Arc::new(TimedSource::new("fallback", 40)),
+        ]);
+        let target = track("Song", "Artist", 1_000);
+        let resolved = resolver
+            .resolve_validated(
+                &target,
+                &QualityProfile::default(),
+                Some(&RejectingValidator),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resolved.stream.source_id, "fallback");
+        assert_eq!(
+            resolved.attempts[1],
+            "primary: stream rejected by HTTP check"
+        );
+        assert_eq!(resolved.attempts[2], "fallback: ok");
     }
 }

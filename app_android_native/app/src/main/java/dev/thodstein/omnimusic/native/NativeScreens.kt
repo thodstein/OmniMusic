@@ -4214,6 +4214,13 @@ internal fun SourcesSettingsSection(
                 status.jiosaavnBaseUrl.takeIf { it.isNotBlank() }?.let { append(" · $it") }
             }
         Text(jiosaavnLine, style = MaterialTheme.typography.bodySmall)
+        val muzofondLine =
+            buildString {
+                append("Muzofond: ")
+                append(if (status.muzofondEnabled) "вкл" else "выкл")
+                status.muzofondBaseUrl.takeIf { it.isNotBlank() }?.let { append(" · $it") }
+            }
+        Text(muzofondLine, style = MaterialTheme.typography.bodySmall)
         Text(
             "SoundCloud: ${if (status.soundcloudEnabled) "вкл" else "выкл"} · " +
                 "Bandcamp: ${if (status.bandcampEnabled) "вкл" else "выкл"} · " +

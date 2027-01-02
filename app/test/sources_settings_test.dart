@@ -88,6 +88,7 @@ class _SourcesFakeBridge extends FakeCoreBridge {
   List<String> monochromeServers = const [];
   String monochromeBaseUrl = 'https://mono.example.org';
   bool jiosaavnEnabled = true;
+  bool muzofondEnabled = true;
   int relaysCount = 4;
   bool previewEnabled = true;
   bool soundcloudEnabled = true;
@@ -142,6 +143,7 @@ class _SourcesFakeBridge extends FakeCoreBridge {
       'base_url': monochromeBaseUrl,
     },
     'jiosaavn': {'enabled': jiosaavnEnabled, 'base_url': 'https://saavn.dev'},
+    'muzofond': {'enabled': muzofondEnabled, 'base_url': 'https://muzofond.fm'},
     'soundcloud': {'enabled': soundcloudEnabled},
     'bandcamp': {'enabled': bandcampEnabled},
     'relays': {'count': relaysCount},
@@ -404,6 +406,7 @@ void main() {
       expect(state.monochromeServers, ['https://relay1.example']);
       expect(state.monochromeBaseUrl, 'https://mono.example.org');
       expect(state.jiosaavnEnabled, isTrue);
+      expect(state.muzofondEnabled, isTrue);
       expect(state.relaysCount, 4);
       expect(state.previewEnabled, isTrue);
       expect(state.soundcloudEnabled, isTrue);
@@ -993,6 +996,7 @@ void main() {
           'SoundCloud',
           'Bandcamp',
           'JioSaavn',
+          'Muzofond',
           'Превью 30 с',
         ]) {
           expect(find.text(label), findsOneWidget, reason: label);
@@ -1001,7 +1005,7 @@ void main() {
           find.byKey(const ValueKey('sources-keyless-status')),
           findsOneWidget,
         );
-        expect(find.textContaining('полные треки без ключа'), findsOneWidget);
+        expect(find.textContaining('полные треки без ключа'), findsNWidgets(2));
         expect(find.textContaining('Lossless-релеи: 4'), findsOneWidget);
 
         expect(

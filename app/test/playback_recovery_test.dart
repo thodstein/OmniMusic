@@ -116,6 +116,29 @@ class _CountingBridge extends FakeCoreBridge {
   }
 }
 
+/// Catalog bridge where tracks titled "Недоступен" fail with a full cascade exhaustion error
+/// and every other track resolves successfully, mirroring a wave queue with an unplayable card.
+class _CatalogSkipBridge extends FakeCoreBridge {
+  @override
+  Future<rust.AudioStreamResult> resolveTrack({
+    required rust.CanonicalTrack track,
+    required rust.VpnMode mode,
+    int? socksPort,
+    required bool preferLossless,
+    int? maxBitrateKbps,
+    required bool allowVideoFallback,
+  }) async {
+    resolveCalls++;
+    if (track.title.contains('Недоступен')) {
+      throw StateError(
+        'all cascade levels failed: local: miss | youtube: unsupported | '
+        'soundcloud search: no matching full track',
+      );
+    }
+    return fakeStream(url: 'https://playback.example.test/${track.id}.m3u8');
+  }
+}
+
 /// Audio engine that can fail N plays in a row by emitting an error snapshot, like libmpv.
 class _FlakyAudioEngine extends FakeAudioEngine {
   bool failPlay = false;
@@ -535,6 +558,58 @@ void main() {
     final recognized2 = await tools.recognizeRecording(r'C:\rec\station.mp3');
     expect(recognized2?['title'], 'Around The World');
     expect(bridge3.lastAcoustidClientKey, 'my-acoustid-key');
+  });
+
+  test('catalog cascade failure skips to the next playable track and all-failed queue shows concise error', () async {
+    final (db, dir) = await _openDb();
+    addTearDown(() async {
+      await db.closeDatabase();
+      if (dir.existsSync()) dir.deleteSync(recursive: true);
+    });
+    final bridge = _CatalogSkipBridge();
+    final engine = FakeAudioEngine();
+    final container = _container(
+      db: db,
+      dir: dir,
+      bridge: bridge,
+      engine: engine,
+    );
+    addTearDown(container.dispose);
+    final controller = container.read(playerControllerProvider.notifier);
+
+    // Wave-like queue: the first card has no full-length stream anywhere, the second plays.
+    await controller.playQueue([
+      PlayerQueueItem.fromCatalogTrack(
+        localTrack(id: 'c1', title: 'Недоступен', localPath: null),
+      ),
+      PlayerQueueItem.fromCatalogTrack(
+        localTrack(id: 'c2', title: 'Играет', localPath: null),
+      ),
+    ]);
+    await Future<void>.delayed(const Duration(milliseconds: 80));
+    var state = container.read(playerControllerProvider);
+    expect(state.currentIndex, 1);
+    expect(state.error, isNull);
+    expect(state.audio.playing, isTrue);
+    expect(engine.requests, hasLength(1));
+    expect(engine.requests.single.uri, contains('c2.m3u8'));
+
+    // A queue where every card is unavailable ends with a concise actionable error.
+    await controller.playQueue([
+      PlayerQueueItem.fromCatalogTrack(
+        localTrack(id: 'c3', title: 'Недоступен 1', localPath: null),
+      ),
+      PlayerQueueItem.fromCatalogTrack(
+        localTrack(id: 'c4', title: 'Недоступен 2', localPath: null),
+      ),
+    ]);
+    await Future<void>.delayed(const Duration(milliseconds: 120));
+    state = container.read(playerControllerProvider);
+    expect(state.loading, isFalse);
+    expect(state.error, isNotNull);
+    expect(state.error, contains('Полная версия трека не найдена'));
+    expect(state.error, contains('Повторить'));
+    expect(state.error, isNot(contains('all cascade levels failed')));
   });
 
   testWidgets('MiniPlayer surfaces playback error with retry button', (

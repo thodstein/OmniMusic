@@ -140,6 +140,44 @@ Metrolist, Namida, SimpMusic, OuterTune, MusicPod):
   (fallback — ручной ввод); Canvas в native выводится в карточке «Сейчас играет»; внешние
   ограничения прежние (устройство/DHU/AVRCP, живой YouTube из РФ).
 
+## 1.0.0 — полевая проверка на Android-устройстве: keyless полные треки (Muzofond), параллельный каскад, «Моя волна», YTM IPv6-фолбэк (2027-01-02)
+
+Цель: «установил и слушай полный контент» на реальном телефоне без ключей и VPN — без 30-секундных
+превью, полные треки RU и EU исполнителей, рабочая «Моя волна» с пресетами.
+
+- **Muzofond (keyless полные MP3 320k):** `sources/muzofond.rs` — HTML-поиск `/music/{query}` с
+  fallback-запросами, парсинг карточек, только `https://*.muzofond.fm`, в hints/БД только числовой
+  id (URL в памяти ≤512), фильтр < 35 c, resolve по hint и по метаданным (title/artist/длительность
+  ±12 c, иначе `NotFound`); в каскаде перед `preview`, статус JSON, настройки Flutter/native.
+- **Превью выключены по умолчанию** (`preview_fallback.enabled=false`), `run_download` отклоняет
+  `source_id=preview`; `uniffi_bridge` тест обновлён.
+- **Параллельный hedged-каскад в `resolver`:** одновременный запуск источников, окно 1.5 c для
+  более приоритетных, таймаут 12 c; новые тесты (зависший источник, приоритет в окне, отказ
+  валидатора).
+- **«Моя волна»:** пресеты «Русская волна»/«Европейская волна», смешанные RU/EU сиды, исправление
+  `_onlineSeeds` (ключи `artist:`/`track:<uuid>` больше не идут в каталог сырыми; до 5 сидов),
+  обновлённое сообщение, авто-скип недоступных карточек каталога в `PlayerController`
+  (сокращённая ошибка), тесты `wave_seeds_test.dart` и `playback_recovery_test.dart`.
+- **YTM по мотивам BloodyTube (MIT):** IPv6-фолбэк для InnerTube POST при транспортной
+  ошибке/bot-check (`is_global_ipv6`, AAAA-резолв, `post_json_via_ipv6`, cooldown 60 c),
+  запасной endpoint `visitor_id`, актуальные версии WEB_REMIX/WEB; тесты 39 (`ytm`).
+- **Валидатор потока:** при `clen` в URL (googlevideo) параллельно проверяется `Range` последних
+  2 байт с требованием `206` — обрезанные потоки отбрасываются; тест в `core_api`.
+- **Чарты Apple:** хост `rss.marketingtools.apple.com`, дублирующий hint `itunes`, обогащение
+  iTunes lookup (album/duration/year/ISRC/обложка) + тест; ранжирование каталога (artist/title
+  exact выше каверов, штраф live/remix) + тесты.
+- **Сборка/устройство:** Cargokit NDK r28 `-mfix-cortex-a53-843419` → `-Wl,...,`; Gradle heap
+  8G→3G + kotlin daemon 1G; локальный release-APK arm64 (67 157 140 байт, свежий
+  `libcore_api.so`), проверен на OPPO CPH2725 (Android 16): поиск/волна/радио/настройки — полные
+  треки > 30 c (51–176 c), «Моя волна» 27 треков (Макс Корж), Muzofond/превью-выкл в UI, поиск
+  «Daft Punk» → Daft Punk сверху. Подробно — `docs/VERIFICATION.md` §20.
+- **Проверки:** `cargo xtask check-all` — **21/21 PASS** (см. §20.2); `sources` 156, `resolver` 9,
+  `core_api` 32; native `NativeSourcesCodecTest` BUILD SUCCESSFUL.
+- **Честные ограничения:** YouTube без VPN с РФ-egress недоступен (с активным VPN работает);
+  SoundCloud HLS-сегменты CloudFront на этом egress не отдаются; Bandcamp — challenge; Muzofond —
+  публичный HTML без API; живые аккаунты и микрофон не проверялись; локальный APK подписан
+  локальным ключом (релиз — CI).
+
 ## 0.9.0 — источники полных треков: JioSaavn, Deezer full (ARL/Blowfish/Flow), Qobuz FLAC, Monochrome FLAC; максимум из OpenDeezer/ReFreezer/Spotui/Muzify/NouTube/Metrolist (2027-01-01)
 
 Цель: убрать зависимость от 30-сек превью и взять максимум функций/настроек из перечисленных

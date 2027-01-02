@@ -1300,3 +1300,158 @@ SHA256:MsODqufhrGRYOxi/wlLUhnRgsY8wHXOdnf4spei6b5M`), подписанный т�
   - `apksigner verify --verbose --print-certs --min-sdk-version 23`: v1=true, v2=true, v3=true;
     `CN=OmniMusic, OU=Personal, O=OmniMusic, L=Local, ST=Local, C=RU`, SHA-256
     `b7591ce3a156731dfe378703bdd5b0c331ca346c7059ff3e7e053dc400fc35d5`.
+
+## 20. Полевая проверка 1.0.0 на Android-устройстве и keyless полные треки (2027-01-02)
+
+Цель: «установил и слушай полный контент» на реальном телефоне без ввода ключей и без VPN —
+никаких 30-секундных превью, полные треки RU и EU исполнителей, рабочая «Моя волна» с пресетами,
+заполненные метаданные и честные интеграции.
+
+### 20.1. Что сделано
+
+- **Keyless-источник полных треков Muzofond** (`rust_core/crates/sources/src/muzofond.rs`):
+  публичный HTML-поиск `GET {base}/music/{query}` (fallback-запросы: первые 2 слова и первое
+  слово для ответов 451/пустой выдачи), разбор карточек `li.item[data-id,data-duration,data-img]`
+  - `li.play[data-url]` + `span.artist`/`span.track` с раскодированием HTML-сущностей. В
+    `source_hints["muzofond"]` пишется только числовой id (URL потока никогда не попадает в hints и
+    БД), URL-кэш ограничен 512 записями в памяти. Разрешены только `https://*.muzofond.fm`,
+    длительность < 35 c отбрасывается, отдача — `AudioCodec::Mp3`, 320 kbps, заголовки UA/Referer.
+    `resolve_stream` работает как по hint (кэш → страница `/track/{id}` → повторный поиск), так и
+    **по метаданным** (Deezer/iTunes-карточки без hint): поиск + нормализованное сравнение
+    title/artist и допуск по длительности ±12 c; при несовпадении — `SourceError::NotFound` (чужой
+    трек не подставляется). Тесты: 4 (парсинг карточек/сущностей, валидация хостов и страницы трека,
+    поиск+кэш+resolve, resolve по метаданным с отказом при несовпадении длительности/названия).
+- **Каскад и статус источников** (`rust_core/crates/core_api/src/api.rs`,
+  `config/endpoints_override.json` + `app/assets/endpoints_override.json`): `CASCADE_ORDER` — 11
+  уровней, `muzofond` добавлен перед `preview`; `meta.muzofond` (`https://muzofond.fm`,
+  `route: direct_rf`, `timeout_ms: 8000`), `audio.muzofond.enabled=true`, суффикс `muzofond.fm` в
+  `direct_rf_suffixes`; `sources_status_json` отдаёт `muzofond: {enabled, base_url}`; тесты каскада
+  и статуса обновлены.
+- **30-секундные превью отключены по умолчанию:** `audio.preview_fallback.enabled=false` в
+  конфиге; `preview` остаётся последним уровнем только для ручной отладки. `run_download`
+  отклоняет поток `source_id == "preview"` (не сохранять обрезанный файл). Тесты статуса в
+  `uniffi_bridge` обновлены (`preview.enabled == false`).
+- **Параллельный (hedged) каскад** (`rust_core/crates/resolver/src/lib.rs`): все источники
+  стартуют одновременно; первая удача открывает окно 1.5 c для источников с более высоким
+  приоритетом, после чего принимается лучший по порядку каскада; жёсткий таймаут одного источника
+  12 c; отклонённый валидатором поток не блокирует остальные. Smart Replace по-прежнему ищет
+  параллельно (таймаут 7 c) и разрешает кандидатов параллельно (8 c, до 3 лучших). Новые тесты:
+  «зависший приоритетный источник не задерживает быстрый» (10 мс + окно против 30 c),
+  «быстрый приоритетный выигрывает в окне», «отказ валидатора → следующий источник». Всего в
+  `resolver` 9 тестов.
+- **SoundCloud:** HLS-транскодинги (`/stream/hls` → `playlist.m3u8`), mobile `client_id` из
+  `m.soundcloud.com`, глобальный кэш client_id по `api_base`, отбрасывание `snipped`/`/preview/`
+  и < 35 c. На данном РФ-egress сегменты CloudFront HLS не скачиваются (см. ограничения) —
+  источник остаётся для VPN/других сетей.
+- **YouTube Music (YTM) — улучшения по мотивам BloodyTube (MIT, `harshabuddala/bloodytube`):**
+  - прямой **IPv6-фолбэк** для InnerTube POST (`post_json_via_ipv6`, `is_global_ipv6` — только
+    `2000::/3`, `resolve_global_ipv6` через AAAA, TLS SNI сохраняется за URL-хостом): при
+    транспортной ошибке обычного маршрута или bot-check (`LOGIN_REQUIRED` / «not a bot»)
+    запрос повторяется один раз по IPv6; при неудаче — 60-секундный cooldown, чтобы на
+    IPv4-only сетях не платить DNS-запросом на каждый трек. Это путь для сетей, где IPv4
+    YouTube заблокирован/ограничен, а IPv6 работает;
+  - **visitor_id endpoint** (`POST {origin}/youtubei/v1/visitor_id`, WEB_REMIX-контекст) как
+    запасной способ получить анонимный visitor id после `sw.js_data` и до HTML-сканирования;
+  - актуальные версии клиентов WEB_REMIX `1.20261213.16.00` / WEB `2.20261201.01.00`;
+  - `visitorData` читается и из `responseContext`, и из `context.client` ответа.
+    Тесты: 39 (`ytm`), включая классификацию IPv6/bot-check и фолбэк через visitor_id.
+- **Проверка полноты потока (whole-stream validation):** `HttpStreamValidator` по-прежнему
+  проверяет первые 1 КБ (HTML/JSON bot-check отбрасываются), а если в URL есть `clen=<байт>`
+  (googlevideo), параллельно запрашивает последние 2 байта (`Range: bytes=clen-2..clen-1`) и
+  требует `206 Partial Content` — обрезанный/подменённый поток не попадёт в mpv. Тест
+  `stream_expected_bytes_reads_clen_only_from_query`.
+- **Чарты Apple:** базовый URL исправлен на `https://rss.marketingtools.apple.com`; трек Apple
+  получает дублирующий hint `itunes`; `merge_itunes_lookup` + `catalog_charts_provider`
+  обогащают Apple-чарты из публичного iTunes lookup (album, duration, year, ISRC, обложка 600×600)
+  best-effort; тест `itunes_lookup_enriches_apple_chart_tracks`.
+- **Ранжирование каталога** (`catalog_relevance_score`, `has_unrequested_variant_marker`):
+  точное совпадение artist+title (110), artist-имя как запрос (95) и title как запрос (80) выше
+  каверов/сборников; live/remix/karaoke/slowed и т.п. штрафуются (−25), если не запрошены; тесты
+  в `core_api` (включая «Daft Punk» → песни Daft Punk выше кавера Pentatonix, «Кино» → Кино выше
+  одноимённого трека). `core_api --lib`: 31 тест.
+- **Flutter-клиент:**
+  - авто-скип недоступных карточек каталога в `PlayerController` (счётчик `_autoSkipCount`,
+    сброс в новой сессии/`retryCurrent`), сокращённое сообщение об ошибке; тест
+    `catalog cascade failure skips to the next playable track and all-failed queue shows concise error`;
+  - «Моя волна»: пресеты «Русская волна»/«Европейская волна», смешанные RU/EU сиды по
+    настроениям, исправлен баг `_onlineSeeds` (веса вкуса `artist:…`/`track:<uuid>` больше не
+    уходят в каталог сырыми ключами — только имена артистов, до 2, + профильные сиды, до 5
+    запросов), новое сообщение о подборе из онлайн-каталога (Muzofond, SoundCloud, JioSaavn);
+    тест `app/test/wave_seeds_test.dart`;
+  - настройки источников: `muzofond` в порядке каскада по умолчанию и в чипах, статус-пилюля
+    «Muzofond: полные треки без ключа»; ARB-ключи ru/en, `cargo xtask l10n` — 1606 сообщений.
+- **Нативный Android-клиент:** `NativeSourcesCodec` (порядок каскада + `muzofond`,
+  `muzofondEnabled`/`muzofondBaseUrl` в `SourcesStatus` и парсере, метка `Muzofond`),
+  `NativeScreens` — строка статуса Muzofond; тест `NativeSourcesCodecTest` обновлён.
+- **Сборка:** Cargokit (`app/rust_builder/cargokit/build_tool/lib/src/android_environment.dart`)
+  транслирует NDK r28 `-mfix-cortex-a53-843419` в `-Wl,--fix-cortex-a53-843419` (включая
+  `@response-file`), иначе `.so` не собирался и Gradle упаковывал устаревший `libcore_api.so`
+  (FRB hash mismatch); `app/android/gradle.properties`: heap Gradle daemon снижен с 8G до 3G
+  (+`kotlin.daemon.jvmargs=-Xmx1G`) — JVM-краш `insufficient memory` на машинах с 8 GB RAM.
+
+### 20.2. Проверки
+
+- Rust-таргетно: `cargo test -p sources --quiet muzofond` → `4 passed`; `cargo test -p resolver`
+  → `9 passed`; `cargo test -p core_api --lib` → `31 passed; 0 failed`.
+- Flutter: `flutter analyze --no-pub` → `No issues found!`; `flutter test --no-pub
+--concurrency=1` → `426: All tests passed!` (включая новые `wave_seeds_test.dart` и авто-скип в
+  `playback_recovery_test.dart`).
+- `cargo xtask check-all` → **21/21 PASS**, `check-all: ALL PASSED`: `audit:*` (7), `db:migrations`,
+  `l10n:catalogs` (1606 сообщений), `validate:health-assets`, rust fmt/clippy xtask+rust_core+
+  sync_server, `rust:test (xtask)` 30, `rust:test (rust_core)` **707 тестов в 69 блоках, 0 failed**
+  (`sources` 156, `resolver` 9, `core_api` 32, `ytm` 39), `rust:test (sync_server)` 32,
+  `flutter:analyze`, `flutter:test` (426).
+- Native: `.\gradlew.bat :app:testDebugUnitTest --tests
+"dev.thodstein.omnimusic.native.NativeSourcesCodecTest"` → `BUILD SUCCESSFUL`,
+  `:app:compileDebugKotlin` без ошибок.
+- Сборка APK (Windows, arm64-v8a, Cargokit): `flutter build apk --release
+--target-platform android-arm64` → `Built build\app\outputs\flutter-apk\app-release.apk
+(64.0MB)`, свежий `libcore_api.so` 35 136 176 байт внутри APK (67 122 180 байт).
+- **Устройство:** OPPO CPH2725 (`adb -s ed5d93d4`), Android 16 (API 36), arm64-v8a, USB,
+  РФ-egress без VPN. Установлен локальный release-APK (`adb install -r` → `Success`), запуск без
+  FRB-ошибок (после `am force-stop` холодный старт).
+  - Поиск «Daft Punk» → «Лучший результат: Deezer · Aerodynamic — Daft Punk» (исправленное
+    ранжирование); воспроизведение: `media_session state=PLAYING(3) position=51301` (> 30 c) —
+    полный трек через Muzofond.
+  - Поиск «Кино» → «Лучший результат: Deezer · Апрель — Кино»; воспроизведение:
+    `state=PLAYING(3) position=176251` (2:56, полный трек через Muzofond).
+  - «Моя волна» с пресетом «Русская волна» (настройки: Вокал и язык, Окно истории, Исключённые
+    исполнители, Быстрые пресеты — «Русская волна», «Европейская волна», «Для работы», «Спорт»,
+    «Утро», «Вечер», «Открытия», «Неделя», «Сон», «Комфорт» — видны на устройстве):
+    `Слушать волну` → очередь «27 треков», исполнители Макс Корж и др.; воспроизведение
+    «Шантаж — Макс Корж»: `state=PLAYING(3) position=66051` и `position=86050` (> 30 c, полный
+    трек); далее очередь автоматически переходит к следующим трекам («Кукушка — Кино» доиграла
+    до конца). До исправления `_onlineSeeds` волна сжималась до 1 трека («Тонуть — BIGVIZA»),
+    который не находился ни в одном источнике — баг воспроизведён и закрыт.
+  - Настройки → «Источники полных треков»: чипы каскада включают «Muzofond» перед «Превью 30 с»;
+    пилюли «JioSaavn: полные треки без ключа», «Muzofond: полные треки без ключа»,
+    «SoundCloud: включён», «Bandcamp: включён», «Превью 30 с: выключено».
+  - Радио: станция «Radio Record» → `state=PLAYING(3) metadata=Radio Record, Интернет-радио, RU`.
+  - Авто-скип и сокращённая ошибка недоступного трека покрыты unit-тестом
+    `playback_recovery_test.dart`.
+
+### 20.3. Честные ограничения
+
+- **YouTube Music / YouTube** с РФ-egress без VPN недоступны (InnerTube/`googlevideo` таймаут);
+  с VPN работают, но в этой проверке VPN не включался.
+- **SoundCloud HLS** на данном egress: сегменты `playback.media-streaming.soundcloud.cloud`
+  (CloudFront) не отдаются (`ffmpeg: tcp: ffurl_read returned 0xffffff92` / `hls: Failed to open
+segment 0`); источник оставлен для VPN/других сетей, полные треки в РФ-сети закрывает Muzofond.
+- **Bandcamp** — Cloudflare-челлендж, **JioSaavn CDN** медленный/недоступный с этого egress;
+  **MusicBrainz** отвечает 503/таймаутом (не влияет на выдачу: Deezer/iTunes/Apple работают).
+- **Muzofond** — публичный каталог без официального API: парсер HTML и разрешение URL по
+  hint/метаданным могут потребовать поддержки при смене разметки; для редких/неизвестных треков
+  возвращается честная ошибка «Полная версия трека не найдена…» с авто-скипом.
+- Живые аккаунты (Deezer ARL, Qobuz, Spotify, YT) и микрофон в этой проверке не задействованы;
+  локальная сборка APK подписана локальным ключом (релизный артефакт собирает CI с `ANDROID_*`
+  секретами), версия/код не менялись (1.0.0).
+- **BloodyTube (`harshabuddala/bloodytube`, MIT):** изучен протокол (WEB_REMIX/VISIONOS 0.1 +
+  visitor, `visitor_id` endpoint, `clen` tail-range проверка, IPv6-фолбэк SixLine). Перенесены
+  именно протокольные идеи (без копирования кода): IPv6-фолбэк InnerTube, `visitor_id`,
+  whole-stream проверка по `clen`, актуальные версии клиентов. На проверочном телефоне глобального
+  IPv6 нет (wlan0 только link-local `fe80::/64`, `ip -6 route` пуст), поэтому IPv6-фолбэк на
+  устройстве не срабатывает. Сам BloodyTube на телефоне не устанавливался; на устройстве
+  присутствует сторонний `tun0` (VPN-интерфейс), через который сейчас доступны
+  `youtubei.googleapis.com:443`/`music.youtube.com:443` (`nc` OK), и каталог OmniMusic отдаёт
+  треки «YouTube Music». Наш YTM-путь при доступном YouTube проверен live-probe на ПК (Земфира,
+  The Weeknd, Adele, Инстасамка, Макс Корж, Coldplay разрешались через `youtube`/`youtube_video`).

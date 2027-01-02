@@ -11,6 +11,7 @@ pub mod cue;
 pub mod jiosaavn;
 pub mod local_fs;
 pub mod monochrome;
+pub mod muzofond;
 pub mod playlist_import;
 pub mod podcasts;
 pub mod preview;
@@ -30,6 +31,7 @@ pub use charts::{fetch_charts, parse_apple_charts, parse_deezer_chart, ChartProv
 pub use jiosaavn::JioSaavnSource;
 pub use local_fs::{is_audio_path, scan_directory};
 pub use monochrome::{MonochromeConfig, MonochromeSource};
+pub use muzofond::MuzofondSource;
 pub use playlist_import::{
     export_csv, export_json, export_m3u, export_playlist, export_radio_m3u, parse_deep_link,
     parse_import_input, DeepLink,

@@ -16,6 +16,7 @@ const _cascadeLabels = <String, String>{
   'soundcloud': 'SoundCloud',
   'bandcamp': 'Bandcamp',
   'jiosaavn': 'JioSaavn',
+  'muzofond': 'Muzofond',
   'preview': 'Превью 30 с',
 };
 
@@ -295,6 +296,12 @@ class _SourcesSettingsSectionState
                     ? context.tr('JioSaavn: полные треки без ключа')
                     : context.tr('JioSaavn: выключен'),
                 active: state.jiosaavnEnabled,
+              ),
+              _StatusPill(
+                label: state.muzofondEnabled
+                    ? context.tr('Muzofond: полные треки без ключа')
+                    : context.tr('Muzofond: выключен'),
+                active: state.muzofondEnabled,
               ),
               _StatusPill(
                 label: context.trArgs('Lossless-релеи: {0}', [

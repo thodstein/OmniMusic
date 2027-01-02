@@ -413,6 +413,7 @@ class PlayerController extends Notifier<PlayerState> {
   int _playGeneration = 0;
   int _lastCompletedGeneration = -1;
   int _autoRetriesUsed = 0;
+  int _autoSkipCount = 0;
   int _errorHandledGeneration = -1;
   int _sessionStartGeneration = -1;
   bool _awaitingPlaybackStart = false;
@@ -857,6 +858,7 @@ class PlayerController extends Notifier<PlayerState> {
     if (generation != _playGeneration) return;
     if (_sessionStartGeneration == generation) return;
     _sessionStartGeneration = generation;
+    _autoSkipCount = 0;
     _awaitingPlaybackStart = false;
     _currentLoaded = true;
     final incognito = ref.read(appSettingsProvider).incognito;
@@ -960,6 +962,31 @@ class PlayerController extends Notifier<PlayerState> {
     _awaitingPlaybackStart = false;
     _currentLoaded = false;
     _discardSession();
+    final lower = rawError.toLowerCase();
+    final unavailable =
+        lower.contains('all cascade levels failed') ||
+        lower.contains('no playable source');
+    // Online catalog cards (wave, charts, search) may not have a full-length stream on any
+    // configured source. Never stop the whole queue on such a card: skip to the next track
+    // instead of showing a dead-end error, bounded by the queue length.
+    final nextIndex = state.currentIndex + 1;
+    final canSkip =
+        item.kind == PlaybackKind.catalog &&
+        state.repeatMode == QueueRepeatMode.off &&
+        nextIndex < state.queue.length &&
+        _autoSkipCount < state.queue.length &&
+        (unavailable || _autoRetriesUsed >= 1);
+    if (canSkip) {
+      _autoSkipCount++;
+      _autoRetriesUsed = 0;
+      state = state.copyWith(
+        currentIndex: nextIndex,
+        loading: true,
+        clearError: true,
+      );
+      unawaited(_playCurrent());
+      return;
+    }
     final canAutoRetry =
         item.kind != PlaybackKind.local && _autoRetriesUsed < 1;
     if (canAutoRetry) {
@@ -980,6 +1007,11 @@ class PlayerController extends Notifier<PlayerState> {
       return 'Не удалось воспроизвести трек. Нажмите «Повторить».';
     }
     final lower = text.toLowerCase();
+    if (lower.contains('all cascade levels failed') ||
+        lower.contains('no playable source')) {
+      return 'Полная версия трека не найдена ни в одном источнике. '
+          'Нажмите «Повторить» или включите VPN для доступа к YouTube Music.';
+    }
     final needsVpn =
         lower.contains('bot check') ||
         lower.contains('login_required') ||
@@ -997,6 +1029,7 @@ class PlayerController extends Notifier<PlayerState> {
   Future<void> retryCurrent() async {
     if (state.current == null) return;
     _autoRetriesUsed = 0;
+    _autoSkipCount = 0;
     _errorHandledGeneration = -1;
     state = state.copyWith(clearError: true, loading: false);
     await _playCurrent();

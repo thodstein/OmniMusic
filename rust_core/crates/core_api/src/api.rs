@@ -37,8 +37,8 @@ use serde_json::Value;
 use sources::{
     export_opml, export_playlist, export_radio_m3u, parse_deep_link, parse_import_input,
     parse_opml, scan_directory, BandcampSource, JioSaavnSource, LosslessRelaySource,
-    MonochromeConfig, MonochromeSource, OpenSubsonicSource, PodcastClient, QobuzCredentials,
-    QobuzSource, SoundCloudSource, YoutubeVideoFallback, YtmSource,
+    MonochromeConfig, MonochromeSource, MuzofondSource, OpenSubsonicSource, PodcastClient,
+    QobuzCredentials, QobuzSource, SoundCloudSource, YoutubeVideoFallback, YtmSource,
 };
 use sync_engine as sync_core;
 use trackers::{AcoustIdClient, LastFmClient, ListenBrainzClient, ScrobbleTrack};
@@ -1733,7 +1733,7 @@ pub fn vpn_validate_config(json_config: String) -> Result<(), String> {
 // Configurable lossless / account sources (Deezer full, Qobuz, Monochrome, JioSaavn).
 // ---------------------------------------------------------------------------------------------
 
-const CASCADE_ORDER: [&str; 10] = [
+const CASCADE_ORDER: [&str; 11] = [
     "relays",
     "deezer",
     "qobuz",
@@ -1743,6 +1743,7 @@ const CASCADE_ORDER: [&str; 10] = [
     "soundcloud",
     "bandcamp",
     "jiosaavn",
+    "muzofond",
     "preview",
 ];
 
@@ -1848,6 +1849,10 @@ pub fn sources_status_json() -> String {
         "jiosaavn": {
             "enabled": audio_enabled(&cfg, "/jiosaavn/enabled"),
             "base_url": base_for(&cfg, "jiosaavn", "https://www.jiosaavn.com"),
+        },
+        "muzofond": {
+            "enabled": audio_enabled(&cfg, "/muzofond/enabled"),
+            "base_url": base_for(&cfg, "muzofond", "https://muzofond.fm"),
         },
         "soundcloud": { "enabled": audio_enabled(&cfg, "/ru_sources/soundcloud/enabled") },
         "bandcamp": { "enabled": audio_enabled(&cfg, "/ru_sources/bandcamp/enabled") },
@@ -2239,7 +2244,35 @@ pub async fn catalog_charts_provider(
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty());
-    sources::charts::fetch_charts(&client, parsed, country, CHARTS_LIMIT).await
+    let mut tracks = sources::charts::fetch_charts(&client, parsed, country, CHARTS_LIMIT).await?;
+    // Apple RSS charts carry only title/artist/artwork. Enrich them through the public iTunes
+    // lookup so every chart card shows album, duration, year and ISRC (best effort: a failed
+    // lookup never breaks the chart).
+    if parsed == sources::charts::ChartProvider::AppleMusic && !tracks.is_empty() {
+        let cfg = current_config();
+        let ids: Vec<String> = tracks
+            .iter()
+            .filter_map(|track| track.source_hints.get("apple").cloned())
+            .filter(|id| !id.is_empty() && id.bytes().all(|byte| byte.is_ascii_digit()))
+            .take(100)
+            .collect();
+        if !ids.is_empty() {
+            let storefront = country
+                .map(|value| value.to_ascii_lowercase())
+                .unwrap_or_else(|| "us".to_string());
+            let base = base_for(&cfg, "itunes", "https://itunes.apple.com");
+            let url = format!(
+                "{base}/lookup?id={}&entity=song&country={storefront}",
+                ids.join(",")
+            );
+            let mut headers = HashMap::new();
+            headers.insert("Accept".to_string(), "application/json".to_string());
+            if let Ok(lookup) = client.get_json_with_headers(&url, &headers).await {
+                sources::charts::merge_itunes_lookup(&mut tracks, &lookup);
+            }
+        }
+    }
+    Ok(tracks)
 }
 
 /// Deezer global top-30 tracks chart for the Discover screen.
@@ -2952,14 +2985,20 @@ fn build_cascade_with_sources(
             .pointer("/ru_sources/soundcloud/base_url")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("https://soundcloud.com");
+        let mobile = cfg
+            .audio
+            .pointer("/ru_sources/soundcloud/mobile_base_url")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("https://m.soundcloud.com");
         let api = cfg
             .audio
             .pointer("/ru_sources/soundcloud/api_base_url")
             .and_then(serde_json::Value::as_str)
             .unwrap_or("https://api-v2.soundcloud.com");
-        sources.push(Arc::new(SoundCloudSource::with_bases(
+        sources.push(Arc::new(SoundCloudSource::with_mobile_base(
             client.clone(),
             web,
+            mobile,
             api,
         )));
     }
@@ -2978,6 +3017,12 @@ fn build_cascade_with_sources(
     }
     if let Some(source) = jiosaavn_source(&client, cfg) {
         sources.push(Arc::new(source));
+    }
+    // Keyless full-length MP3 catalog that streams directly from an RF-friendly CDN. Smart
+    // Replace uses it to turn Deezer/iTunes metadata cards into playable full tracks.
+    if audio_enabled(cfg, "/muzofond/enabled") {
+        let base = base_for(cfg, "muzofond", "https://muzofond.fm");
+        sources.push(Arc::new(MuzofondSource::new(client.clone(), base)));
     }
     // Keyless 30-second previews (Deezer/iTunes) are the LAST resort: full-track sources
     // (lossless relays, Deezer, Qobuz, Monochrome, YTM, video fallback, SoundCloud, Bandcamp,
@@ -3130,6 +3175,128 @@ async fn search_extra_sources(
     results
 }
 
+/// Relevance score of a catalog hit for a free-text `artist title` query.
+///
+/// Rewards an exact artist+title split of the query (e.g. "Adele" / "Hello" or "The Weeknd" /
+/// "Blinding Lights") far above partial token hits, so pads/covers/bootlegs like "Adele Harm — "
+/// never outrank the original just because they contain the query words.
+fn catalog_relevance_score(query: &str, track: &CanonicalTrack) -> i32 {
+    let query_norm = core_models::normalize_for_match(query);
+    let tokens: Vec<&str> = query_norm.split_whitespace().collect();
+    if tokens.is_empty() {
+        return 0;
+    }
+    let artist_norm = core_models::normalize_for_match(&track.artists.join(" "));
+    let title_norm = core_models::normalize_for_match(&track.title);
+    let raw_title = track.title.trim().to_lowercase();
+    let raw_artist = track.artists.join(" ").trim().to_lowercase();
+    let mut best = 0i32;
+    if tokens.len() >= 2 {
+        for split in 1..tokens.len() {
+            let left = tokens[..split].join(" ");
+            let right = tokens[split..].join(" ");
+            let artist_exact = artist_norm == left;
+            let title_exact = title_norm == right;
+            let title_prefix = title_norm.starts_with(&format!("{right} "))
+                || title_norm == right
+                || title_norm.contains(&format!(" {right}"));
+            // Exact undecorated "Artist - Title" gets the highest score: an `(Live)` / `(Remix)`
+            // variant must rank below the studio original.
+            let raw_exact = raw_artist == left && raw_title == right;
+            let score = if raw_exact {
+                110
+            } else if artist_exact && title_exact {
+                100
+            } else if artist_exact && title_prefix {
+                78
+            } else if title_exact && !artist_norm.is_empty() {
+                62
+            } else if artist_exact {
+                45
+            } else if title_exact {
+                35
+            } else if artist_norm.starts_with(&format!("{left} ")) && title_norm.contains(&right) {
+                // Artist starts with the query's artist part and the title matches: e.g.
+                // query "Кино Группа крови" vs artist "Кино" is exact, but this also covers
+                // artist variants like "The Weeknd & Daft Punk".
+                55
+            } else {
+                0
+            };
+            best = best.max(score);
+        }
+    } else {
+        let only = tokens[0];
+        if artist_norm == only {
+            best = 60;
+        } else if title_norm == only {
+            best = 45;
+        }
+    }
+    // An artist-name query ("Daft Punk", "Кино") must prefer that artist's songs over a cover
+    // that merely happens to be titled like the query.
+    if artist_norm == query_norm {
+        best = best.max(95);
+    }
+    if title_norm == query_norm {
+        best = best.max(80);
+    }
+    if best == 0 {
+        // Fallback: token overlap between the query and artist+title tokens.
+        let combined = format!("{artist_norm} {title_norm}");
+        let haystack: std::collections::BTreeSet<&str> = combined.split_whitespace().collect();
+        let matched = tokens.iter().filter(|t| haystack.contains(**t)).count();
+        best = (matched as i32) * 8;
+    }
+    // Exact full-query containment keeps an additional small edge for contiguous titles.
+    if artist_norm.contains(&query_norm) || title_norm.contains(&query_norm) {
+        best += 6;
+    }
+    // Studio originals outrank live/remix/bootleg variants unless the user explicitly asked
+    // for that variant.
+    if has_unrequested_variant_marker(&track.title, query) {
+        best -= 25;
+    }
+    best
+}
+
+/// True when the title carries a variant marker (live/remix/cover/...) the query did not ask for.
+fn has_unrequested_variant_marker(title: &str, query: &str) -> bool {
+    const MARKERS: &[&str] = &[
+        "live",
+        "remix",
+        "acoustic",
+        "instrumental",
+        "karaoke",
+        "cover",
+        "demo",
+        "bootleg",
+        "slowed",
+        "tribute",
+        "reverb",
+        "unplugged",
+    ];
+    let title_lower = title.to_ascii_lowercase();
+    let query_lower = query.to_ascii_lowercase();
+    MARKERS.iter().any(|marker| {
+        let in_title = if marker.is_ascii() {
+            title_lower
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|token| token == *marker)
+        } else {
+            title_lower.contains(marker)
+        };
+        let in_query = if marker.is_ascii() {
+            query_lower
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|token| token == *marker)
+        } else {
+            query_lower.contains(marker)
+        };
+        in_title && !in_query
+    })
+}
+
 /// Merges aggregator and extra-source hits: deduplicates (merging source hints), drops parasite
 /// titles unless the query itself mentions the marker, ranks closer matches first and truncates
 /// to `limit.clamp(1, 100)`.
@@ -3144,13 +3311,14 @@ fn merge_catalog_tracks(
     tracks.extend(extra_tracks);
     let mut tracks = resolver::deduplicate_tracks(tracks);
     tracks.retain(|t| !sources::is_parasite_title(trimmed, &t.title));
-    let needle = trimmed.to_lowercase();
-    tracks.sort_by_key(|t| {
-        let title_match = t.title.to_lowercase().contains(&needle);
-        let artist_match = t.artists.iter().any(|a| a.to_lowercase().contains(&needle));
-        // Exact-ish hits first: artist match, then title match, then the rest.
-        (!artist_match, !title_match)
-    });
+    let mut scored: Vec<(i32, usize, CanonicalTrack)> = tracks
+        .into_iter()
+        .enumerate()
+        .map(|(index, track)| (catalog_relevance_score(trimmed, &track), index, track))
+        .collect();
+    // Stable: higher relevance first, provider order breaks ties.
+    scored.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    let mut tracks: Vec<CanonicalTrack> = scored.into_iter().map(|(_, _, t)| t).collect();
     tracks.truncate(limit.clamp(1, 100) as usize);
     tracks
 }
@@ -3222,6 +3390,39 @@ fn looks_like_playable_prefix(bytes: &[u8]) -> bool {
     !matches!(first, b'<' | b'{' | b'[')
 }
 
+/// Full stream size from the `clen` query parameter that googlevideo URLs carry. `None` for
+/// sources without it (MP3/FLAC CDNs, HLS playlists, mirrors).
+fn stream_expected_bytes(url: &str) -> Option<u64> {
+    let (_, query) = url.split_once('?')?;
+    let query = query.split('#').next().unwrap_or(query);
+    for part in query.split('&') {
+        if let Some(value) = part.strip_prefix("clen=") {
+            if let Ok(size) = value.trim().parse::<u64>() {
+                if size >= 2 {
+                    return Some(size);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn stream_range_request(
+    client: &reqwest::Client,
+    url: &str,
+    stream: &AudioStreamResult,
+    range: &str,
+) -> reqwest::RequestBuilder {
+    let mut request = client
+        .get(url)
+        .header("Range", range)
+        .timeout(std::time::Duration::from_secs(6));
+    for (name, value) in &stream.headers {
+        request = request.header(name.as_str(), value.as_str());
+    }
+    request
+}
+
 impl resolver::StreamValidator for HttpStreamValidator {
     fn validate<'a>(&'a self, stream: &'a AudioStreamResult) -> resolver::BoxFuture<'a, bool> {
         Box::pin(async move {
@@ -3232,14 +3433,31 @@ impl resolver::StreamValidator for HttpStreamValidator {
             let Ok((client, _)) = self.client.streaming_client_for_url(url) else {
                 return false;
             };
-            let mut request = client
-                .get(url)
-                .header("Range", "bytes=0-1023")
-                .timeout(std::time::Duration::from_secs(6));
-            for (name, value) in &stream.headers {
-                request = request.header(name.as_str(), value.as_str());
+            let prefix_request = stream_range_request(&client, url, stream, "bytes=0-1023");
+            // Whole-file check: when the URL declares its exact size (`clen`), a Range request
+            // for the last two bytes must answer 206. A truncated/snippet stream or a captive
+            // rewrite fails here instead of being handed to mpv.
+            let tail_request = stream_expected_bytes(url).map(|size| {
+                stream_range_request(
+                    &client,
+                    url,
+                    stream,
+                    &format!("bytes={}-{}", size - 2, size - 1),
+                )
+            });
+            let (prefix, tail_ok) = tokio::join!(prefix_request.send(), async {
+                match tail_request {
+                    Some(request) => matches!(
+                        request.send().await,
+                        Ok(response) if response.status() == reqwest::StatusCode::PARTIAL_CONTENT
+                    ),
+                    None => true,
+                }
+            });
+            if !tail_ok {
+                return false;
             }
-            match request.send().await {
+            match prefix {
                 Ok(mut response) => {
                     if !response.status().is_success() {
                         return false;
@@ -3860,6 +4078,14 @@ async fn run_download(
     };
     if cancel.load(Ordering::SeqCst) {
         return Err(downloader_core::DOWNLOAD_CANCELLED_ERROR.to_string());
+    }
+    // Never persist a 30-second catalog preview as a downloaded track: if previews were enabled
+    // manually for debugging, fail explicitly instead of saving a truncated file.
+    if resolved.stream.source_id == "preview" {
+        return Err(
+            "Загрузка недоступна: найдено только 30-секундное превью, полная версия не найдена"
+                .into(),
+        );
     }
     let downloader = downloader_core::Downloader::new(client);
     downloader
@@ -6735,6 +6961,7 @@ mod tests {
                 "soundcloud",
                 "bandcamp",
                 "jiosaavn",
+                "muzofond",
                 "preview"
             ])
         );
@@ -6770,7 +6997,8 @@ mod tests {
         assert_eq!(status["soundcloud"], serde_json::json!({"enabled": true}));
         assert_eq!(status["bandcamp"], serde_json::json!({"enabled": true}));
         assert_eq!(status["relays"], serde_json::json!({"count": 0}));
-        assert_eq!(status["preview"], serde_json::json!({"enabled": true}));
+        // 30-second previews are disabled by default: tracks resolve to full-length streams only.
+        assert_eq!(status["preview"], serde_json::json!({"enabled": false}));
 
         // Invalid inputs are rejected with Russian messages and never mutate the runtime.
         let stray_creds = block_on(sources_configure(
@@ -7033,10 +7261,12 @@ mod tests {
 
     #[test]
     fn cascade_order_places_configured_sources_before_keyless_fallbacks() {
+        // 30-second previews are disabled in the embedded config by default, so only full-track
+        // sources participate in the cascade.
         let empty = SourcesRuntime::default();
         assert_eq!(
             cascade_source_ids(&empty, false),
-            vec!["youtube", "soundcloud", "bandcamp", "jiosaavn", "preview"]
+            vec!["youtube", "soundcloud", "bandcamp", "jiosaavn", "muzofond"]
         );
         assert_eq!(
             cascade_source_ids(&empty, true),
@@ -7046,7 +7276,7 @@ mod tests {
                 "soundcloud",
                 "bandcamp",
                 "jiosaavn",
-                "preview"
+                "muzofond"
             ]
         );
 
@@ -7072,7 +7302,7 @@ mod tests {
                 "soundcloud",
                 "bandcamp",
                 "jiosaavn",
-                "preview"
+                "muzofond"
             ]
         );
         assert_eq!(
@@ -7086,7 +7316,7 @@ mod tests {
                 "soundcloud",
                 "bandcamp",
                 "jiosaavn",
-                "preview"
+                "muzofond"
             ]
         );
 
@@ -7103,7 +7333,7 @@ mod tests {
                 "soundcloud",
                 "bandcamp",
                 "jiosaavn",
-                "preview"
+                "muzofond"
             ]
         );
     }
@@ -7322,6 +7552,95 @@ mod tests {
         assert_eq!(limited.len(), 1);
         let zero = merge_catalog_tracks(vec![deezer], vec![], "Around the World", 0);
         assert_eq!(zero.len(), 1);
+    }
+
+    #[test]
+    fn catalog_ranking_prefers_exact_artist_title_matches() {
+        let adele_wrong =
+            CanonicalTrack::new("Between Hello and Goodbye", vec!["Adele Harm".into()]);
+        let adele_right = CanonicalTrack::new("Hello", vec!["Adele".into()]);
+        let adele_live = CanonicalTrack::new("Hello (Live)", vec!["Adele".into()]);
+        // The two Adele entries dedupe into the cleaner studio title; the unrelated "Adele Harm"
+        // track stays below despite sharing both query words.
+        let ranked = merge_catalog_tracks(
+            vec![adele_wrong, adele_live, adele_right],
+            vec![],
+            "Adele Hello",
+            10,
+        );
+        assert_eq!(ranked.len(), 2);
+        assert_eq!(ranked[0].title, "Hello");
+        assert_eq!(ranked[0].artists, vec!["Adele".to_string()]);
+        assert_eq!(ranked[1].artists, vec!["Adele Harm".to_string()]);
+
+        let weeknd = CanonicalTrack::new("Blinding Lights", vec!["The Weeknd".into()]);
+        let weeknd_remix =
+            CanonicalTrack::new("Blinding Lights (Remix)", vec!["The Weeknd".into()]);
+        let remix_other = CanonicalTrack::new("Blinding Lights", vec!["Someone Else".into()]);
+        let ranked = merge_catalog_tracks(
+            vec![remix_other, weeknd_remix, weeknd],
+            vec![],
+            "The Weeknd Blinding Lights",
+            10,
+        );
+        assert_eq!(ranked.len(), 2);
+        assert_eq!(ranked[0].artists, vec!["The Weeknd".to_string()]);
+        assert_eq!(ranked[0].title, "Blinding Lights");
+        assert_eq!(ranked[1].artists, vec!["Someone Else".to_string()]);
+
+        let kino = CanonicalTrack::new("Группа крови", vec!["Кино".into()]);
+        let kino_cover = CanonicalTrack::new("Группа крови", vec!["Паша Кореец".into()]);
+        let ranked = merge_catalog_tracks(vec![kino_cover, kino], vec![], "Кино Группа крови", 10);
+        assert_eq!(ranked[0].artists, vec!["Кино".to_string()]);
+
+        let rammstein = CanonicalTrack::new("Du hast", vec!["Rammstein".into()]);
+        let rammstein_tribute =
+            CanonicalTrack::new("Du Hast", vec!["Diezel / RammsteinTribute".into()]);
+        let ranked = merge_catalog_tracks(
+            vec![rammstein_tribute, rammstein],
+            vec![],
+            "Rammstein Du hast",
+            10,
+        );
+        assert_eq!(ranked[0].artists, vec!["Rammstein".to_string()]);
+
+        // An artist-only query prefers the artist's own songs over a cover titled like the query.
+        let daft_punk = CanonicalTrack::new("One More Time", vec!["Daft Punk".into()]);
+        let pentatonix_cover = CanonicalTrack::new("Daft Punk", vec!["Pentatonix".into()]);
+        let ranked =
+            merge_catalog_tracks(vec![pentatonix_cover, daft_punk], vec![], "Daft Punk", 10);
+        assert_eq!(ranked[0].artists, vec!["Daft Punk".to_string()]);
+        assert_eq!(ranked[1].artists, vec!["Pentatonix".to_string()]);
+        let mut kino_artist = CanonicalTrack::new("Группа крови", vec!["Кино".into()]);
+        kino_artist.id = "kino-artist".into();
+        let mut kino_title = CanonicalTrack::new("Кино", vec!["Другой".into()]);
+        kino_title.id = "kino-title".into();
+        let ranked = merge_catalog_tracks(vec![kino_title, kino_artist], vec![], "Кино", 10);
+        assert_eq!(ranked[0].artists, vec!["Кино".to_string()]);
+
+        // A live/bootleg variant must rank below the studio original for the same query.
+        let linkin_live = CanonicalTrack::new(
+            "In the End (Live Around the World)",
+            vec!["Linkin Park".into()],
+        );
+        let linkin_studio = CanonicalTrack::new("In the End", vec!["Linkin Park".into()]);
+        let ranked = merge_catalog_tracks(
+            vec![linkin_live, linkin_studio],
+            vec![],
+            "Linkin Park In the End",
+            10,
+        );
+        assert_eq!(ranked[0].title, "In the End");
+        assert_eq!(ranked[0].artists, vec!["Linkin Park".to_string()]);
+        // An explicit request for the live version is not penalised.
+        assert!(!has_unrequested_variant_marker(
+            "In the End (Live)",
+            "Linkin Park In the End Live"
+        ));
+        assert!(has_unrequested_variant_marker(
+            "In the End (Live)",
+            "Linkin Park In the End"
+        ));
     }
 
     // ---- Accounts, charts, RSS and service import -------------------------------------------
@@ -7868,5 +8187,27 @@ mod tests {
         assert!(block_on(mic_fingerprint_pcm_json(vec![0, 1, 2], sample_rate)).is_err());
         assert!(block_on(mic_fingerprint_pcm_json(pcm[..2048].to_vec(), sample_rate)).is_err());
         assert!(block_on(mic_fingerprint_pcm_json(pcm, 1_000)).is_err());
+    }
+
+    #[test]
+    fn stream_expected_bytes_reads_clen_only_from_query() {
+        assert_eq!(
+            stream_expected_bytes(
+                "https://rr1.example.test/videoplayback?expire=1&clen=4567890&mime=audio%2Fwebm"
+            ),
+            Some(4_567_890)
+        );
+        assert_eq!(
+            stream_expected_bytes("https://x.test/a.mp3?clen=2"),
+            Some(2)
+        );
+        assert_eq!(stream_expected_bytes("https://x.test/a.mp3?clen=1"), None);
+        assert_eq!(
+            stream_expected_bytes("https://x.test/a.mp3?xclen=100"),
+            None
+        );
+        assert_eq!(stream_expected_bytes("https://x.test/a.mp3"), None);
+        assert_eq!(stream_expected_bytes("clen=100"), None);
+        assert_eq!(stream_expected_bytes("not a url"), None);
     }
 }

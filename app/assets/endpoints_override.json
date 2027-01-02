@@ -76,6 +76,12 @@
       "route": "direct_rf",
       "timeout_ms": 8000
     },
+    "muzofond": {
+      "base_url": "https://muzofond.fm",
+      "mirrors": ["https://muzofond.fm"],
+      "route": "direct_rf",
+      "timeout_ms": 8000
+    },
     "monochrome": {
       "base_url": "https://tracks.monochrome.st",
       "mirrors": ["https://tracks.monochrome.st", "https://apiv2.monochrome.st", "https://monochrome.st"],
@@ -106,7 +112,7 @@
       "mirrors": ["https://music.youtube.com"],
       "route": "eu_proxy",
       "innertube_clients": ["VISIONOS_0_1", "IOS_PRODUCER", "ANDROID_VR", "IOS", "VISIONOS", "TVHTML5"],
-      "timeout_ms": 8000
+      "timeout_ms": 3500
     },
     "piped": {
       "mirrors": ["https://pipedapi.kavin.rocks", "https://pipedapi.adminforge.de", "https://api.piped.private.coffee"],
@@ -188,9 +194,13 @@
     "jiosaavn": {
       "enabled": true
     },
-    "preview_fallback": {
+    "muzofond": {
       "enabled": true,
-      "note": "Keyless 30-second preview streams from Deezer/iTunes keep playback working when YouTube Music and SoundCloud are unreachable without a VPN node."
+      "note": "Keyless full-length MP3 catalog (RU-hosted, fast from RF egress): public HTML search plus direct CDN play URLs resolved at playback time. Used first by Smart Replace to play full tracks for RU and EU artists without keys or VPN."
+    },
+    "preview_fallback": {
+      "enabled": false,
+      "note": "Disabled by default: 30-second Deezer/iTunes previews are never played as tracks. Full-length audio is resolved through Muzofond, SoundCloud, JioSaavn, Bandcamp, YTM/relays or account sources; turn this on only to debug preview-only catalogs."
     },
     "ytm_mirrors": {
       "enabled": true,
@@ -210,6 +220,7 @@
       },
       "soundcloud": {
         "base_url": "https://soundcloud.com",
+        "mobile_base_url": "https://m.soundcloud.com",
         "api_base_url": "https://api-v2.soundcloud.com",
         "route": "eu_proxy",
         "enabled": true
@@ -250,7 +261,8 @@
         "promodj.com",
         "jiosaavn.com",
         "saavncdn.com",
-        "monochrome.st"
+        "monochrome.st",
+        "muzofond.fm"
       ],
       "eu_proxy_suffixes": [
         "youtube.com",

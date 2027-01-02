@@ -28,7 +28,8 @@ use serde_json::{json, Value};
 use crate::ytm_mirrors::{resolve_via_mirrors, MirrorConfig};
 
 pub const YTM_DEFAULT_BASE_URL: &str = "https://music.youtube.com";
-const WEB_REMIX_VERSION: &str = "1.20260707.12.00";
+const WEB_REMIX_VERSION: &str = "1.20261213.16.00";
+const WEB_VERSION: &str = "2.20261201.01.00";
 const VISITOR_DATA_TTL: Duration = Duration::from_secs(6 * 60 * 60);
 const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 const CONSENT_COOKIE: &str = "SOCS=CAISAiAD";
@@ -56,10 +57,14 @@ const DEFAULT_INNERTUBE_CLIENTS: &[&str] = &[
     "TVHTML5",
 ];
 const EMBEDDED_ENDPOINTS: &str = include_str!("../../../../config/endpoints_override.json");
-const YTM_UNREACHABLE_MESSAGE: &str = "YouTube Music недоступен напрямую (таймаут/блокировка сети) — включите встроенный VPN или используется резервный источник (превью Deezer/iTunes)";
+const YTM_UNREACHABLE_MESSAGE: &str = "YouTube Music недоступен напрямую (таймаут/блокировка сети) — включите встроенный VPN или используется резервный источник (SoundCloud)";
 
 static YTM_EGRESS_DOWN_UNTIL_MS: std::sync::atomic::AtomicU64 =
     std::sync::atomic::AtomicU64::new(0);
+/// Cooldown for the direct-IPv6 fallback so IPv4-only networks do not pay a DNS lookup on
+/// every InnerTube request after the first IPv6 attempt failed.
+static YTM_IPV6_DOWN_UNTIL_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+const IPV6_RETRY_COOLDOWN_MS: u64 = 60 * 1000;
 
 /// True when InnerTube is not in the post-failure cooldown window.
 pub fn ytm_egress_available() -> bool {
@@ -92,7 +97,22 @@ fn mark_ytm_egress_ok() {
 /// VPN or by diagnostics/tests).
 pub fn reset_ytm_egress_cooldown() {
     mark_ytm_egress_ok();
+    reset_ytm_ipv6_cooldown();
     reset_ytm_diagnostics();
+}
+
+/// True when the direct-IPv6 fallback is not cooling down.
+fn ipv6_fallback_available() -> bool {
+    (now_ms().max(0) as u64) >= YTM_IPV6_DOWN_UNTIL_MS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn mark_ipv6_down() {
+    let until = (now_ms().max(0) as u64).saturating_add(IPV6_RETRY_COOLDOWN_MS);
+    YTM_IPV6_DOWN_UNTIL_MS.store(until, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn reset_ytm_ipv6_cooldown() {
+    YTM_IPV6_DOWN_UNTIL_MS.store(0, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// Clears the per-client cooldowns and YTM diagnostics counters (keeps the egress cooldown).
@@ -637,23 +657,59 @@ impl YtmSource {
         }
     }
 
+    /// Asks YouTube's `visitor_id` endpoint for an anonymous session id. Unlike page scraping
+    /// this is a small JSON call and it goes through the shared InnerTube POST path, so the
+    /// direct-IPv6 fallback works for it too.
+    async fn fetch_visitor_via_api(&self) -> Option<String> {
+        let origin = self.base_url.trim_end_matches('/').to_string();
+        let url = format!("{origin}/youtubei/v1/visitor_id?prettyPrint=false");
+        let body = json!({
+            "context": {
+                "client": {
+                    "clientName": "WEB_REMIX",
+                    "clientVersion": WEB_REMIX_VERSION,
+                    "hl": "en",
+                    "gl": "US"
+                }
+            }
+        });
+        let headers = vec![
+            ("User-Agent".to_string(), BROWSER_UA.to_string()),
+            ("Accept-Language".to_string(), "en-US,en;q=0.9".to_string()),
+            ("Origin".to_string(), origin.clone()),
+            ("Referer".to_string(), format!("{origin}/")),
+        ];
+        match post_inner_tube(
+            &self.network,
+            &url,
+            &body,
+            &headers,
+            self.settings.timeout(),
+        )
+        .await
+        {
+            Ok(value) => response_visitor_data(&value),
+            Err(_) => None,
+        }
+    }
+
     async fn fetch_visitor_data(&self, url: &str) -> Option<String> {
         // Preferred source (donor protocol): `sw.js_data` returns a JSON array whose first
-        // visitorData string matches `Cg[ts]...`; falls back to scanning the HTML page.
+        // visitorData string matches `Cg[ts]...`; falls back to the `visitor_id` JSON endpoint
+        // and finally to scanning the HTML page.
         let timeout = self.settings.timeout();
         let origin = self.base_url.trim_end_matches('/').to_string();
         let sw_url = format!("{origin}/sw.js_data");
-        let (client, _) = self.network.client_for_url(&sw_url).ok()?;
-        match client
-            .get(&sw_url)
-            .header(reqwest::header::USER_AGENT, BROWSER_UA)
-            .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
-            .header(reqwest::header::COOKIE, CONSENT_COOKIE)
-            .timeout(timeout)
-            .send()
-            .await
-        {
-            Ok(response) => {
+        if let Ok((client, _)) = self.network.client_for_url(&sw_url) {
+            if let Ok(response) = client
+                .get(&sw_url)
+                .header(reqwest::header::USER_AGENT, BROWSER_UA)
+                .header(reqwest::header::ACCEPT_LANGUAGE, "en-US,en;q=0.9")
+                .header(reqwest::header::COOKIE, CONSENT_COOKIE)
+                .timeout(timeout)
+                .send()
+                .await
+            {
                 mark_ytm_egress_ok();
                 if response.status().is_success() {
                     if let Ok(body) = response.text().await {
@@ -663,11 +719,9 @@ impl YtmSource {
                     }
                 }
             }
-            Err(_) => {
-                // Same host as InnerTube: a transport failure means the egress is blocked.
-                mark_ytm_egress_down();
-                return None;
-            }
+        }
+        if let Some(found) = self.fetch_visitor_via_api().await {
+            return Some(found);
         }
         let (client, _) = self.network.client_for_url(url).ok()?;
         let response = client
@@ -843,32 +897,35 @@ impl YtmSource {
                         self.store_visitor(&fresh);
                     }
                     match parse_player_response(&response, client.user_agent, quality) {
-                        Ok(mut stream) => {
+                        Ok(stream) => {
                             record_client_success(client.name);
-                            stream.source_id = "youtube".into();
-                            stream.url_or_path =
-                                patch_client_version(&stream.url_or_path, client.client_version);
-                            stream
-                                .headers
-                                .entry("User-Agent".into())
-                                .or_insert_with(|| client.user_agent.to_string());
-                            // Native clients play without Origin/Referer; web-like clients need both.
-                            if let Some(origin) = client.origin {
-                                stream
-                                    .headers
-                                    .entry("Origin".into())
-                                    .or_insert_with(|| origin.to_string());
-                            }
-                            if let Some(referer) = client.referer {
-                                stream
-                                    .headers
-                                    .entry("Referer".into())
-                                    .or_insert_with(|| referer.to_string());
-                            }
-                            return Ok(stream);
+                            return Ok(finalize_player_stream(stream, &client));
                         }
                         Err(err) => {
                             let message = format!("{}: {err}", client.name);
+                            // A bot check is tied to the egress address; the same request over
+                            // direct IPv6 (a different network path) often succeeds.
+                            if is_bot_check_error(&message) && ipv6_fallback_available() {
+                                match post_json_via_ipv6(&url, &body, &headers, timeout).await {
+                                    Ok(retried) => {
+                                        if let Some(fresh) = response_visitor_data(&retried) {
+                                            self.store_visitor(&fresh);
+                                        }
+                                        match parse_player_response(
+                                            &retried,
+                                            client.user_agent,
+                                            quality,
+                                        ) {
+                                            Ok(stream) => {
+                                                record_client_success(client.name);
+                                                return Ok(finalize_player_stream(stream, &client));
+                                            }
+                                            Err(_) => mark_ipv6_down(),
+                                        }
+                                    }
+                                    Err(_) => mark_ipv6_down(),
+                                }
+                            }
                             record_client_failure(client.name, &message);
                             errors.push(message);
                         }
@@ -878,13 +935,7 @@ impl YtmSource {
                     unreachable = true;
                     break;
                 }
-                let bot_checked = errors.iter().any(|error| {
-                    let lower = error.to_ascii_lowercase();
-                    error.contains("LOGIN_REQUIRED")
-                        || lower.contains("unusual traffic")
-                        || lower.contains("not a bot")
-                        || lower.contains("automated")
-                });
+                let bot_checked = errors.iter().any(|error| is_bot_check_error(error));
                 if errors.is_empty() && skipped_cooldown > 0 {
                     errors.push(format!(
                         "all tokenless InnerTube clients are in cooldown ({skipped_cooldown} skipped)"
@@ -1249,7 +1300,7 @@ fn web_context(client_name: &str, client_version: &str, user_agent: &str) -> Val
 fn web_remix_client_context() -> Value {
     json!({
         "clientName": "WEB_REMIX",
-        "clientVersion": "1.20261213.16.00",
+        "clientVersion": WEB_REMIX_VERSION,
         "browserName": "Firefox",
         "browserVersion": "140.0",
         "osName": "Windows",
@@ -1260,7 +1311,7 @@ fn web_remix_client_context() -> Value {
 }
 
 fn web_context_web() -> Value {
-    web_context("WEB", "2.20260708.00.00", UA_WEB)
+    web_context("WEB", WEB_VERSION, UA_WEB)
 }
 
 fn web_creator_context() -> Value {
@@ -1467,7 +1518,7 @@ const CLIENT_SPECS: &[ClientSpec] = &[
     ClientSpec {
         name: "WEB",
         header_name: "1",
-        client_version: "2.20260708.00.00",
+        client_version: WEB_VERSION,
         user_agent: UA_WEB,
         origin: Some("https://www.youtube.com"),
         referer: Some("https://www.youtube.com/"),
@@ -1683,6 +1734,33 @@ fn search_headers(visitor_data: Option<&str>) -> Vec<(String, String)> {
     headers
 }
 
+/// Applies the client-specific details to a parsed YouTube stream: source id, client version in
+/// the URL and the headers mpv has to send (UA, plus Origin/Referer for web-like clients).
+fn finalize_player_stream(
+    mut stream: AudioStreamResult,
+    client: &PlayerClient,
+) -> AudioStreamResult {
+    stream.source_id = "youtube".into();
+    stream.url_or_path = patch_client_version(&stream.url_or_path, client.client_version);
+    stream
+        .headers
+        .entry("User-Agent".into())
+        .or_insert_with(|| client.user_agent.to_string());
+    if let Some(origin) = client.origin {
+        stream
+            .headers
+            .entry("Origin".into())
+            .or_insert_with(|| origin.to_string());
+    }
+    if let Some(referer) = client.referer {
+        stream
+            .headers
+            .entry("Referer".into())
+            .or_insert_with(|| referer.to_string());
+    }
+    stream
+}
+
 fn player_request_body(client: &PlayerClient, video_id: &str) -> Value {
     json!({
         "context": {
@@ -1826,6 +1904,79 @@ fn response_visitor_data(value: &Value) -> Option<String> {
         .map(ToOwned::to_owned)
 }
 
+/// True for global unicast IPv6 only (`2000::/3`); link-local, unique-local, loopback and
+/// IPv4-mapped addresses can never reach YouTube's public endpoints.
+fn is_global_ipv6(ip: std::net::Ipv6Addr) -> bool {
+    (ip.segments()[0] & 0xE000) == 0x2000
+}
+
+/// Picks the first global IPv6 socket address for `host` (DNS AAAA record).
+async fn resolve_global_ipv6(host: &str, port: u16) -> Option<std::net::SocketAddr> {
+    let addrs = tokio::net::lookup_host((host, port)).await.ok()?;
+    addrs.into_iter().find(|addr| match addr {
+        std::net::SocketAddr::V6(v6) => is_global_ipv6(*v6.ip()),
+        std::net::SocketAddr::V4(_) => false,
+    })
+}
+
+/// POSTs an InnerTube JSON request over a direct IPv6 connection (no proxy, no IPv4).
+/// This is the escape hatch for networks where IPv4 access to YouTube is refused or throttled
+/// while IPv6 still works: TLS SNI still uses the URL host, only the destination is pinned to
+/// the resolved AAAA address.
+async fn post_json_via_ipv6(
+    url: &str,
+    body: &Value,
+    headers: &[(String, String)],
+    timeout: Duration,
+) -> Result<Value, SourceError> {
+    let parsed = reqwest::Url::parse(url)
+        .map_err(|err| SourceError::Parse(format!("InnerTube URL: {err}")))?;
+    let host = parsed
+        .host_str()
+        .ok_or_else(|| SourceError::Parse("InnerTube URL has no host".into()))?
+        .to_string();
+    let port = parsed.port_or_known_default().unwrap_or(443);
+    let addr = resolve_global_ipv6(&host, port)
+        .await
+        .ok_or_else(|| SourceError::Network(format!("IPv6 недоступен для {host}")))?;
+    let client = reqwest::Client::builder()
+        .resolve(&host, addr)
+        .timeout(timeout)
+        .connect_timeout(timeout.min(Duration::from_secs(4)))
+        .build()
+        .map_err(|err| SourceError::Network(format!("IPv6 client: {err}")))?;
+    let mut request = client.post(url).json(body);
+    for (name, value) in headers {
+        request = request.header(name.as_str(), value.as_str());
+    }
+    let response = request
+        .send()
+        .await
+        .map_err(|err| SourceError::Network(format!("InnerTube IPv6: {}", err.without_url())))?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(SourceError::Network(format!(
+            "InnerTube IPv6 HTTP {} from {}",
+            status.as_u16(),
+            url.split('?').next().unwrap_or(url)
+        )));
+    }
+    response
+        .json::<Value>()
+        .await
+        .map_err(|err| SourceError::Parse(format!("InnerTube IPv6 JSON: {err}")))
+}
+
+/// True when a player error message describes YouTube's anonymous bot check; IPv6 retry and
+/// visitor refresh only make sense for that class of failure.
+fn is_bot_check_error(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    message.contains("LOGIN_REQUIRED")
+        || lower.contains("unusual traffic")
+        || lower.contains("not a bot")
+        || lower.contains("automated")
+}
+
 async fn post_inner_tube(
     network: &NetworkClient,
     url: &str,
@@ -1846,6 +1997,18 @@ async fn post_inner_tube(
             response
         }
         Err(err) => {
+            // Transport-level failure over the normal route: retry once over direct IPv6.
+            // On IPv4-only networks the first failed attempt arms a short IPv6 cooldown so
+            // subsequent requests do not pay another DNS lookup.
+            if ipv6_fallback_available() {
+                match post_json_via_ipv6(url, body, headers, timeout).await {
+                    Ok(value) => {
+                        mark_ytm_egress_ok();
+                        return Ok(value);
+                    }
+                    Err(_) => mark_ipv6_down(),
+                }
+            }
             // Transport-level failure => YouTube is unreachable from this egress right now.
             mark_ytm_egress_down();
             let root = err.without_url().to_string();
@@ -2943,7 +3106,7 @@ mod tests {
         for name in &settings.innertube_clients {
             assert!(find_client_spec(name).is_some(), "unknown client {name}");
         }
-        assert_eq!(settings.timeout_ms, 8000);
+        assert_eq!(settings.timeout_ms, 3500);
         assert!(settings.mirrors.enabled);
         assert!(settings.mirrors.has_mirrors());
         assert!(!settings.mirrors.piped.is_empty());
@@ -3477,5 +3640,109 @@ mod tests {
         assert!(!short.contains('<'));
         assert!(!short.contains('>'));
         assert_eq!(short_error_text("  \n\t "), "unknown error");
+    }
+
+    #[test]
+    fn ipv6_and_bot_check_classification() {
+        use std::net::Ipv6Addr;
+        let global: Ipv6Addr = "2001:4860:4860::8888".parse().unwrap();
+        let google_eu: Ipv6Addr = "2a00:1450:4010:c0e::64".parse().unwrap();
+        let link_local: Ipv6Addr = "fe80::1".parse().unwrap();
+        let unique_local: Ipv6Addr = "fd00::1".parse().unwrap();
+        let loopback: Ipv6Addr = "::1".parse().unwrap();
+        let mapped: Ipv6Addr = "::ffff:8.8.8.8".parse().unwrap();
+        assert!(is_global_ipv6(global));
+        assert!(is_global_ipv6(google_eu));
+        assert!(!is_global_ipv6(link_local));
+        assert!(!is_global_ipv6(unique_local));
+        assert!(!is_global_ipv6(loopback));
+        assert!(!is_global_ipv6(mapped));
+
+        assert!(is_bot_check_error(
+            "VISIONOS_0_1: playabilityStatus=LOGIN_REQUIRED: Sign in to confirm you're not a bot"
+        ));
+        assert!(is_bot_check_error("unusual traffic from your network"));
+        assert!(!is_bot_check_error(
+            "playabilityStatus=UNPLAYABLE: Video unavailable"
+        ));
+    }
+
+    #[tokio::test]
+    async fn visitor_falls_back_to_visitor_id_endpoint_when_sw_data_has_no_id() {
+        use tokio::net::TcpListener;
+        let _guard = NETWORK_TEST_LOCK.lock().await;
+        reset_ytm_egress_cooldown();
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen_clone = seen.clone();
+        let server = tokio::spawn(async move {
+            loop {
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    break;
+                };
+                let seen_clone = seen_clone.clone();
+                tokio::spawn(async move {
+                    let Some(request) = read_http_request(&mut socket).await else {
+                        return;
+                    };
+                    seen_clone.lock().unwrap().push(request.clone());
+                    let head = request.lines().next().unwrap_or("");
+                    if head.starts_with("GET /sw.js_data") {
+                        write_http_response(
+                            &mut socket,
+                            "200 OK",
+                            "application/json",
+                            ")]}'\n[[{\"v\":\"no visitor here\"}]]",
+                        )
+                        .await;
+                    } else if head.starts_with("POST /youtubei/v1/visitor_id") {
+                        write_http_response(
+                            &mut socket,
+                            "200 OK",
+                            "application/json",
+                            r#"{"responseContext":{"visitorData":"CgtAPIvisitor1234567890"}}"#,
+                        )
+                        .await;
+                    } else {
+                        write_http_response(
+                            &mut socket,
+                            "200 OK",
+                            "application/json",
+                            PLAYER_FIXTURE,
+                        )
+                        .await;
+                    }
+                });
+            }
+        });
+        let source = YtmSource::with_base_url(test_network_client(), format!("http://{addr}"));
+        let stream = source
+            .resolve_video("K0HSD_i2DvA", &QualityProfile::default())
+            .await
+            .unwrap();
+        assert_eq!(stream.codec, AudioCodec::Opus);
+        server.abort();
+        let requests = seen.lock().unwrap();
+        let visitor_post = requests
+            .iter()
+            .find(|r| r.starts_with("POST /youtubei/v1/visitor_id"))
+            .expect("visitor_id POST");
+        let visitor_lower = visitor_post.to_ascii_lowercase();
+        assert!(visitor_lower.contains("origin: http://"), "{visitor_post}");
+        assert!(
+            visitor_post.contains("\"clientName\":\"WEB_REMIX\""),
+            "{visitor_post}"
+        );
+        let player_post = requests
+            .iter()
+            .find(|r| r.starts_with("POST /youtubei/v1/player"))
+            .expect("player POST");
+        assert!(
+            player_post
+                .to_ascii_lowercase()
+                .contains("x-goog-visitor-id: cgtapivisitor1234567890"),
+            "{player_post}"
+        );
     }
 }

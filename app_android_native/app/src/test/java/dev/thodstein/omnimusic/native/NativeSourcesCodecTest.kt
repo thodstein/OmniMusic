@@ -13,7 +13,7 @@ class NativeSourcesCodecTest {
     private val fullStatus =
         """
         {
-          "cascade_order": ["relays", "deezer", "qobuz", "monochrome", "ytm", "yt_video", "soundcloud", "bandcamp", "jiosaavn", "preview"],
+          "cascade_order": ["relays", "deezer", "qobuz", "monochrome", "ytm", "yt_video", "soundcloud", "bandcamp", "jiosaavn", "muzofond", "preview"],
           "deezer": {
             "logged_in": true,
             "name": "Test User",
@@ -32,6 +32,7 @@ class NativeSourcesCodecTest {
             "base_url": "https://tracks.monochrome.st"
           },
           "jiosaavn": {"enabled": true, "base_url": "https://www.jiosaavn.com"},
+          "muzofond": {"enabled": true, "base_url": "https://muzofond.fm"},
           "soundcloud": {"enabled": true},
           "bandcamp": {"enabled": false},
           "relays": {"count": 3},
@@ -60,6 +61,8 @@ class NativeSourcesCodecTest {
         assertEquals("https://tracks.monochrome.st", status.monochromeBaseUrl)
         assertTrue(status.jiosaavnEnabled)
         assertEquals("https://www.jiosaavn.com", status.jiosaavnBaseUrl)
+        assertTrue(status.muzofondEnabled)
+        assertEquals("https://muzofond.fm", status.muzofondBaseUrl)
         assertTrue(status.soundcloudEnabled)
         assertFalse(status.bandcampEnabled)
         assertEquals(3, status.relaysCount)
@@ -150,6 +153,8 @@ class NativeSourcesCodecTest {
         assertEquals("Monochrome FLAC", labels.first { it.first == "monochrome" }.second)
         assertEquals("YouTube Music", labels.first { it.first == "ytm" }.second)
         assertEquals("JioSaavn", labels.first { it.first == "jiosaavn" }.second)
+        assertEquals("Muzofond", labels.first { it.first == "muzofond" }.second)
+        assertFalse(labels.last().first == "muzofond")
 
         val withUnknown = cascadeLabels(listOf(" qobuz ", "", "custom_source"))
         assertEquals(listOf("qobuz" to "Qobuz FLAC", "custom_source" to "custom_source"), withUnknown)

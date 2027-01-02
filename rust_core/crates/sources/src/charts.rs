@@ -15,7 +15,7 @@ use network::NetworkClient;
 use serde_json::Value;
 
 const DEEZER_CHART_BASE: &str = "https://api.deezer.com";
-const APPLE_RSS_BASE: &str = "https://rss.applemarketingtools.com";
+const APPLE_RSS_BASE: &str = "https://rss.marketingtools.apple.com";
 const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
 /// Supported chart providers.
@@ -248,12 +248,82 @@ pub fn parse_apple_charts(value: &Value, limit: u32) -> Vec<CanonicalTrack> {
             .map(|id| id.trim().to_string())
             .filter(|id| !id.is_empty());
         if let Some(id) = id {
-            track.source_hints.insert("apple".into(), id);
+            // Apple RSS storefront ids are iTunes track ids, so both hints point at the same
+            // lookup-capable id (PreviewSource/iTunes enrichment read `itunes`).
+            track.source_hints.insert("apple".into(), id.clone());
+            track.source_hints.insert("itunes".into(), id);
         }
         track.cache_status = CacheStatus::Metadata;
         out.push(track);
     }
     out
+}
+
+/// Fills Apple RSS chart tracks with iTunes lookup metadata (album, duration, year, ISRC,
+/// high-res artwork) keyed by the storefront track id. Unknown ids are left untouched; the
+/// function never invents values, so missing lookup results keep the RSS fields.
+pub fn merge_itunes_lookup(tracks: &mut [CanonicalTrack], lookup: &Value) {
+    let Some(results) = lookup.get("results").and_then(Value::as_array) else {
+        return;
+    };
+    let mut by_id: HashMap<String, &Value> = HashMap::new();
+    for item in results {
+        if let Some(id) = item.get("trackId").and_then(|id| {
+            id.as_u64()
+                .map(|n| n.to_string())
+                .or_else(|| id.as_str().map(str::trim).map(ToOwned::to_owned))
+        }) {
+            by_id.entry(id).or_insert(item);
+        }
+    }
+    for track in tracks.iter_mut() {
+        let Some(id) = track
+            .source_hints
+            .get("apple")
+            .or_else(|| track.source_hints.get("itunes"))
+            .cloned()
+        else {
+            continue;
+        };
+        let Some(item) = by_id.get(&id) else {
+            continue;
+        };
+        if let Some(ms) = item.get("trackTimeMillis").and_then(Value::as_u64) {
+            if track.duration_ms == 0 && ms > 0 {
+                track.duration_ms = ms;
+            }
+        }
+        if track.album.is_none() {
+            track.album = item
+                .get("collectionName")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|album| !album.is_empty())
+                .map(ToOwned::to_owned);
+        }
+        if track.year.is_none() {
+            track.year = item
+                .get("releaseDate")
+                .and_then(Value::as_str)
+                .and_then(|date| date.get(0..4))
+                .and_then(|year| year.parse::<u16>().ok());
+        }
+        if track.isrc.is_none() {
+            track.isrc = item
+                .get("isrc")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|isrc| !isrc.is_empty())
+                .map(ToOwned::to_owned);
+        }
+        if track.cover_url.is_none() {
+            track.cover_url = item
+                .get("artworkUrl100")
+                .and_then(Value::as_str)
+                .map(|url| url.replace("100x100", "600x600"));
+        }
+        track.source_hints.insert("itunes".into(), id);
+    }
 }
 
 #[cfg(test)]
@@ -318,11 +388,48 @@ mod tests {
             Some("https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/example/600x600bb.jpg")
         );
         assert_eq!(tracks[0].source_hints["apple"], "1440833098");
+        assert_eq!(tracks[0].source_hints["itunes"], "1440833098");
         assert!(tracks[0].album.is_none());
         assert_eq!(tracks[0].duration_ms, 0);
 
         let limited = parse_apple_charts(&value, 1);
         assert_eq!(limited.len(), 1);
+    }
+
+    #[test]
+    fn itunes_lookup_enriches_apple_chart_tracks() {
+        let chart = serde_json::from_str::<Value>(APPLE_FIXTURE).unwrap();
+        let mut tracks = parse_apple_charts(&chart, 10);
+        assert_eq!(tracks[0].duration_ms, 0);
+        let lookup = json!({
+            "resultCount": 1,
+            "results": [{
+                "trackId": 1440833098,
+                "trackName": "One More Time",
+                "artistName": "Daft Punk",
+                "collectionName": "Discovery",
+                "trackTimeMillis": 320357,
+                "releaseDate": "2001-03-12T08:00:00Z",
+                "isrc": "GBDUW0000059",
+                "artworkUrl100": "https://is1-ssl.mzstatic.com/image/thumb/x/100x100bb.jpg"
+            }]
+        });
+        merge_itunes_lookup(&mut tracks, &lookup);
+        assert_eq!(tracks[0].duration_ms, 320_357);
+        assert_eq!(tracks[0].album.as_deref(), Some("Discovery"));
+        assert_eq!(tracks[0].year, Some(2001));
+        assert_eq!(tracks[0].isrc.as_deref(), Some("GBDUW0000059"));
+        // Existing RSS artwork is kept (already upgraded to 600x600).
+        assert!(tracks[0]
+            .cover_url
+            .as_deref()
+            .unwrap()
+            .contains("600x600bb.jpg"));
+        // The second fixture track has no lookup entry and stays unchanged.
+        assert_eq!(tracks[1].duration_ms, 0);
+        // Malformed payloads are ignored without panicking.
+        merge_itunes_lookup(&mut tracks, &json!({"results": "nope"}));
+        merge_itunes_lookup(&mut tracks, &json!({}));
     }
 
     #[test]

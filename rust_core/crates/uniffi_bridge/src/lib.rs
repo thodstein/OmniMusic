@@ -3473,7 +3473,8 @@ mod tests {
         assert!(value["monochrome"]["configured"].is_boolean(), "{raw}");
         assert!(value["monochrome"]["servers"].is_array(), "{raw}");
         assert!(value["relays"]["count"].is_number(), "{raw}");
-        assert_eq!(value["preview"]["enabled"].as_bool(), Some(true), "{raw}");
+        // 30-second previews are disabled by default: only full-length streams are allowed.
+        assert_eq!(value["preview"]["enabled"].as_bool(), Some(false), "{raw}");
     }
 
     #[test]

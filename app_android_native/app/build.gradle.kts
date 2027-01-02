@@ -103,6 +103,7 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 
     implementation("androidx.media3:media3-exoplayer:1.11.2")
+    implementation("androidx.media3:media3-exoplayer-hls:1.11.2")
     implementation("androidx.media3:media3-session:1.11.2")
     implementation("androidx.media3:media3-common:1.11.2")
     implementation("androidx.media3:media3-ui:1.11.2")

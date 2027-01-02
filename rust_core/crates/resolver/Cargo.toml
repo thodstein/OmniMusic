@@ -9,8 +9,8 @@ async-trait.workspace = true
 core_models = { path = "../core_models" }
 plugin_traits = { path = "../plugin_traits" }
 thiserror.workspace = true
+tokio.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-tokio.workspace = true
 tempfile = "3"

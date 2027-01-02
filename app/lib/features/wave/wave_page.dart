@@ -61,6 +61,24 @@ class _WavePreset {
 
 const _presets = <_WavePreset>[
   _WavePreset(
+    id: 'ru',
+    label: 'Русская волна',
+    icon: Icons.flag_outlined,
+    mood: rust.WaveMood.any,
+    vocalMode: rust.VocalMode.russian,
+    discoveryRatio: 0.35,
+    historyHours: 72,
+  ),
+  _WavePreset(
+    id: 'eu',
+    label: 'Европейская волна',
+    icon: Icons.public_rounded,
+    mood: rust.WaveMood.any,
+    vocalMode: rust.VocalMode.foreign,
+    discoveryRatio: 0.35,
+    historyHours: 72,
+  ),
+  _WavePreset(
     id: 'work',
     label: 'Для работы',
     icon: Icons.work_outline_rounded,

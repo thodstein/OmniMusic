@@ -33,10 +33,31 @@ class AndroidEnvironment {
           "cargo-ndk rustc linker: didn't find _CARGOKIT_NDK_LINK_TARGET env var");
     }
 
-    runCommand(clang, [
-      target,
-      ...args,
-    ]);
+    // When the Rust linker path is the Cargokit wrapper (not named *clang*), rustc treats it
+    // as a GCC-style driver and passes `-mfix-cortex-a53-843419` as a compiler flag. NDK r28
+    // clang rejects that spelling; translate it to the linker-argument form clang accepts,
+    // both in direct args and inside rustc's `@response-file` invocations.
+    const badFlag = '-mfix-cortex-a53-843419';
+    const goodFlag = '-Wl,--fix-cortex-a53-843419';
+    final translatedArgs = <String>[];
+    for (final arg in args) {
+      if (arg.startsWith('@') && arg.length > 1) {
+        final responseFile = File(arg.substring(1));
+        if (responseFile.existsSync()) {
+          final content = responseFile.readAsStringSync();
+          if (content.contains(badFlag)) {
+            final patched = File('${responseFile.path}.cargokit');
+            patched.writeAsStringSync(content.replaceAll(badFlag, goodFlag));
+            translatedArgs.add('@${patched.path}');
+            continue;
+          }
+        }
+        translatedArgs.add(arg);
+      } else {
+        translatedArgs.add(arg == badFlag ? goodFlag : arg);
+      }
+    }
+    runCommand(clang, [target, ...translatedArgs]);
   }
 
   /// Full path to Android SDK.
@@ -192,7 +213,12 @@ class AndroidEnvironment {
     if (["arm64-v8a", "x86_64"].contains(target.android)) {
       rustFlags = '$rustFlags-L\x1f$workaroundDir\x1f';
 
-      const pageSizeArgs = ["-C", "link-arg=-Wl,--hash-style=both", "-C", "link-arg=-Wl,-z,max-page-size=16384"];
+      const pageSizeArgs = [
+        "-C",
+        "link-arg=-Wl,--hash-style=both",
+        "-C",
+        "link-arg=-Wl,-z,max-page-size=16384"
+      ];
       final pageSizeArgsString = pageSizeArgs.join("\x1f");
 
       rustFlags = '$rustFlags$pageSizeArgsString';

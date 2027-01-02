@@ -13,7 +13,8 @@ import java.util.Locale
  * The status JSON shape mirrors `CoreBridge.sourcesStatusJson()` in the Flutter client:
  * `{cascade_order, deezer:{logged_in,name,offer,premium,error}, qobuz:{configured,email},
  * monochrome:{configured,session_configured,servers,base_url}, jiosaavn:{enabled,base_url},
- * soundcloud:{enabled}, bandcamp:{enabled}, relays:{count}, preview:{enabled}}`.
+ * muzofond:{enabled,base_url}, soundcloud:{enabled}, bandcamp:{enabled}, relays:{count},
+ * preview:{enabled}}`.
  */
 internal object SourceSecrets {
     const val DEEZER_ARL = "deezer.arl"
@@ -52,6 +53,7 @@ internal val DEFAULT_CASCADE_ORDER: List<String> =
         "soundcloud",
         "bandcamp",
         "jiosaavn",
+        "muzofond",
         "preview",
     )
 
@@ -70,6 +72,8 @@ internal data class SourcesStatus(
     val monochromeBaseUrl: String = "",
     val jiosaavnEnabled: Boolean = false,
     val jiosaavnBaseUrl: String = "",
+    val muzofondEnabled: Boolean = false,
+    val muzofondBaseUrl: String = "",
     val soundcloudEnabled: Boolean = false,
     val bandcampEnabled: Boolean = false,
     val relaysCount: Int = 0,
@@ -117,6 +121,7 @@ internal fun parseStatus(json: String): SourcesStatus {
         val qobuz = obj.objectOrNull("qobuz")
         val monochrome = obj.objectOrNull("monochrome")
         val jiosaavn = obj.objectOrNull("jiosaavn")
+        val muzofond = obj.objectOrNull("muzofond")
         val soundcloud = obj.objectOrNull("soundcloud")
         val bandcamp = obj.objectOrNull("bandcamp")
         val relays = obj.objectOrNull("relays")
@@ -136,6 +141,8 @@ internal fun parseStatus(json: String): SourcesStatus {
             monochromeBaseUrl = monochrome.optTextOrNull("base_url") ?: "",
             jiosaavnEnabled = jiosaavn.optBool("enabled"),
             jiosaavnBaseUrl = jiosaavn.optTextOrNull("base_url") ?: "",
+            muzofondEnabled = muzofond.optBool("enabled"),
+            muzofondBaseUrl = muzofond.optTextOrNull("base_url") ?: "",
             soundcloudEnabled = soundcloud.optBool("enabled"),
             bandcampEnabled = bandcamp.optBool("enabled"),
             relaysCount = relays.optIntValue("count").coerceAtLeast(0),
@@ -400,6 +407,7 @@ private val CASCADE_LABELS: Map<String, String> =
         "soundcloud" to "SoundCloud",
         "bandcamp" to "Bandcamp",
         "jiosaavn" to "JioSaavn",
+        "muzofond" to "Muzofond",
         "preview" to "Превью 30 с",
     )
 

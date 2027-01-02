@@ -34,6 +34,7 @@ const List<String> kDefaultCascadeOrder = [
   'soundcloud',
   'bandcamp',
   'jiosaavn',
+  'muzofond',
   'preview',
 ];
 
@@ -55,6 +56,7 @@ class SourcesState {
     this.monochromeServers = const [],
     this.monochromeBaseUrl = '',
     this.jiosaavnEnabled = false,
+    this.muzofondEnabled = false,
     this.relaysCount = 0,
     this.previewEnabled = false,
     this.cascadeOrder = kDefaultCascadeOrder,
@@ -83,6 +85,7 @@ class SourcesState {
   final String monochromeBaseUrl;
 
   final bool jiosaavnEnabled;
+  final bool muzofondEnabled;
   final int relaysCount;
   final bool previewEnabled;
   final List<String> cascadeOrder;
@@ -113,6 +116,7 @@ class SourcesState {
     List<String>? monochromeServers,
     String? monochromeBaseUrl,
     bool? jiosaavnEnabled,
+    bool? muzofondEnabled,
     int? relaysCount,
     bool? previewEnabled,
     List<String>? cascadeOrder,
@@ -138,6 +142,7 @@ class SourcesState {
       monochromeServers: monochromeServers ?? this.monochromeServers,
       monochromeBaseUrl: monochromeBaseUrl ?? this.monochromeBaseUrl,
       jiosaavnEnabled: jiosaavnEnabled ?? this.jiosaavnEnabled,
+      muzofondEnabled: muzofondEnabled ?? this.muzofondEnabled,
       relaysCount: relaysCount ?? this.relaysCount,
       previewEnabled: previewEnabled ?? this.previewEnabled,
       cascadeOrder: cascadeOrder ?? this.cascadeOrder,
@@ -793,6 +798,7 @@ class SourcesController extends Notifier<SourcesState> {
     final qobuz = _decodeMap(map['qobuz']);
     final monochrome = _decodeMap(map['monochrome']);
     final jiosaavn = _decodeMap(map['jiosaavn']);
+    final muzofond = _decodeMap(map['muzofond']);
     final soundcloud = _decodeMap(map['soundcloud']);
     final bandcamp = _decodeMap(map['bandcamp']);
     final relays = _decodeMap(map['relays']);
@@ -822,6 +828,7 @@ class SourcesController extends Notifier<SourcesState> {
       monochromeServers: _decodeStringList(monochrome?['servers']),
       monochromeBaseUrl: monoBaseUrl ?? state.monochromeBaseUrl,
       jiosaavnEnabled: _asBool(jiosaavn?['enabled']),
+      muzofondEnabled: _asBool(muzofond?['enabled']),
       relaysCount: _asInt(relays?['count']),
       previewEnabled: _asBool(preview?['enabled']),
       soundcloudEnabled: _asBool(soundcloud?['enabled']),
